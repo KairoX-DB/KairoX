@@ -339,6 +339,8 @@ pub(crate) struct Inner {
     slots: Semaphore,
     /// Reads KairosDB keyspaces; set when the backend is Cassandra.
     kairosdb: std::sync::OnceLock<Arc<dyn kairosdb::KairosDbConnect>>,
+    /// In a cluster: true while this node is the leader that runs schedules.
+    leader: std::sync::OnceLock<Box<dyn Fn() -> bool + Send + Sync>>,
 }
 
 impl Inner {
@@ -402,6 +404,7 @@ impl Jobs {
                 remote,
                 schedules: Mutex::default(),
                 kairosdb: Default::default(),
+                leader: Default::default(),
             }),
         };
         let mut restart = Vec::new();
@@ -456,7 +459,7 @@ impl Jobs {
                 tokio::time::sleep(Duration::from_secs(30)).await;
                 let Some(inner) = weak.upgrade() else { break };
                 let jobs = Jobs { inner };
-                if jobs.inner.cfg.run_schedules {
+                if jobs.inner.cfg.run_schedules && jobs.inner.leader.get().is_none_or(|is_leader| is_leader()) {
                     jobs.run_due(now_ms()).await;
                 }
                 ticks += 1;
@@ -469,6 +472,12 @@ impl Jobs {
     }
 
     /// Enable `import_kairosdb` jobs.
+    /// Run schedules only while `is_leader()` is true (the cluster's
+    /// coordinator lease), so each scheduled job starts on one node.
+    pub fn set_leader(&self, is_leader: impl Fn() -> bool + Send + Sync + 'static) {
+        let _ = self.inner.leader.set(Box::new(is_leader));
+    }
+
     pub fn set_kairosdb(&self, c: Arc<dyn kairosdb::KairosDbConnect>) {
         let _ = self.inner.kairosdb.set(c);
     }

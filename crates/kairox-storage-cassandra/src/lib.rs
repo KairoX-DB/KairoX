@@ -90,6 +90,11 @@ pub struct CassandraConfig {
     /// Datacenter used for reads. Defaults to `write_datacenter`.
     #[serde(default)]
     pub read_datacenter: Option<String>,
+    /// Consistency of queries in the read datacenter. Default
+    /// `local_quorum`; `local_one` answers from one replica (faster, may
+    /// miss the newest writes while replicas catch up).
+    #[serde(default)]
+    pub read_consistency: ReadConsistency,
     /// Replication per datacenter when KairoX creates the keyspace.
     /// Default: 1 in the write datacenter (development). Use 3 in production.
     #[serde(default)]
@@ -124,6 +129,24 @@ pub struct CassandraConfig {
     pub tls: Option<tls::CassandraTls>,
 }
 
+/// How many replicas in the read datacenter must answer a query.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReadConsistency {
+    #[default]
+    LocalQuorum,
+    LocalOne,
+}
+
+impl ReadConsistency {
+    fn level(self) -> Consistency {
+        match self {
+            ReadConsistency::LocalQuorum => Consistency::LocalQuorum,
+            ReadConsistency::LocalOne => Consistency::LocalOne,
+        }
+    }
+}
+
 fn default_keyspace() -> String {
     "kairox".into()
 }
@@ -153,6 +176,7 @@ impl CassandraConfig {
             keyspace: default_keyspace(),
             write_datacenter: default_write_dc(),
             read_datacenter: None,
+            read_consistency: ReadConsistency::default(),
             replication: BTreeMap::new(),
             create_schema: true,
             username: None,
@@ -772,11 +796,11 @@ impl CassandraStore {
     }
 }
 
-fn profile(dc: &str, timeout: Duration) -> ExecutionProfileHandle {
+fn profile(dc: &str, consistency: Consistency, timeout: Duration) -> ExecutionProfileHandle {
     let policy = DefaultPolicy::builder().prefer_datacenter(dc.to_string()).permit_dc_failover(true).build();
     ExecutionProfile::builder()
         .load_balancing_policy(policy)
-        .consistency(Consistency::LocalQuorum)
+        .consistency(consistency)
         .request_timeout(Some(timeout))
         .build()
         .into_handle()
@@ -784,8 +808,8 @@ fn profile(dc: &str, timeout: Duration) -> ExecutionProfileHandle {
 
 async fn connect(cfg: &CassandraConfig) -> Result<Connected> {
     let timeout = Duration::from_millis(cfg.request_timeout_ms);
-    let write = profile(&cfg.write_datacenter, timeout);
-    let read = profile(cfg.read_dc(), timeout);
+    let write = profile(&cfg.write_datacenter, Consistency::LocalQuorum, timeout);
+    let read = profile(cfg.read_dc(), cfg.read_consistency.level(), timeout);
     let mut b = SessionBuilder::new()
         .known_nodes(&cfg.contact_points)
         .connection_timeout(Duration::from_secs(5))
@@ -920,6 +944,7 @@ async fn create_schema(session: &Session, cfg: &CassandraConfig) -> Result<()> {
             repl.join(", ")
         ),
         format!("CREATE TABLE IF NOT EXISTS {sks}.kv (k text PRIMARY KEY, v text)"),
+        format!("CREATE TABLE IF NOT EXISTS {sks}.leases (name text PRIMARY KEY, holder text)"),
         format!(
             "CREATE TABLE IF NOT EXISTS {sks}.audit_log (day bigint, time bigint, id text, actor text, \
              action text, target text, outcome text, detail text, source text, \
@@ -1174,6 +1199,39 @@ impl MetaStore for CassandraStore {
         let c = self.conn().await?;
         c.session.execute_unpaged(&c.st.release_version, &[]).await.map_err(unavailable)?;
         Ok(())
+    }
+
+    /// A lightweight transaction (Paxos, `SERIAL`, so it holds across
+    /// datacenters) on `<security keyspace>.leases`; the row expires with
+    /// the lease, so a dead holder's lease frees itself.
+    async fn try_lease(&self, name: &str, holder: &str, ttl: Duration) -> Result<bool> {
+        use scylla::statement::SerialConsistency;
+        use scylla::statement::unprepared::Statement;
+        let c = self.conn().await?;
+        let sks = &self.cfg.security_keyspace;
+        let ttl = ttl.as_secs().clamp(1, 86_400) as i32;
+        let lwt = |q: String| {
+            let mut s = Statement::new(q);
+            s.set_serial_consistency(Some(SerialConsistency::Serial));
+            s.set_execution_profile_handle(Some(c.write.clone()));
+            s
+        };
+        let applied = |r: scylla::response::query_result::QueryResult| -> Result<bool> {
+            let rows = r.into_rows_result().map_err(err)?;
+            let row = rows.maybe_first_row::<scylla::value::Row>().map_err(err)?;
+            Ok(matches!(
+                row.and_then(|r| r.columns.into_iter().next().flatten()),
+                Some(scylla::value::CqlValue::Boolean(true))
+            ))
+        };
+        let insert = lwt(format!("INSERT INTO {sks}.leases (name, holder) VALUES (?, ?) IF NOT EXISTS USING TTL ?"));
+        let r = c.session.query_unpaged(insert, (name, holder, ttl)).await.map_err(unavailable)?;
+        if applied(r)? {
+            return Ok(true);
+        }
+        let renew = lwt(format!("UPDATE {sks}.leases USING TTL ? SET holder = ? WHERE name = ? IF holder = ?"));
+        let r = c.session.query_unpaged(renew, (ttl, holder, name, holder)).await.map_err(unavailable)?;
+        applied(r)
     }
 
     // Rows are clustered by service key then key, so results come sorted.

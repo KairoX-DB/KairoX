@@ -344,6 +344,10 @@ impl<S: Storage + 'static> MetaStore for BufferedStore<S> {
         self.inner.health().await
     }
 
+    async fn try_lease(&self, name: &str, holder: &str, ttl: Duration) -> Result<bool> {
+        self.inner.try_lease(name, holder, ttl).await
+    }
+
     // Metadata is small and rarely written: straight to the backend.
     async fn meta_service_keys(&self, service: &str) -> Result<Vec<String>> {
         self.inner.meta_service_keys(service).await

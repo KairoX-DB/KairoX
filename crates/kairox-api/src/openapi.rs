@@ -23,7 +23,7 @@ use utoipa::{OpenApi, ToSchema};
     paths(
         write, query, query_tags, delete_points, delete_metric, metric_names, tag_names, tag_values, version,
         meta_service_keys, meta_keys, meta_get, meta_put, meta_delete, features, feature,
-        health_check, health_status, stats, metrics, auth_status, auth_setup, auth_login, auth_logout, auth_password,
+        health_check, health_status, stats, crate::cluster::get, metrics, auth_status, auth_setup, auth_login, auth_logout, auth_password,
         list_keys, create_key, revoke_key, list_jobs, submit_job, import_job, get_job, cancel_job, delete_job,
         job_file, test_job_storage, list_schedules, create_schedule, delete_schedule, run_schedule, config_restore,
         list_rollups, create_rollup, get_rollup, update_rollup, delete_rollup, rollup_status, run_rollup,
@@ -42,7 +42,8 @@ use utoipa::{OpenApi, ToSchema};
         AnnotationQuery, AnnotationList, User, NewUser, UserUpdate, UserList, Group, NewGroup, GroupUpdate, GroupList, Subject,
         AclRule, NewRule, RuleList, CheckSubject, AccessCheck, AccessCheckResult, AuditOutcome, AuditEvent, AuditList,
         SettingSection, SettingAction, SettingChoice, SettingType, SettingSource, SettingEntry, SettingsView, SettingsChange, SettingsReset,
-        SettingsErrors
+        SettingsErrors, crate::cluster::ClusterView, crate::cluster::ClusterCounters, kairox_cluster::Member,
+        kairox_cluster::NodeStats, kairox_cluster::NodeRole
     )),
     modifiers(&Security),
     tags(
@@ -51,7 +52,8 @@ use utoipa::{OpenApi, ToSchema};
         (name = "security", description = "Sign-in, passwords, API keys, users, groups, metric access rules and the audit log"),
         (name = "jobs", description = "Background export, import and configuration backup"),
         (name = "rollups", description = "Queries run on a timer that write their result to another metric"),
-        (name = "settings", description = "Server settings, viewable and editable by the admin")
+        (name = "settings", description = "Server settings, viewable and editable by the admin"),
+        (name = "cluster", description = "Cluster members, shard owners and routing counters")
     )
 )]
 pub struct ApiDoc;

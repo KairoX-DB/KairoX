@@ -213,6 +213,16 @@ async fn main() -> ExitCode {
         }
     };
     tracing::info!(config = ?path, role = ?cfg.node.role, access_mode = ?cfg.security.access_mode, "starting kairox");
+    if cfg.cluster.enabled {
+        if let Err(e) = cfg.cluster.check() {
+            tracing::error!("{e}");
+            return ExitCode::FAILURE;
+        }
+        if cfg.storage.backend != Backend::Cassandra {
+            tracing::error!("[cluster] needs storage every node shares: set [storage] backend = \"cassandra\"");
+            return ExitCode::FAILURE;
+        }
+    }
     kairox_api::tls::install_default_provider();
 
     let mut secrets: Arc<dyn SecretStore> = Arc::new(FileStore::new(cfg.node.data_dir.join("security.json")));
@@ -309,11 +319,47 @@ async fn main() -> ExitCode {
         stamp_server_time: cfg.http.stamp_server_time,
     };
     tracing::info!(max_concurrent_queries = limits.max_concurrent_queries, "query limits");
-    if cfg.jobs.run_rollups {
-        kairox_api::rollups::spawn_scheduler(store.clone());
-    }
     let access_mode = cfg.security.access_mode;
+    let lease_store = store.clone();
+    let rollup_store = store.clone();
     let api = kairox_api::Api::new(store, limits);
+
+    // In a cluster: join, serve the node-to-node API, and run roll-ups and
+    // schedules only on the node holding the coordinator lease.
+    let mut cluster = None;
+    if cfg.cluster.enabled {
+        let c = match kairox_cluster::Cluster::new(
+            cfg.cluster.clone(),
+            cfg.node.role,
+            &cfg.http.listen,
+            env!("CARGO_PKG_VERSION"),
+        ) {
+            Ok(c) => c,
+            Err(e) => {
+                tracing::error!("{e}");
+                return ExitCode::FAILURE;
+            }
+        };
+        kairox_api::cluster::attach(&api, c.clone());
+        let ttl = Duration::from_secs(15);
+        c.campaign(ttl, move |holder, ttl| {
+            let s = lease_store.clone();
+            async move { s.try_lease("coordinator", &holder, ttl).await }
+        });
+        tracing::info!(node_id = c.id(), role = ?cfg.node.role, rpc = c.rpc_addr(), "cluster: joining {}", cfg.cluster.cluster_id);
+        cluster = Some(c);
+    }
+    let leader: Option<Arc<dyn Fn() -> bool + Send + Sync>> = cluster.clone().map(|c| {
+        let f: Arc<dyn Fn() -> bool + Send + Sync> = Arc::new(move || c.is_leader());
+        f
+    });
+    if let Some(is_leader) = leader.clone() {
+        jobs.set_leader(move || is_leader());
+    }
+    let coordinates = cluster.is_none() || cfg.node.role.coordinates();
+    if cfg.jobs.run_rollups && coordinates {
+        kairox_api::rollups::spawn_scheduler(rollup_store, leader.clone());
+    }
     wire_live_settings(&api, &settings);
     api.set_settings(Arc::new(settings));
     kairox_api::stats::spawn_sampler(api.clone(), cfg.node.data_dir.clone());
@@ -390,9 +436,32 @@ async fn main() -> ExitCode {
             let _ = stop.wait_for(|s| *s).await;
         }));
     }
+    if let Some(c) = &cluster {
+        let listener = match tokio::net::TcpListener::bind(&cfg.cluster.rpc_listen).await {
+            Ok(l) => l,
+            Err(e) => {
+                tracing::error!(listen = %cfg.cluster.rpc_listen, "cluster grpc bind: {e}");
+                return ExitCode::FAILURE;
+            }
+        };
+        let loopback = listener.local_addr().is_ok_and(|a| a.ip().is_loopback());
+        if cfg.cluster.tls.is_none() && !loopback {
+            tracing::warn!(listen = %cfg.cluster.rpc_listen, "cluster port without [cluster.tls]: the secret and forwarded points travel in clear text; use mutual TLS on any shared network");
+        }
+        tracing::info!(listen = %cfg.cluster.rpc_listen, tls = cfg.cluster.tls.is_some(), "cluster grpc listening");
+        let mut stop = stop_rx.clone();
+        servers.spawn(kairox_cluster::rpc::serve(c.clone(), listener, async move {
+            let _ = stop.wait_for(|s| *s).await;
+        }));
+        c.start();
+    }
     tracing::info!(data_dir = %cfg.node.data_dir.display(), "ready");
     tokio::spawn(async move {
         shutdown_signal().await;
+        // Leave first, so the others move this node's shards at once.
+        if let Some(c) = &cluster {
+            c.leave().await;
+        }
         let _ = stop_tx.send(true);
     });
     let mut ok = true;

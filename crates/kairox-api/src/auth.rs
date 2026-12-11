@@ -81,7 +81,7 @@ pub fn need_for(method: &Method, path: &str) -> Need {
     let first = api.split('/').next().unwrap_or("");
     if matches!(
         first,
-        "apikeys" | "users" | "groups" | "acl" | "audit" | "config" | "schedules" | "queries" | "settings"
+        "apikeys" | "users" | "groups" | "acl" | "audit" | "config" | "schedules" | "queries" | "settings" | "cluster"
     ) {
         return Need::Admin;
     }

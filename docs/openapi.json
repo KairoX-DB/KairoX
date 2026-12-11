@@ -677,6 +677,26 @@
         }
       }
     },
+    "/api/v1/cluster": {
+      "get": {
+        "tags": [
+          "cluster"
+        ],
+        "operationId": "get",
+        "responses": {
+          "200": {
+            "description": "Members, shard owners and routing counters",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClusterView"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/config/restore": {
       "post": {
         "tags": [
@@ -3752,6 +3772,130 @@
           }
         }
       },
+      "ClusterCounters": {
+        "type": "object",
+        "description": "Routing and gossip counters of the answering node.",
+        "required": [
+          "forwarded_points",
+          "fallback_points",
+          "forward_errors",
+          "received_points",
+          "gossip_rounds",
+          "gossip_errors",
+          "rejected_calls"
+        ],
+        "properties": {
+          "forwarded_points": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "fallback_points": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "forward_errors": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "received_points": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "gossip_rounds": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "gossip_errors": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "rejected_calls": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
+      "ClusterView": {
+        "type": "object",
+        "description": "The cluster as this node sees it.",
+        "required": [
+          "enabled",
+          "cluster_id",
+          "node_id",
+          "role",
+          "forward_writes",
+          "virtual_shards",
+          "members",
+          "owners",
+          "shards",
+          "counters"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "False on a single node (no `[cluster]`): `members` is just this node."
+          },
+          "cluster_id": {
+            "type": "string"
+          },
+          "node_id": {
+            "type": "string",
+            "description": "The node that answered."
+          },
+          "role": {
+            "$ref": "#/components/schemas/NodeRole"
+          },
+          "forward_writes": {
+            "type": "boolean",
+            "description": "Writes for series another node owns are sent to that node."
+          },
+          "leader": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The node that holds the coordinator lease, when this node knows one."
+          },
+          "virtual_shards": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "members": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Member"
+            },
+            "description": "This node first, then live members, then dead ones."
+          },
+          "owners": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Shard owners in id order; `shards[i]` indexes this list."
+          },
+          "shards": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            },
+            "description": "Owner of each of the `virtual_shards` shards (empty when no node owns shards)."
+          },
+          "counters": {
+            "$ref": "#/components/schemas/ClusterCounters"
+          }
+        }
+      },
       "Corrected": {
         "type": "object",
         "required": [
@@ -4242,6 +4386,67 @@
           },
           "password": {
             "type": "string"
+          }
+        }
+      },
+      "Member": {
+        "type": "object",
+        "description": "One node as this node sees it.",
+        "required": [
+          "id",
+          "role",
+          "generation",
+          "http",
+          "rpc",
+          "version",
+          "alive",
+          "leaving",
+          "last_seen_ms",
+          "shards",
+          "stats"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "role": {
+            "$ref": "#/components/schemas/NodeRole"
+          },
+          "generation": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Start time, ms since the epoch."
+          },
+          "http": {
+            "type": "string"
+          },
+          "rpc": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          },
+          "alive": {
+            "type": "boolean",
+            "description": "Heard from within `dead_after_ms`."
+          },
+          "leaving": {
+            "type": "boolean",
+            "description": "Shutting down; gets no new shards."
+          },
+          "last_seen_ms": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Milliseconds since its heartbeat last rose (0 for this node).",
+            "minimum": 0
+          },
+          "shards": {
+            "type": "integer",
+            "description": "Shards it owns now.",
+            "minimum": 0
+          },
+          "stats": {
+            "$ref": "#/components/schemas/NodeStats"
           }
         }
       },
@@ -4835,6 +5040,72 @@
             "items": {
               "type": "string"
             }
+          }
+        }
+      },
+      "NodeRole": {
+        "type": "string",
+        "enum": [
+          "ingest",
+          "query",
+          "coordinator",
+          "all"
+        ]
+      },
+      "NodeStats": {
+        "type": "object",
+        "description": "Load and buffer figures a node gossips about itself.",
+        "required": [
+          "wal_bytes",
+          "wal_backlog",
+          "storage_ok",
+          "points_per_sec",
+          "queries_per_sec",
+          "forwarded_points",
+          "fallback_points",
+          "leader"
+        ],
+        "properties": {
+          "wal_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Bytes in the write-ahead log not yet in storage.",
+            "minimum": 0
+          },
+          "wal_backlog": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Log records not yet written to storage.",
+            "minimum": 0
+          },
+          "storage_ok": {
+            "type": "boolean",
+            "description": "Storage reachable from this node."
+          },
+          "points_per_sec": {
+            "type": "number",
+            "format": "double",
+            "description": "Points received per second (last minute)."
+          },
+          "queries_per_sec": {
+            "type": "number",
+            "format": "double",
+            "description": "Queries per second (last minute)."
+          },
+          "forwarded_points": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Points sent to their owners / kept because the owner was unreachable.",
+            "minimum": 0
+          },
+          "fallback_points": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "leader": {
+            "type": "boolean",
+            "description": "Holds the coordinator lease (runs roll-ups and scheduled jobs)."
           }
         }
       },
@@ -6151,6 +6422,10 @@
     {
       "name": "settings",
       "description": "Server settings, viewable and editable by the admin"
+    },
+    {
+      "name": "cluster",
+      "description": "Cluster members, shard owners and routing counters"
     }
   ]
 }

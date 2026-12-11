@@ -29,6 +29,7 @@
 pub mod accounts;
 pub mod annotations;
 pub mod auth;
+pub mod cluster;
 pub mod connector;
 pub mod corrections;
 pub mod features;
@@ -121,6 +122,8 @@ pub struct Api {
     cache: kairox_query::cache::QueryCache,
     running: running::Running,
     connectors: connector::Registry,
+    /// Cluster membership and routing, when `[cluster]` is on.
+    cluster: std::sync::OnceLock<Arc<kairox_cluster::Cluster>>,
 }
 
 impl Api {
@@ -139,6 +142,7 @@ impl Api {
             last_drift_log: Default::default(),
             running: Default::default(),
             connectors: Default::default(),
+            cluster: Default::default(),
         })
     }
 
@@ -150,6 +154,8 @@ impl Api {
     /// Store parsed batches: the write path shared by REST and connectors.
     /// Counts points, warns on clock drift; returns the points stored.
     /// `Error::Unavailable` means the WAL is full or storage is down: retry.
+    /// In a cluster, series another node owns go to that node
+    /// ([`kairox_cluster::Cluster::route`]).
     pub async fn ingest(&self, mut batches: Vec<kairox_core::WriteBatch>) -> kairox_core::Result<usize> {
         if self.stamp_server_time {
             let now = now_ms();
@@ -157,6 +163,19 @@ impl Api {
                 p.server_ts.get_or_insert(now);
             }
         }
+        match self.cluster.get() {
+            Some(c) => c.route(batches).await,
+            None => self.ingest_local(batches).await,
+        }
+    }
+
+    /// The cluster this node is part of.
+    pub fn cluster(&self) -> Option<&Arc<kairox_cluster::Cluster>> {
+        self.cluster.get()
+    }
+
+    /// Store batches on this node, without routing.
+    pub(crate) async fn ingest_local(&self, batches: Vec<kairox_core::WriteBatch>) -> kairox_core::Result<usize> {
         let points: usize = batches.iter().map(|b| b.points.len()).sum();
         check_clock_drift(self, &batches);
         match self.store.write(batches).await {
@@ -327,6 +346,7 @@ fn data_routes(api: Ctx) -> Router {
         .route("/api/v1/health/check", get(health))
         .route("/api/v1/health/status", get(status))
         .route("/api/v1/stats", get(stats::get))
+        .route("/api/v1/cluster", get(cluster::get))
         .route("/api/v1/queries", get(running::list))
         .route("/api/v1/queries/{id}", delete(running::kill))
         .route("/metrics", get(prometheus))
@@ -694,5 +714,6 @@ async fn prometheus(State(api): State<Ctx>) -> Response {
         metrics::sample(&mut body, name, help, counter, v);
     }
     api.connectors.render(&mut body);
+    cluster::render(&api, &mut body);
     ([(axum::http::header::CONTENT_TYPE, "text/plain; version=0.0.4")], body).into_response()
 }

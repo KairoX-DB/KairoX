@@ -13,6 +13,7 @@ use axum::{
 use kairox_query::rollup;
 use serde_json::{Value as J, json};
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::Duration;
 
 const SERVICE: &str = "_rollups";
@@ -91,12 +92,22 @@ pub async fn run_task(store: &AppState, id: &str, body: &J, next: Option<i64>) -
 }
 
 /// Run due tasks every 10 seconds: each on the boundaries of its interval.
-pub fn spawn_scheduler(store: AppState) -> tokio::task::JoinHandle<()> {
+/// With `leader`, tasks run only while it returns true (in a cluster, on
+/// the node holding the coordinator lease).
+pub fn spawn_scheduler(
+    store: AppState,
+    leader: Option<Arc<dyn Fn() -> bool + Send + Sync>>,
+) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
         let mut next: HashMap<String, (i64, String)> = HashMap::new();
         let mut tick = tokio::time::interval(Duration::from_secs(10));
         loop {
             tick.tick().await;
+            if leader.as_ref().is_some_and(|is_leader| !is_leader()) {
+                // Another node runs them; start fresh when this one takes over.
+                next.clear();
+                continue;
+            }
             let list = match tasks(&store).await {
                 Ok(l) => l,
                 Err(e) => {

@@ -4,10 +4,8 @@ description: How KairoX scales from one node to a cluster handling a billion poi
 ---
 
 KairoX is sized for **1 billion points per hour** (about 280,000 points per
-second) with 10x headroom by adding nodes. Clustering is phase 3 of the
-[roadmap](../../project/roadmap/); this page describes the design so you can
-plan for it. Today, run one or more independent `all` nodes against a shared
-Cassandra cluster behind a load balancer.
+second) with 10x headroom by adding nodes. This page describes the design; [Run a cluster](../../install/cluster/)
+shows how to set one up.
 
 ## Topologies
 
@@ -28,9 +26,10 @@ Cassandra cluster behind a load balancer.
 
 ## Discovery and membership
 
-Nodes find each other by seed list, DNS, Kubernetes or mDNS, with a
-Cassandra registry table as a fallback. Membership and failure detection use
-gossip (the `chitchat` library).
+Nodes find each other by seed list, DNS, a Kubernetes headless Service or
+mDNS. Membership and failure detection use gossip over the node-to-node gRPC
+port, authenticated by a shared secret and optionally mutual TLS
+([ADR 0016](../decisions/)).
 
 ## Sharding
 
@@ -45,8 +44,9 @@ ingest nodes ──LOCAL_QUORUM──> dc_write ══replication══> dc_read
 ```
 
 Ingest writes to `dc_write`; queries read from `dc_read`. Heavy dashboards
-never slow ingest, and each datacenter can be sized for its job. Query nodes
-read unflushed tails from ingest nodes to hide replication lag.
+never slow ingest, and each datacenter can be sized for its job.
+`read_consistency` picks LOCAL_QUORUM (default) or LOCAL_ONE for queries.
+Reading unflushed WAL tails from ingest nodes is planned for phase 4.
 
 ## Beyond 10 million points per second
 

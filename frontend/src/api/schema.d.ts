@@ -247,6 +247,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/cluster": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/config/restore": {
         parameters: {
             query?: never;
@@ -1203,6 +1219,45 @@ export interface components {
             /** @description User name or key id; leave out for anonymous. */
             name?: string | null;
         };
+        /** @description Routing and gossip counters of the answering node. */
+        ClusterCounters: {
+            /** Format: int64 */
+            forwarded_points: number;
+            /** Format: int64 */
+            fallback_points: number;
+            /** Format: int64 */
+            forward_errors: number;
+            /** Format: int64 */
+            received_points: number;
+            /** Format: int64 */
+            gossip_rounds: number;
+            /** Format: int64 */
+            gossip_errors: number;
+            /** Format: int64 */
+            rejected_calls: number;
+        };
+        /** @description The cluster as this node sees it. */
+        ClusterView: {
+            /** @description False on a single node (no `[cluster]`): `members` is just this node. */
+            enabled: boolean;
+            cluster_id: string;
+            /** @description The node that answered. */
+            node_id: string;
+            role: components["schemas"]["NodeRole"];
+            /** @description Writes for series another node owns are sent to that node. */
+            forward_writes: boolean;
+            /** @description The node that holds the coordinator lease, when this node knows one. */
+            leader?: string | null;
+            /** Format: int32 */
+            virtual_shards: number;
+            /** @description This node first, then live members, then dead ones. */
+            members: components["schemas"]["Member"][];
+            /** @description Shard owners in id order; `shards[i]` indexes this list. */
+            owners: string[];
+            /** @description Owner of each of the `virtual_shards` shards (empty when no node owns shards). */
+            shards: number[];
+            counters: components["schemas"]["ClusterCounters"];
+        };
         Corrected: {
             /** Format: int64 */
             corrected: number;
@@ -1407,6 +1462,31 @@ export interface components {
         Login: {
             username: string;
             password: string;
+        };
+        /** @description One node as this node sees it. */
+        Member: {
+            id: string;
+            role: components["schemas"]["NodeRole"];
+            /**
+             * Format: int64
+             * @description Start time, ms since the epoch.
+             */
+            generation: number;
+            http: string;
+            rpc: string;
+            version: string;
+            /** @description Heard from within `dead_after_ms`. */
+            alive: boolean;
+            /** @description Shutting down; gets no new shards. */
+            leaving: boolean;
+            /**
+             * Format: int64
+             * @description Milliseconds since its heartbeat last rose (0 for this node).
+             */
+            last_seen_ms: number;
+            /** @description Shards it owns now. */
+            shards: number;
+            stats: components["schemas"]["NodeStats"];
         };
         /**
          * @description One metric in a write. Give `datapoints`, or `timestamp` and `value`, or both.
@@ -1622,6 +1702,42 @@ export interface components {
             password: string;
             admin?: boolean | null;
             groups?: string[] | null;
+        };
+        /** @enum {string} */
+        NodeRole: "ingest" | "query" | "coordinator" | "all";
+        /** @description Load and buffer figures a node gossips about itself. */
+        NodeStats: {
+            /**
+             * Format: int64
+             * @description Bytes in the write-ahead log not yet in storage.
+             */
+            wal_bytes: number;
+            /**
+             * Format: int64
+             * @description Log records not yet written to storage.
+             */
+            wal_backlog: number;
+            /** @description Storage reachable from this node. */
+            storage_ok: boolean;
+            /**
+             * Format: double
+             * @description Points received per second (last minute).
+             */
+            points_per_sec: number;
+            /**
+             * Format: double
+             * @description Queries per second (last minute).
+             */
+            queries_per_sec: number;
+            /**
+             * Format: int64
+             * @description Points sent to their owners / kept because the owner was unreachable.
+             */
+            forwarded_points: number;
+            /** Format: int64 */
+            fallback_points: number;
+            /** @description Holds the coordinator lease (runs roll-ups and scheduled jobs). */
+            leader: boolean;
         };
         PasswordChange: {
             current: string;
@@ -2498,6 +2614,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AuthStatus"];
+                };
+            };
+        };
+    };
+    get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Members, shard owners and routing counters */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClusterView"];
                 };
             };
         };

@@ -101,6 +101,7 @@ export default defineConfig({
             { label: 'Write-ahead log', slug: 'architecture/wal' },
             { label: 'Storage', slug: 'architecture/storage' },
             { label: 'Scaling and clusters', slug: 'architecture/scaling' },
+            { label: 'Run a cluster', slug: 'install/cluster' },
             { label: 'Design decisions', slug: 'architecture/decisions' },
           ],
         },

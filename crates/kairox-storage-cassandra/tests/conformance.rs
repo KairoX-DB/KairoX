@@ -122,3 +122,20 @@ async fn tls_connection() {
     assert_eq!(store.kv_list().await.unwrap(), vec![("k".to_string(), "v".to_string())]);
     drop_keyspace(&store).await;
 }
+
+#[tokio::test]
+async fn cassandra_lease() {
+    use kairox_storage::MetaStore;
+    use std::time::Duration;
+    let Some(cp) = contact() else { return };
+    let store = CassandraStore::connect(config(cp, "lease")).await.expect("connect");
+    let ttl = Duration::from_secs(2);
+    assert!(store.try_lease("coordinator", "a/1", ttl).await.unwrap());
+    assert!(!store.try_lease("coordinator", "b/1", ttl).await.unwrap(), "held by a");
+    assert!(store.try_lease("coordinator", "a/1", ttl).await.unwrap(), "a renews");
+    assert!(store.try_lease("other", "b/1", ttl).await.unwrap(), "leases are independent");
+    tokio::time::sleep(Duration::from_millis(3200)).await;
+    assert!(store.try_lease("coordinator", "b/1", ttl).await.unwrap(), "expired lease is free");
+    assert!(!store.try_lease("coordinator", "a/1", ttl).await.unwrap());
+    drop_keyspace(&store).await;
+}

@@ -151,6 +151,15 @@ pub trait MetaStore: Send + Sync {
         let _ = (service, service_key, key);
         Err(no_metadata())
     }
+
+    /// Take, or renew, the lease `name` for `holder` for `ttl`: true when
+    /// `holder` holds it afterwards. Atomic across every node sharing the
+    /// backend (the cluster's coordinator lease, ADR 0016). A backend no
+    /// other node shares grants it always.
+    async fn try_lease(&self, name: &str, holder: &str, ttl: std::time::Duration) -> Result<bool> {
+        let _ = (name, holder, ttl);
+        Ok(true)
+    }
 }
 
 fn no_metadata() -> kairox_core::Error {

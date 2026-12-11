@@ -44,6 +44,7 @@ backend = "memory"
 # keyspace = "kairox"
 # write_datacenter = "dc_write"
 # read_datacenter = "dc_read"         # default: same as write_datacenter
+# read_consistency = "local_quorum"  # or local_one: faster reads in the read datacenter, may lag the newest writes
 # replication = { dc_write = 3 }      # used when KairoX creates the keyspace; default 1
 # create_schema = true
 # username = "kairox"
@@ -106,3 +107,22 @@ enabled = false
 listen = "127.0.0.1:8090"             # this host only; 0.0.0.0:8090 for connectors elsewhere
 # tls = { cert_file = "/etc/kairox/tls/server.pem", key_file = "/etc/kairox/tls/server.key" }
 max_batch_points = 50000              # most points in one write batch
+
+# Several servers as one (docs: Cluster). Needs Cassandra storage. Each
+# series belongs to one ingest server; writes sent to any server reach it.
+[cluster]
+enabled = false
+# node_id = "kairox-1"                # unique and stable; default the host name ($KAIROX_NODE_ID)
+cluster_id = "kairox"
+# secret = "at least 16 characters, the same on every server"   # $KAIROX_CLUSTER_SECRET
+rpc_listen = "0.0.0.0:8091"           # cluster port: membership and forwarded writes
+# rpc_advertise = "10.0.0.5:8091"     # when others must dial another address
+# http_advertise = "10.0.0.5:8080"
+forward_writes = true
+gossip_interval_ms = 1000
+dead_after_ms = 10000
+# How servers find each other: seeds, dns, kubernetes or mdns.
+discovery = { method = "seeds", seeds = [] }
+# On Kubernetes: discovery = { method = "kubernetes", service = "kairox-cluster", namespace = "default", port = 8091 }
+# Mutual TLS between servers (recommended on any shared network).
+# tls = { ca_file = "/etc/kairox/tls/cluster-ca.pem", cert_file = "/etc/kairox/tls/cluster.pem", key_file = "/etc/kairox/tls/cluster.key", server_name = "kairox-node" }

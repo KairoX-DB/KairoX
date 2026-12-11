@@ -1,6 +1,6 @@
 [package]
 name = "kairox-cluster"
-description = "Cluster membership: node roles, discovery, gossip and shard ownership."
+description = "Cluster membership: node roles, discovery, gossip, shard ownership and write forwarding."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -8,7 +8,31 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+async-trait.workspace = true
+futures.workspace = true
+kairox-core.workspace = true
+kairox-wal.workspace = true
+mdns-sd.workspace = true
+prost.workspace = true
 serde.workspace = true
+serde_json.workspace = true
+subtle.workspace = true
+tokio.workspace = true
+tokio-stream.workspace = true
+tonic.workspace = true
+tonic-prost.workspace = true
+tracing.workspace = true
+twox-hash.workspace = true
+utoipa.workspace = true
+
+[build-dependencies]
+protox.workspace = true
+tonic-prost-build.workspace = true
+
+[dev-dependencies]
+rcgen.workspace = true
+rustls.workspace = true
+tempfile.workspace = true
 
 [lints]
 workspace = true

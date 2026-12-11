@@ -107,6 +107,9 @@ export type NewSchedule = Schemas['NewSchedule']
 /** The query uses the client's own (looser) QueryRequest. */
 export type RollupTask = Omit<Schemas['RollupTask'], 'rollups'> & { rollups: { save_as: string; query: QueryRequest }[] }
 export type RollupStatus = Schemas['RollupStatus']
+export type ClusterView = Schemas['ClusterView']
+export type ClusterMember = Schemas['Member']
+export type NodeRole = Schemas['NodeRole']
 export type Annotation = Schemas['Annotation']
 export type NewAnnotation = Schemas['NewAnnotation']
 
@@ -168,6 +171,7 @@ export const api = {
   version: () => request<{ version: string }>('/api/v1/version'),
   healthStatus: () => request<string[]>('/api/v1/health/status'),
   stats: (range: string) => request<Stats>(`/api/v1/stats?range=${encodeURIComponent(range)}`),
+  cluster: () => request<ClusterView>('/api/v1/cluster'),
   /** The server's Prometheus counters and gauges, by name (labels dropped). */
   serverMetrics: async () => {
     const res = await fetch('/metrics', { credentials: 'same-origin' })

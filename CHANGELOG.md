@@ -13,6 +13,17 @@ All notable changes to KairoX are recorded here. The format follows
 
 ### Added
 
+- Clusters (ADR 0016): `[cluster]` joins servers that share a cluster name
+  and secret. They find each other by a server list, DNS, a Kubernetes
+  headless Service or mDNS, gossip over the authenticated gRPC cluster port
+  (8091, optional mutual TLS), and split series over 4,096 shards. Writes
+  reach the server owning the series; when it is down they are kept where
+  they arrived. One server holds a Cassandra lease and runs roll-ups and
+  schedules. `GET /api/v1/cluster` (admin), `kairox_cluster_*` metrics, and
+  Cluster pages in the UI (overview, servers, shard map).
+- `storage.cassandra.read_consistency`: `local_one` for faster queries in
+  the read datacenter.
+
 - Annotations: notes on a moment or span, on one metric or all, with labels
   and series tags (`/api/v1/annotations`); the Explorer draws them on the
   chart, has a Note button, and its table shows text and boolean values.

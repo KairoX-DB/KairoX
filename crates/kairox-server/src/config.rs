@@ -39,6 +39,8 @@ pub struct Config {
     pub security: SecurityConfig,
     pub jobs: JobsSettings,
     pub connectors: ConnectorSettings,
+    /// Several nodes as one (ADR 0016). Off by default.
+    pub cluster: kairox_cluster::ClusterConfig,
 }
 
 /// gRPC endpoint for connectors (OPC UA, MQTT, ...; ADR 0004).
@@ -331,6 +333,22 @@ fn env_layer(reg: &Registry) -> Result<BTreeMap<String, (String, Value)>, String
             put("connectors.listen", "KAIROX_CONNECTORS_LISTEN", Value::from(v));
         }
     }
+    for (var, key) in [
+        ("KAIROX_NODE_ID", "cluster.node_id"),
+        ("KAIROX_CLUSTER_SECRET", "cluster.secret"),
+        ("KAIROX_CLUSTER_RPC_ADVERTISE", "cluster.rpc_advertise"),
+        ("KAIROX_CLUSTER_HTTP_ADVERTISE", "cluster.http_advertise"),
+    ] {
+        if let Ok(v) = std::env::var(var) {
+            let v = v.trim().to_string();
+            put(key, var, if v.is_empty() { Value::Null } else { Value::from(v) });
+        }
+    }
+    if let Ok(v) = std::env::var("KAIROX_NODE_ROLE") {
+        let d = reg.get("node.role").expect("registered");
+        let v = d.check(&Value::from(v.clone())).map_err(|_| format!("KAIROX_NODE_ROLE: unknown role '{v}'"))?;
+        put("node.role", "KAIROX_NODE_ROLE", v);
+    }
     if let Ok(v) = std::env::var("KAIROX_LISTEN") {
         put("http.listen", "KAIROX_LISTEN", Value::from(v));
     }
@@ -381,6 +399,13 @@ pub fn check(tree: &Value, changed: &BTreeSet<String>) -> Vec<Problem> {
             "Give at least one Cassandra node (host:port) to use Cassandra.",
         ));
     }
+    if has("cluster.tls") {
+        for k in ["cluster.tls.ca_file", "cluster.tls.cert_file", "cluster.tls.key_file"] {
+            if !has(k) {
+                p.push(Problem::at(k, "Mutual TLS between nodes needs the CA, certificate and key files."));
+            }
+        }
+    }
     if !p.is_empty() {
         return p;
     }
@@ -390,6 +415,23 @@ pub fn check(tree: &Value, changed: &BTreeSet<String>) -> Vec<Problem> {
     };
     if cfg.wal.segment_bytes > cfg.wal.max_bytes {
         p.push(Problem::at("wal.segment_bytes", "Must not be larger than the log's disk budget (wal.max_bytes)."));
+    }
+    if cfg.cluster.enabled {
+        if let Err(e) = cfg.cluster.check() {
+            let key = ["secret", "discovery", "node_id", "dead_after_ms", "cluster_id"]
+                .into_iter()
+                .find(|k| e.contains(k))
+                .map_or("cluster.enabled".to_string(), |k| {
+                    if k == "discovery" { "cluster.discovery.method".into() } else { format!("cluster.{k}") }
+                });
+            p.push(Problem::at(&key, e));
+        }
+        if cfg.storage.backend != Backend::Cassandra {
+            p.push(Problem::at(
+                "cluster.enabled",
+                "A cluster needs storage every node shares: set the storage backend to Cassandra.",
+            ));
+        }
     }
     if cfg.http.admin_listen.as_deref() == Some(cfg.http.listen.as_str()) {
         p.push(Problem::at("http.admin_listen", "Must differ from the main listen address, or be left empty."));
@@ -555,6 +597,19 @@ pub fn registry() -> Registry {
                 .optional()
                 .default_text("Same as the write datacenter")
                 .help("Cassandra datacenter queries read from, to keep heavy reads away from writes."),
+        )
+        .add(
+            Setting::choice(
+                "storage.cassandra.read_consistency",
+                "Read consistency",
+                vec![
+                    Choice::new("local_quorum", "Quorum", "Most replicas in the read datacenter answer: queries see every acknowledged write that reached it."),
+                    Choice::new("local_one", "One replica", "Faster and keeps working with more replicas down; may miss the newest writes for a moment."),
+                ],
+            )
+            .default("local_quorum")
+            .advanced()
+            .help("How many replicas in the read datacenter answer each query. Writes always use a quorum in the write datacenter."),
         )
         .add(
             Setting::map("storage.cassandra.replication", "Copies per datacenter")
@@ -733,6 +788,117 @@ pub fn registry() -> Registry {
                 .advanced()
                 .help("Memory backend only: size of audit.jsonl before it is rotated (one older file is kept)."),
         );
+
+    let d = kairox_cluster::ClusterConfig::default();
+    r.section(
+        "cluster",
+        "Cluster",
+        "Run several KairoX servers as one: they find each other, share the work and take over from a server that stops. Changes need a restart.",
+    )
+    .add(
+        Setting::bool("cluster.enabled", "Join a cluster")
+            .default(false)
+            .help("Off: this server works alone and stores everything it receives. On: it joins the servers that share the cluster id and secret below. Needs Cassandra storage."),
+    )
+    .add(
+        Setting::text("cluster.node_id", "Server name")
+            .optional()
+            .env("KAIROX_NODE_ID")
+            .default_text("The host name")
+            .help("A name unique in the cluster that stays the same across restarts."),
+    )
+    .add(Setting::text("cluster.cluster_id", "Cluster name").default(d.cluster_id.as_str()).help("Servers only join servers with the same cluster name."))
+    .add(
+        Setting::text("cluster.secret", "Cluster secret")
+            .optional()
+            .secret()
+            .env("KAIROX_CLUSTER_SECRET")
+            .help("A shared password of at least 16 characters every server of the cluster has. Servers without it cannot join or send data."),
+    )
+    .add(
+        Setting::choice(
+            "cluster.discovery.method",
+            "How servers find each other",
+            vec![
+                Choice::new("seeds", "Server list", "A few servers given below by address."),
+                Choice::new("dns", "DNS name", "One DNS name that lists every server."),
+                Choice::new("kubernetes", "Kubernetes", "The pods behind a headless Service."),
+                Choice::new("mdns", "Local network", "Servers announce themselves on the local network (mDNS). For labs and small sites."),
+            ],
+        )
+        .default("seeds")
+        .help("Only the first contact needs this; after that servers tell each other about the rest."),
+    )
+    .add(
+        Setting::list("cluster.discovery.seeds", "Servers to contact")
+            .optional()
+            .placeholder("kairox-1:8091, kairox-2:8091")
+            .help("Server list: two or three servers as host:port of their cluster port. Names are looked up again regularly."),
+    )
+    .add(
+        Setting::text("cluster.discovery.name", "DNS name")
+            .optional()
+            .placeholder("kairox.plant.example:8091")
+            .help("DNS name: a name whose address records list the servers, with the cluster port."),
+    )
+    .add(Setting::text("cluster.discovery.service", "Kubernetes service").optional().placeholder("kairox-cluster").help("Kubernetes: the headless Service in front of the KairoX pods."))
+    .add(Setting::text("cluster.discovery.namespace", "Kubernetes namespace").default("default").help("Kubernetes: the namespace of that Service."))
+    .add(Setting::int("cluster.discovery.port", "Kubernetes cluster port", 1, 65_535).default(8091).help("Kubernetes: the cluster port of the pods."))
+    .add(
+        Setting::address("cluster.rpc_listen", "Cluster port")
+            .default(d.rpc_listen.as_str())
+            .help("Where this server listens for the others (membership and forwarded writes). Open it between the servers only."),
+    )
+    .add(
+        Setting::address("cluster.rpc_advertise", "Cluster address for others")
+            .optional()
+            .env("KAIROX_CLUSTER_RPC_ADVERTISE")
+            .default_text("This server's own address, found automatically")
+            .placeholder("10.0.0.5:8091")
+            .help("Set it when the others must use another address than the one this server sees, such as behind NAT."),
+    )
+    .add(
+        Setting::address("cluster.http_advertise", "Web address for others")
+            .optional()
+            .env("KAIROX_CLUSTER_HTTP_ADVERTISE")
+            .default_text("Found automatically")
+            .help("This server's web and API address as shown on the Cluster page."),
+    )
+    .add(
+        Setting::path("cluster.tls.ca_file", "CA certificate")
+            .optional()
+            .default_text("Off (the secret alone protects the cluster port)")
+            .placeholder("/etc/kairox/tls/cluster-ca.pem")
+            .help("Mutual TLS between servers: the CA that signed every server's certificate. Set all three files; use this on any network others share."),
+    )
+    .add(Setting::path("cluster.tls.cert_file", "Server certificate").optional().placeholder("/etc/kairox/tls/cluster.pem").help("This server's certificate, signed by the CA above."))
+    .add(Setting::path("cluster.tls.key_file", "Server private key").optional().placeholder("/etc/kairox/tls/cluster.key").help("Private key for the certificate above."))
+    .add(
+        Setting::text("cluster.tls.server_name", "Certificate name")
+            .default("kairox-node")
+            .advanced()
+            .help("Name the servers' certificates are checked against. One certificate with this DNS name can serve every server."),
+    )
+    .add(
+        Setting::bool("cluster.forward_writes", "Send writes to their owner")
+            .default(true)
+            .advanced()
+            .help("Each series belongs to one ingest server, which keeps its write-ahead log. Off: every server stores what it receives."),
+    )
+    .add(
+        Setting::int("cluster.gossip_interval_ms", "Gossip interval", 50, 60_000)
+            .default(d.gossip_interval_ms as i64)
+            .unit("ms")
+            .advanced()
+            .help("How often a server tells others what it knows."),
+    )
+    .add(
+        Setting::int("cluster.dead_after_ms", "Declare a server gone after", 150, 3_600_000)
+            .default(d.dead_after_ms as i64)
+            .unit("ms")
+            .advanced()
+            .help("A server not heard from for this long is treated as down and its series move to the others. Must be at least 3 gossip intervals."),
+    );
     r
 }
 
@@ -883,6 +1049,9 @@ mod tests {
             ("connectors.tls.cert_file".to_string(), json!("/c")),
             ("connectors.tls.key_file".to_string(), json!("/k")),
             ("storage.cassandra.tls.ca_file".to_string(), json!("/ca")),
+            ("cluster.tls.ca_file".to_string(), json!("/ca")),
+            ("cluster.tls.cert_file".to_string(), json!("/c")),
+            ("cluster.tls.key_file".to_string(), json!("/k")),
         ]
         .into();
         for s in &reg.settings {

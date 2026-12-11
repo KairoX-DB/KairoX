@@ -2,6 +2,9 @@ import type { ReactNode } from 'react'
 import { Route, Routes } from 'react-router'
 import {
   IconCalendarRepeat,
+  IconGridDots,
+  IconLayoutDashboard,
+  IconServer2,
   IconDatabaseExport,
   IconDatabaseImport,
   IconFileText,
@@ -19,7 +22,7 @@ import {
 } from '@tabler/icons-react'
 import Layout from './components/Layout.tsx'
 import SectionLayout, { type SectionItem } from './components/SectionLayout.tsx'
-import Cluster from './pages/Cluster.tsx'
+import { ClusterNodes, ClusterOverview, ClusterShards } from './pages/Cluster.tsx'
 import { BackupPage, ExportPage, ImportPage, JobsPage, KairosDbPage, SchedulesPage } from './pages/Jobs.tsx'
 import Monitor from './pages/Monitor.tsx'
 import NotFound from './pages/NotFound.tsx'
@@ -62,6 +65,12 @@ const SECURITY: SectionItem[] = [
   { to: 'account', label: 'Your account', icon: IconUser },
 ]
 
+const CLUSTER: SectionItem[] = [
+  { to: '', label: 'Overview', icon: IconLayoutDashboard },
+  { to: 'nodes', label: 'Servers', icon: IconServer2 },
+  { to: 'shards', label: 'Shards', icon: IconGridDots },
+]
+
 const Scroll = ({ children }: { children: ReactNode }) => <div className="kx-page-scroll">{children}</div>
 
 export default function App() {
@@ -82,7 +91,11 @@ export default function App() {
           <Route path="schedules" element={<SchedulesPage />} />
           <Route path="backup" element={<BackupPage />} />
         </Route>
-        <Route path="cluster" element={<Scroll><Cluster /></Scroll>} />
+        <Route path="cluster" element={<SectionLayout title="Cluster" base="/cluster" items={CLUSTER} />}>
+          <Route index element={<ClusterOverview />} />
+          <Route path="nodes" element={<ClusterNodes />} />
+          <Route path="shards" element={<ClusterShards />} />
+        </Route>
         <Route path="monitor" element={<Scroll><Monitor /></Scroll>} />
         <Route path="security" element={<SectionLayout title="Security" base="/security" items={SECURITY} />}>
           <Route index element={<SecurityOverview />} />

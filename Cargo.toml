@@ -53,6 +53,8 @@ parquet = { version = "60.2.0", default-features = false, features = ["zstd"] }
 utoipa = { version = "6.0.0", features = ["preserve_order"] }
 # Time zones and calendar arithmetic. The tz database is bundled so slim
 # containers without tzdata still resolve every IANA zone.
+# Cluster discovery on the local network (labs, small sites); pure Rust.
+mdns-sd = "0.22.1"
 # Job files in S3, Azure Blob or GCS (ADR 0011); one API for every cloud and local disk.
 object_store = { version = "0.14.2", features = ["aws", "azure", "gcp"] }
 jiff = { version = "1.1.1", default-features = false, features = ["std", "tzdb-bundle-always"] }

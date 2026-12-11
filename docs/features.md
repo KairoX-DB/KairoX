@@ -52,7 +52,7 @@ level), 🚧 in progress, ⏳ planned.
 | Jobs page: export, import, backup, progress, downloads | 2 | ✅ |
 | Settings page: every server setting, generated from the schema (search, help, defaults, reset, validation, restart banner, test connection) | 2 | ✅ |
 | Connectors page | 2 | ⏳ |
-| Cluster page (nodes, shards, buffers) | 3 | ⏳ |
+| Cluster pages: overview, servers, shard map | 3 | ✅ |
 
 ## Security
 
@@ -65,16 +65,20 @@ level), 🚧 in progress, ⏳ planned.
 | Users, groups, per-metric ACL (exact, prefix, glob), with a test-access check | 2 | ✅ |
 | API keys limited to metric patterns | 2 | ✅ |
 | Audit log (Cassandra or file, filters and CSV download in the UI) | 2 | ✅ |
-| Node-to-node mTLS, client-certificate login | 3–4 | ⏳ |
+| Node-to-node mTLS (cluster port, with a shared cluster secret) | 3 | ✅ |
+| Client-certificate login | 4 | ⏳ |
 
 ## Cluster
 
 | Feature | Phase | Status |
 |---|---|---|
-| Node roles: ingest, query, coordinator, all | 3 | 🚧 (config only) |
-| Discovery: seeds, DNS, Kubernetes, mDNS, Cassandra registry | 3 | ⏳ |
-| Gossip membership (`chitchat`) | 3 | ⏳ |
-| 4,096 virtual shards, rendezvous hashing, gRPC forwarding | 3 | ⏳ |
+| Node roles: ingest, query, coordinator, all | 3 | ✅ |
+| Discovery: seeds, DNS, Kubernetes (headless Service), mDNS | 3 | ✅ |
+| Gossip membership over the authenticated gRPC cluster port (ADR 0016) | 3 | ✅ |
+| 4,096 virtual shards, rendezvous hashing, gRPC forwarding, local fallback | 3 | ✅ |
+| Leader election (Cassandra lease) for roll-ups and schedules | 3 | ✅ |
+| Separate read datacenter with its own consistency | 3 | ✅ |
+| Query nodes reading unflushed WAL tails | 4 | ⏳ |
 | Optional Kafka / Redpanda tier | 3 | ⏳ |
 | WAL replication to a peer | 4 | ⏳ |
 
