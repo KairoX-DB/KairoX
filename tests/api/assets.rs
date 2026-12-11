@@ -87,13 +87,21 @@ async fn asset_tree() {
     assert_eq!(v[1]["latest"], Value::Null, "no power values");
 
     // Move the line under the enterprise; rename it.
-    let (s, r) =
-        put_json(&app, &format!("/api/v1/assets/{line}"), json!({"name": "Line A", "level": "production_line", "parent": ent}))
-            .await;
+    let (s, r) = put_json(
+        &app,
+        &format!("/api/v1/assets/{line}"),
+        json!({"name": "Line A", "level": "production_line", "parent": ent}),
+    )
+    .await;
     assert_eq!(s, 200, "{r}");
     let (_, r) = get(&app, &format!("/api/v1/assets/{oven}")).await;
     assert_eq!(r["path"], "Acme/Line A/Oven");
-    let (s, _) = put_json(&app, &format!("/api/v1/assets/{ent}"), json!({"name": "Acme", "level": "enterprise", "parent": oven})).await;
+    let (s, _) = put_json(
+        &app,
+        &format!("/api/v1/assets/{ent}"),
+        json!({"name": "Acme", "level": "enterprise", "parent": oven}),
+    )
+    .await;
     assert_eq!(s, 400, "an asset cannot move below its own child");
 
     assert_eq!(delete(&app, &format!("/api/v1/assets/{ent}")).await, 409);
@@ -149,26 +157,25 @@ async fn put_rule(app: &axum::Router, rule: Value) -> (u16, Value) {
 async fn compression_rules_apply_at_ingest() {
     let app = admin_app().await;
     assert_eq!(
-        post_json(&app, "/api/v1/compression/rules", json!({"metric": "m", "mode": "deadband", "deviation": 1})).await.0,
+        post_json(&app, "/api/v1/compression/rules", json!({"metric": "m", "mode": "deadband", "deviation": 1}))
+            .await
+            .0,
         401,
         "rules need the admin"
     );
-    let (s, r) = put_rule(&app, json!({"metric": "flow", "mode": "deadband", "deviation": 0.5}))
-        .await;
+    let (s, r) = put_rule(&app, json!({"metric": "flow", "mode": "deadband", "deviation": 0.5})).await;
     assert_eq!(s, 200, "{r}");
-    let (s, _) = put_rule(&app, json!({"metric": "a*b", "mode": "deadband", "deviation": 1}))
-        .await;
+    let (s, _) = put_rule(&app, json!({"metric": "a*b", "mode": "deadband", "deviation": 1})).await;
     assert_eq!(s, 400);
-    let (s, _) =
-        put_rule(&app, json!({"metric": "x", "mode": "deadband", "deviation": -1})).await;
+    let (s, _) = put_rule(&app, json!({"metric": "x", "mode": "deadband", "deviation": -1})).await;
     assert_eq!(s, 400);
-    put_rule(&app, json!({"metric": "line.*", "mode": "swinging_door", "deviation": 0.1}))
-        .await;
+    put_rule(&app, json!({"metric": "line.*", "mode": "swinging_door", "deviation": 0.1})).await;
     let (_, r) = get(&app, "/api/v1/compression").await;
     assert_eq!(r["enabled"], true);
     assert_eq!(r["rules"].as_array().unwrap().len(), 2);
 
-    let flow: Vec<Value> = [10.0, 10.2, 10.4, 11.0, 11.1, 9.0].iter().enumerate().map(|(i, v)| json!([1000 + i as i64, v])).collect();
+    let flow: Vec<Value> =
+        [10.0, 10.2, 10.4, 11.0, 11.1, 9.0].iter().enumerate().map(|(i, v)| json!([1000 + i as i64, v])).collect();
     let ramp: Vec<Value> = (0..50).map(|i| json!([1000 + i, i * 2])).collect();
     let w = json!([{"name": "flow", "tags": {"p": "1"}, "datapoints": flow},
                    {"name": "line.speed", "tags": {"p": "1"}, "datapoints": ramp},
@@ -206,7 +213,6 @@ async fn compression_rules_apply_at_ingest() {
     assert_eq!(p["sample"]["original"].as_array().unwrap().len(), 100);
     assert_eq!(p["sample"]["kept"].as_array().unwrap().len() as u64, kept);
     assert_eq!(raw(&app, "wave").await.len(), 100);
-
 }
 
 #[tokio::test]
@@ -220,7 +226,8 @@ async fn compression_needs_admin_and_assets_need_write() {
     );
     // Mixed mode: anonymous callers read and write data, but admin pages
     // need the admin.
-    let (s, _) = post_json(&app, "/api/v1/compression/rules", json!({"metric": "m", "mode": "deadband", "deviation": 1})).await;
+    let (s, _) =
+        post_json(&app, "/api/v1/compression/rules", json!({"metric": "m", "mode": "deadband", "deviation": 1})).await;
     assert!(s == 401 || s == 403, "{s}");
     let (s, _) = get(&app, "/api/v1/compression/stats").await;
     assert_eq!(s, 200);

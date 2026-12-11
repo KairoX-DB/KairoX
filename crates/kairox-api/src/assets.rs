@@ -101,7 +101,8 @@ pub async fn get_one(State(api): State<Ctx>, Path(id): Path<String>) -> Response
     let mut v = view(&tree, a);
     let mut kids: Vec<&Asset> = tree.children(Some(&id)).collect();
     kids.sort_by(|x, y| x.name.cmp(&y.name));
-    v["children"] = json!(kids.iter().map(|c| json!({"id": c.id, "name": c.name, "level": c.level})).collect::<Vec<_>>());
+    v["children"] =
+        json!(kids.iter().map(|c| json!({"id": c.id, "name": c.name, "level": c.level})).collect::<Vec<_>>());
     Json(v).into_response()
 }
 

@@ -110,8 +110,8 @@ Node roles, 4,096-shard routing, gossip and discovery, dc_write/dc_read split, c
 - [ ] Optional Kafka / Redpanda tier
 - [ ] Node-to-node mTLS
 - [ ] Load test at 1 billion points per hour
-- [ ] ISA-95 asset hierarchy
-- [ ] Deadband and swinging-door compression
+- [x] ISA-95 asset hierarchy
+- [x] Deadband and swinging-door compression
 - [ ] Helm chart
 
 ### Phase 4: Hardening

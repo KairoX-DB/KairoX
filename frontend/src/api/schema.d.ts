@@ -142,6 +142,77 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/assets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Every asset, sorted by path. */
+        get: operations["list_assets"];
+        put?: never;
+        /** Create an asset. Needs write access, and read access to every bound metric. */
+        post: operations["create_asset"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/assets/levels": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The ISA-95 levels, top to bottom. */
+        get: operations["asset_levels"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/assets/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One asset, its path and its direct children. */
+        get: operations["get_asset"];
+        /** Replace an asset: rename, move (`parent`), change its level or bindings. */
+        put: operations["update_asset"];
+        post?: never;
+        /** Delete an asset. An asset with children needs `recursive=true`. */
+        delete: operations["delete_asset"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/assets/{id}/values": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The latest value of each series bound to an asset. */
+        get: operations["asset_values"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/audit": {
         parameters: {
             query?: never;
@@ -239,6 +310,91 @@ export interface paths {
         };
         /** Access mode, whether setup is needed, and who the caller is. */
         get: operations["auth_status"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/compression": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Whether compression is on, and the rules. */
+        get: operations["compression_rules"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/compression/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Run a rule over stored data (at most 2 million values) and report what it would keep. Changes nothing. */
+        post: operations["compression_preview"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/compression/rules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Add or replace a rule. Admin only. Held values are stored first. */
+        post: operations["put_compression_rule"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/compression/rules/{metric}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove a rule (the metric name or prefix, URL-encoded). Admin only. */
+        delete: operations["delete_compression_rule"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/compression/stats": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Values received and stored by compression rules since the server started. */
+        get: operations["compression_stats"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1165,6 +1321,117 @@ export interface components {
              */
             created: number;
         };
+        Asset: {
+            id: string;
+            name: string;
+            level: string;
+            parent?: string | null;
+            description: string;
+            attributes: {
+                [key: string]: string;
+            };
+            bindings: components["schemas"]["Binding"][];
+            /** Format: int64 */
+            created: number;
+            /** Format: int64 */
+            updated: number;
+            /** @description Who last changed it. */
+            by: string;
+            /** @description Names from the root down, joined with `/` (lists only). */
+            path?: string | null;
+        };
+        AssetChild: {
+            id: string;
+            name: string;
+            level: string;
+        };
+        AssetDeleted: {
+            /** @description Children first. */
+            deleted: string[];
+        };
+        /** @description One asset with its path and direct children. */
+        AssetDetail: components["schemas"]["Asset"] & {
+            children: components["schemas"]["AssetChild"][];
+        };
+        /**
+         * @description An asset as created or replaced.
+         * @example {
+         *       "attributes": {
+         *         "vendor": "Acme"
+         *       },
+         *       "bindings": [
+         *         {
+         *           "metric": "line1.oven.temp",
+         *           "name": "temperature",
+         *           "tags": {
+         *             "zone": "2"
+         *           },
+         *           "unit": "°C"
+         *         }
+         *       ],
+         *       "description": "Curing oven",
+         *       "level": "work_cell",
+         *       "name": "Oven 2",
+         *       "parent": "3f9a0c1d2e4b5a6c"
+         *     }
+         */
+        AssetInput: {
+            /** @description 1 to 256 bytes, no `/`; unique among its siblings. */
+            name: string;
+            /** @description An ISA-95 level id (see `GET /api/v1/assets/levels`). */
+            level: string;
+            /** @description The parent's id; leave out for a root. */
+            parent?: string | null;
+            description?: string | null;
+            /** @description Up to 64 free attributes. */
+            attributes?: {
+                [key: string]: string;
+            } | null;
+            /** @description Up to 256 bindings. */
+            bindings?: components["schemas"]["Binding"][] | null;
+        };
+        AssetLevel: {
+            /**
+             * @description `enterprise`, `site`, `area`, `process_cell`, `production_unit`,
+             *     `production_line`, `storage_zone`, `unit`, `work_cell`,
+             *     `storage_unit`, `equipment_module` or `control_module`.
+             */
+            id: string;
+            label: string;
+            /**
+             * Format: int32
+             * @description 0 (enterprise) to 6 (control module); a child is always deeper.
+             */
+            rank: number;
+            description: string;
+            /** @description Levels that may sit directly below this one. */
+            children: string[];
+        };
+        AssetLevelList: {
+            levels: components["schemas"]["AssetLevel"][];
+        };
+        AssetList: {
+            /** @description Sorted by path; each with `path` and `children` (a count). */
+            assets: components["schemas"]["Value"][];
+        };
+        AssetValue: {
+            asset: string;
+            path: string;
+            binding: string;
+            metric: string;
+            tags: {
+                [key: string]: string;
+            };
+            unit: string;
+            latest?: components["schemas"]["LatestValue"] | null;
+            /** @description Set when the caller may not read the metric (no value is shown). */
+            forbidden?: boolean | null;
+        };
+        AssetValues: {
+            values: components["schemas"]["AssetValue"][];
+            /** Format: int64 */
+            lookback_secs: number;
+        };
         /** @description One audit event. */
         AuditEvent: {
             /**
@@ -1195,6 +1462,19 @@ export interface components {
             ready: boolean;
             principal: components["schemas"]["Principal"];
         };
+        /** @description A named link from an asset to the series that measure it. */
+        Binding: {
+            /** @description Unique per asset, e.g. `temperature`. */
+            name: string;
+            metric: string;
+            /** @description Every tag listed must match; empty: every series of the metric. */
+            tags?: {
+                [key: string]: string;
+            } | null;
+            /** @description Engineering unit. */
+            unit?: string | null;
+            description?: string | null;
+        };
         /** @enum {string} */
         CheckKind: "user" | "api_key" | "anonymous";
         /** @description Whose access to test: a user, an API key (by id) or anonymous clients. */
@@ -1202,6 +1482,112 @@ export interface components {
             kind: components["schemas"]["CheckKind"];
             /** @description User name or key id; leave out for anonymous. */
             name?: string | null;
+        };
+        CompressionMetricStats: {
+            metric: string;
+            /** @description The rule that applies now, if any. */
+            rule?: string | null;
+            /** Format: int64 */
+            received: number;
+            /** Format: int64 */
+            stored: number;
+            /**
+             * Format: double
+             * @description received / stored.
+             */
+            ratio?: number | null;
+        };
+        /** @enum {string} */
+        CompressionMode: "deadband" | "swinging_door";
+        CompressionPreview: {
+            metric: string;
+            mode: components["schemas"]["CompressionMode"];
+            /** Format: double */
+            deviation: number;
+            /** Format: int64 */
+            max_interval_ms?: number | null;
+            /** @description Only series with these tags. */
+            tags?: {
+                [key: string]: string;
+            } | null;
+            /** Format: int64 */
+            start_absolute: number;
+            /**
+             * Format: int64
+             * @description Default now.
+             */
+            end_absolute?: number | null;
+        };
+        CompressionPreviewResult: {
+            /** Format: int64 */
+            series: number;
+            /** Format: int64 */
+            received: number;
+            /** Format: int64 */
+            stored: number;
+            /** Format: double */
+            ratio?: number | null;
+            sample: components["schemas"]["CompressionSample"];
+        };
+        /**
+         * @description Compression of a metric, or of every metric under a prefix (`plant1.*`).
+         * @example {
+         *       "deviation": 0.5,
+         *       "max_interval_ms": 3600000,
+         *       "metric": "line1.oven.temp",
+         *       "mode": "swinging_door",
+         *       "note": "sensor accuracy ±0.5 °C"
+         *     }
+         */
+        CompressionRule: {
+            /** @description A metric name, or a prefix ending in `*`. The longest match wins. */
+            metric: string;
+            mode: components["schemas"]["CompressionMode"];
+            /**
+             * Format: double
+             * @description The error band, in the metric's unit (at least 0).
+             */
+            deviation: number;
+            /**
+             * Format: int64
+             * @description Store a value at least this often (data time); 0 or absent: no limit.
+             */
+            max_interval_ms?: number | null;
+            note?: string | null;
+        };
+        CompressionRules: {
+            /** @description `[compression] enabled`. */
+            enabled: boolean;
+            rules: components["schemas"]["CompressionRule"][];
+        };
+        CompressionSample: {
+            /** @description Up to 2,000 values of the first series, `[timestamp, value]`. */
+            original: components["schemas"]["Value"][];
+            /** @description The ones the rule keeps. */
+            kept: components["schemas"]["Value"][];
+        };
+        /** @description Since this server started. */
+        CompressionStats: {
+            enabled: boolean;
+            /** Format: int64 */
+            received: number;
+            /** Format: int64 */
+            stored: number;
+            /** Format: double */
+            ratio?: number | null;
+            /**
+             * Format: int64
+             * @description Values the swinging door holds in memory.
+             */
+            held: number;
+            /** Format: int64 */
+            series: number;
+            /**
+             * Format: int64
+             * @description Values stored uncompressed because `[compression] max_series` was reached.
+             */
+            untracked: number;
+            metrics: components["schemas"]["CompressionMetricStats"][];
         };
         Corrected: {
             /** Format: int64 */
@@ -1403,6 +1789,16 @@ export interface components {
         JobStatus: "queued" | "running" | "succeeded" | "failed" | "cancelled";
         KeyList: {
             keys: components["schemas"]["ApiKey"][];
+        };
+        LatestValue: {
+            /** Format: int64 */
+            timestamp: number;
+            value: components["schemas"]["Value"];
+            quality: components["schemas"]["Quality"];
+            /** @description The tags of the series the value came from. */
+            series: {
+                [key: string]: string;
+            };
         };
         Login: {
             username: string;
@@ -2321,6 +2717,248 @@ export interface operations {
             };
         };
     };
+    list_assets: {
+        parameters: {
+            query?: {
+                /** @description Text in the path, description, an attribute, a binding or its metric */
+                q?: string;
+                /** @description Only assets with a binding to this metric */
+                metric?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssetList"];
+                };
+            };
+        };
+    };
+    create_asset: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AssetInput"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Asset"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Errors"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Errors"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Errors"];
+                };
+            };
+        };
+    };
+    asset_levels: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssetLevelList"];
+                };
+            };
+        };
+    };
+    get_asset: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssetDetail"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Errors"];
+                };
+            };
+        };
+    };
+    update_asset: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AssetInput"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Asset"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Errors"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Errors"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Errors"];
+                };
+            };
+        };
+    };
+    delete_asset: {
+        parameters: {
+            query?: {
+                /** @description Also delete every asset below */
+                recursive?: boolean;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssetDeleted"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Errors"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Errors"];
+                };
+            };
+        };
+    };
+    asset_values: {
+        parameters: {
+            query?: {
+                /** @description How far back to look; default 3600, at most 31 days */
+                lookback_secs?: number;
+                /** @description Include every asset below */
+                descendants?: boolean;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssetValues"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Errors"];
+                };
+            };
+        };
+    };
     audit_log: {
         parameters: {
             query?: {
@@ -2498,6 +3136,142 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AuthStatus"];
+                };
+            };
+        };
+    };
+    compression_rules: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompressionRules"];
+                };
+            };
+        };
+    };
+    compression_preview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CompressionPreview"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompressionPreviewResult"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Errors"];
+                };
+            };
+        };
+    };
+    put_compression_rule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CompressionRule"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompressionRule"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Errors"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Errors"];
+                };
+            };
+        };
+    };
+    delete_compression_rule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                metric: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Errors"];
+                };
+            };
+        };
+    };
+    compression_stats: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompressionStats"];
                 };
             };
         };

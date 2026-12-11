@@ -106,3 +106,10 @@ enabled = false
 listen = "127.0.0.1:8090"             # this host only; 0.0.0.0:8090 for connectors elsewhere
 # tls = { cert_file = "/etc/kairox/tls/server.pem", key_file = "/etc/kairox/tls/server.key" }
 max_batch_points = 50000              # most points in one write batch
+
+# Deadband and swinging-door compression of incoming values. The rules per
+# metric are set in the web UI (Assets > Compression) or /api/v1/compression.
+[compression]
+enabled = true
+hold_secs = 300                       # longest a swinging-door value waits in memory
+max_series = 1000000                  # series compressed at once; more are stored as they come

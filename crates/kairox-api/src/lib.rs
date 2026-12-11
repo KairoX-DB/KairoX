@@ -737,11 +737,21 @@ async fn prometheus(State(api): State<Ctx>) -> Response {
     }
     let z = api.compressor.stats();
     for (name, help, counter, v) in [
-        ("kairox_compression_received_total", "Values received by metrics with a compression rule", true, z.received as f64),
+        (
+            "kairox_compression_received_total",
+            "Values received by metrics with a compression rule",
+            true,
+            z.received as f64,
+        ),
         ("kairox_compression_stored_total", "Values stored by compression rules", true, z.stored as f64),
         ("kairox_compression_held", "Values held in memory by the swinging door", false, z.held as f64),
         ("kairox_compression_series", "Series with compression state", false, z.series as f64),
-        ("kairox_compression_untracked_total", "Values not compressed because the series limit was reached", true, z.untracked as f64),
+        (
+            "kairox_compression_untracked_total",
+            "Values not compressed because the series limit was reached",
+            true,
+            z.untracked as f64,
+        ),
     ] {
         metrics::sample(&mut body, name, help, counter, v);
     }

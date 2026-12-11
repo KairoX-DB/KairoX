@@ -138,8 +138,8 @@ pub async fn list(State(api): State<Ctx>) -> Response {
 
 fn rule_from(body: &Bytes) -> Result<Rule, Response> {
     let b = parse_json(body)?;
-    let r: Rule = serde_json::from_value(b)
-        .map_err(|e| errors(StatusCode::BAD_REQUEST, vec![format!("invalid rule: {e}")]))?;
+    let r: Rule =
+        serde_json::from_value(b).map_err(|e| errors(StatusCode::BAD_REQUEST, vec![format!("invalid rule: {e}")]))?;
     r.validate().map_err(|e| errors(StatusCode::BAD_REQUEST, vec![e]))?;
     Ok(r)
 }
@@ -266,7 +266,9 @@ pub async fn preview(State(api): State<Ctx>, access: AccessExt, body: Bytes) -> 
     if total > PREVIEW_MAX_POINTS {
         return errors(
             StatusCode::BAD_REQUEST,
-            vec![format!("the range holds {total} points; preview at most {PREVIEW_MAX_POINTS} (choose a shorter range or tags)")],
+            vec![format!(
+                "the range holds {total} points; preview at most {PREVIEW_MAX_POINTS} (choose a shorter range or tags)"
+            )],
         );
     }
     let c = Compressor::new(usize::MAX);

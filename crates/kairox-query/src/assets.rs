@@ -138,12 +138,12 @@ impl Level {
             return false;
         }
         // A work unit directly below a work center must be of its kind.
-        match (self, child) {
-            (ProcessCell | ProductionUnit, WorkCell | StorageUnit) => false,
-            (ProductionLine, Unit | StorageUnit) => false,
-            (StorageZone, Unit | WorkCell) => false,
-            _ => true,
-        }
+        !matches!(
+            (self, child),
+            (ProcessCell | ProductionUnit, WorkCell | StorageUnit)
+                | (ProductionLine, Unit | StorageUnit)
+                | (StorageZone, Unit | WorkCell)
+        )
     }
 }
 
@@ -323,7 +323,9 @@ impl Tree {
 
     /// Assets with a binding to `metric`, and the binding.
     pub fn bound_to<'a>(&'a self, metric: &'a str) -> impl Iterator<Item = (&'a Asset, &'a Binding)> + 'a {
-        self.assets.values().flat_map(move |a| a.bindings.iter().filter(move |b| b.metric == metric).map(move |b| (a, b)))
+        self.assets
+            .values()
+            .flat_map(move |a| a.bindings.iter().filter(move |b| b.metric == metric).map(move |b| (a, b)))
     }
 
     /// Check `input` as asset `id` (new or existing) against the tree.
@@ -527,7 +529,10 @@ mod tests {
         let t = load(&s).await.unwrap();
         assert_eq!(t.assets.len(), 4);
         assert_eq!(t.path(&press.id), "Acme/Pune/Line 1/Press");
-        assert_eq!(t.subtree(&site.id).iter().map(|a| a.name.as_str()).collect::<Vec<_>>(), ["Pune", "Line 1", "Press"]);
+        assert_eq!(
+            t.subtree(&site.id).iter().map(|a| a.name.as_str()).collect::<Vec<_>>(),
+            ["Pune", "Line 1", "Press"]
+        );
         assert_eq!(t.bound_to("press.force").count(), 1);
 
         // Wrong level, duplicate name, cycle, missing parent.
@@ -546,7 +551,8 @@ mod tests {
         assert!(matches!(e, Err(AssetError::Invalid(m)) if m.contains("work cell")));
 
         // Rename and move keep id and creation time.
-        let moved = update(&s, &line.id, input("Line A", Level::ProductionLine, Some(&ent.id)), "bob", 9).await.unwrap();
+        let moved =
+            update(&s, &line.id, input("Line A", Level::ProductionLine, Some(&ent.id)), "bob", 9).await.unwrap();
         assert_eq!((moved.created, moved.updated, moved.by.as_str()), (3, 9, "bob"));
         assert_eq!(load(&s).await.unwrap().path(&press.id), "Acme/Line A/Press");
 

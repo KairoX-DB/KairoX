@@ -516,13 +516,8 @@ impl Compressor {
     }
 
     pub fn stats(&self) -> Stats {
-        let mut metrics: Vec<(String, Counts)> = self
-            .counts
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .iter()
-            .map(|(k, v)| (k.clone(), *v))
-            .collect();
+        let mut metrics: Vec<(String, Counts)> =
+            self.counts.lock().unwrap_or_else(|e| e.into_inner()).iter().map(|(k, v)| (k.clone(), *v)).collect();
         metrics.sort_by(|a, b| a.0.cmp(&b.0));
         Stats {
             enabled: self.enabled(),

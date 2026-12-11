@@ -1528,8 +1528,6 @@ fn settings_action() {}
 
 // ---- assets ----------------------------------------------------------------
 
-type Map = std::collections::BTreeMap<String, String>;
-
 #[derive(Serialize, Deserialize, ToSchema)]
 pub struct AssetLevel {
     /// `enterprise`, `site`, `area`, `process_cell`, `production_unit`,
@@ -1556,7 +1554,7 @@ pub struct Binding {
     pub name: String,
     pub metric: String,
     /// Every tag listed must match; empty: every series of the metric.
-    pub tags: Option<Map>,
+    pub tags: Option<std::collections::BTreeMap<String, String>>,
     /// Engineering unit.
     pub unit: Option<String>,
     pub description: Option<String>,
@@ -1575,7 +1573,7 @@ pub struct AssetInput {
     pub parent: Option<String>,
     pub description: Option<String>,
     /// Up to 64 free attributes.
-    pub attributes: Option<Map>,
+    pub attributes: Option<std::collections::BTreeMap<String, String>>,
     /// Up to 256 bindings.
     pub bindings: Option<Vec<Binding>>,
 }
@@ -1587,7 +1585,7 @@ pub struct Asset {
     pub level: String,
     pub parent: Option<String>,
     pub description: String,
-    pub attributes: Map,
+    pub attributes: std::collections::BTreeMap<String, String>,
     pub bindings: Vec<Binding>,
     pub created: i64,
     pub updated: i64,
@@ -1630,7 +1628,7 @@ pub struct LatestValue {
     pub value: J,
     pub quality: Quality,
     /// The tags of the series the value came from.
-    pub series: Map,
+    pub series: std::collections::BTreeMap<String, String>,
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -1639,7 +1637,7 @@ pub struct AssetValue {
     pub path: String,
     pub binding: String,
     pub metric: String,
-    pub tags: Map,
+    pub tags: std::collections::BTreeMap<String, String>,
     pub unit: String,
     /// Null when the series has no value within the look-back.
     pub latest: Option<LatestValue>,
@@ -1761,7 +1759,7 @@ pub struct CompressionPreview {
     pub deviation: f64,
     pub max_interval_ms: Option<i64>,
     /// Only series with these tags.
-    pub tags: Option<Map>,
+    pub tags: Option<std::collections::BTreeMap<String, String>>,
     pub start_absolute: i64,
     /// Default now.
     pub end_absolute: Option<i64>,
