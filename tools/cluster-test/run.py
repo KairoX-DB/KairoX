@@ -1,0 +1,372 @@
+#!/usr/bin/env python3
+"""Multi-server cluster tests (docs/testing/cluster-test-plan.md).
+
+Test tool only. Drives KairoX nodes on real servers over SSH, writes load with
+kairox-loadgen, and checks /api/v1/cluster on every node.
+
+    python tools/cluster-test/run.py hosts.json setup        # copy build, write configs
+    python tools/cluster-test/run.py hosts.json T1 T2 ...    # run tests
+    python tools/cluster-test/run.py hosts.json all
+    python tools/cluster-test/run.py hosts.json teardown
+
+hosts.json:
+    {
+      "ssh_key": "~/.ssh/iotfi_do.pem",
+      "user": "biswa",
+      "cassandra": "172.16.0.11:9042",
+      "build": "/mnt/ssd/kairox-target-a/release",   # on the first host
+      "admin_password_file": "~/.kairox-cluster-test-admin",
+      "nodes": [{"name": "kx1", "host": "172.16.0.11"}, ...]
+    }
+
+The cluster secret and the admin password are generated, kept in files on
+this machine, and never printed.
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+import os
+import secrets
+import subprocess
+import sys
+import time
+import urllib.request
+from pathlib import Path
+
+DIR = "kx-cluster-test"
+HTTP, RPC = 8180, 8191
+KEYSPACE = "kx_cluster_test"
+
+
+class Env:
+    def __init__(self, path: str):
+        self.cfg = json.loads(Path(path).read_text())
+        self.key = os.path.expanduser(self.cfg["ssh_key"])
+        self.user = self.cfg["user"]
+        self.nodes = self.cfg["nodes"]
+        self.first = self.nodes[0]["host"]
+        state = Path(os.path.expanduser(self.cfg.get("state_dir", "~/.kairox-cluster-test")))
+        state.mkdir(parents=True, exist_ok=True)
+        self.secret = self._keep(state / "secret", lambda: secrets.token_urlsafe(24))
+        self.password = self._keep(state / "admin", lambda: secrets.token_urlsafe(18))
+
+    @staticmethod
+    def _keep(p: Path, make) -> str:
+        if not p.exists():
+            p.write_text(make())
+            p.chmod(0o600)
+        return p.read_text().strip()
+
+    def ssh(self, host: str, cmd: str, check=True, timeout=600) -> str:
+        r = subprocess.run(
+            ["ssh", "-i", self.key, "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new",
+             f"{self.user}@{host}", cmd],
+            capture_output=True, text=True, timeout=timeout,
+        )
+        if check and r.returncode != 0:
+            raise RuntimeError(f"{host}: {cmd[:80]}: {r.stderr.strip()[-400:]}")
+        return r.stdout
+
+    def url(self, n: dict, path: str) -> str:
+        return f"http://{n['host']}:{HTTP}{path}"
+
+    def get(self, n: dict, path: str, admin=True, timeout=5):
+        req = urllib.request.Request(self.url(n, path))
+        if admin:
+            tok = base64.b64encode(f"admin:{self.password}".encode()).decode()
+            req.add_header("authorization", f"Basic {tok}")
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            body = r.read()
+            return json.loads(body) if body and path != "/metrics" else body.decode()
+
+
+def config(env: Env, n: dict, role="all", secret=None, tls=True) -> str:
+    seeds = ", ".join(f'"{m["host"]}:{RPC}"' for m in env.nodes[:2])
+    t = f"""[node]
+role = "{role}"
+data_dir = "/home/{env.user}/{DIR}/data"
+[http]
+listen = "0.0.0.0:{HTTP}"
+[storage]
+backend = "cassandra"
+[storage.cassandra]
+contact_points = ["{env.cfg['cassandra']}"]
+keyspace = "{KEYSPACE}"
+security_keyspace = "{KEYSPACE}_sec"
+[cluster]
+enabled = true
+node_id = "{n['name']}"
+secret = "{secret or env.secret}"
+rpc_listen = "0.0.0.0:{RPC}"
+rpc_advertise = "{n['host']}:{RPC}"
+http_advertise = "{n['host']}:{HTTP}"
+discovery = {{ method = "seeds", seeds = [{seeds}] }}
+"""
+    if tls:
+        t += f"""[cluster.tls]
+ca_file = "/home/{env.user}/{DIR}/tls/ca.pem"
+cert_file = "/home/{env.user}/{DIR}/tls/node.pem"
+key_file = "/home/{env.user}/{DIR}/tls/node.key"
+"""
+    return t
+
+
+def write_config(env: Env, n: dict, **kw):
+    text = config(env, n, **kw).replace("'", "'\\''")
+    env.ssh(n["host"], f"mkdir -p ~/{DIR}/data && printf '%s' '{text}' > ~/{DIR}/kairox.toml && chmod 600 ~/{DIR}/kairox.toml")
+
+
+def start(env: Env, n: dict):
+    env.ssh(n["host"], f"cd ~/{DIR} && (nohup ./kairox --config kairox.toml > kairox.log 2>&1 &) ; sleep 0.5")
+
+
+def stop(env: Env, n: dict, signal="TERM"):
+    env.ssh(n["host"], f"pkill -{signal} -f '{DIR}/kairox.toml|./kairox --config kairox.toml' ; sleep 1", check=False)
+
+
+def view(env: Env, n: dict):
+    try:
+        return env.get(n, "/api/v1/cluster")
+    except Exception:
+        return None
+
+
+def wait(desc: str, cond, timeout: float, every=0.5) -> float:
+    t0 = time.time()
+    while time.time() - t0 < timeout:
+        if cond():
+            return time.time() - t0
+        time.sleep(every)
+    raise AssertionError(f"timed out after {timeout:.0f} s: {desc}")
+
+
+def agree(env: Env, live: list[dict]) -> bool:
+    """Every live node sees exactly the live set as alive, with the same shard owners."""
+    names = sorted(m["name"] for m in live)
+    seen = []
+    for n in live:
+        v = view(env, n)
+        if not v:
+            return False
+        alive = sorted(m["id"] for m in v["members"] if m["alive"])
+        if alive != names:
+            return False
+        seen.append((tuple(v["owners"]), tuple(v["shards"])))
+    return len(set(seen)) == 1
+
+
+def leaders(env: Env, live: list[dict]) -> list[str]:
+    out = set()
+    for n in live:
+        v = view(env, n)
+        if v:
+            out |= {m["id"] for m in v["members"] if m["alive"] and m["stats"]["leader"]}
+    return sorted(out)
+
+
+def loadgen(env: Env, targets: list[dict], prefix: str, rate: int, secs: int) -> list[subprocess.Popen]:
+    """One verifying loadgen per target node, run on the first host."""
+    procs = []
+    per = max(1, rate // len(targets))
+    for n in targets:
+        cmd = (f"~/{DIR}/kairox-loadgen --url {env.url(n, '')} --series 2000 --rate {per} --duration {secs} "
+               f"--prefix {prefix}_{n['name']} --verify --verify-wait 120")
+        procs.append(subprocess.Popen(
+            ["ssh", "-i", env.key, "-o", "BatchMode=yes", f"{env.user}@{env.first}", cmd],
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True))
+    return procs
+
+
+def finish(procs: list[subprocess.Popen]) -> list[str]:
+    out = []
+    for p in procs:
+        text, _ = p.communicate(timeout=900)
+        if p.returncode != 0:
+            raise AssertionError(f"loadgen failed (lost or doubled points?):\n{text[-1500:]}")
+        out.append(text.strip().splitlines()[-1] if text.strip() else "")
+    return out
+
+
+def counter(env: Env, n: dict, name: str) -> float:
+    for line in env.get(n, "/metrics", admin=False).splitlines():
+        if line.startswith(name + " "):
+            return float(line.split()[1])
+    return 0.0
+
+
+# ------------------------------------------------------------------ tests
+
+def t1(env: Env):
+    """Bootstrap: start one by one; all agree; even spread; one leader."""
+    for n in env.nodes:
+        start(env, n)
+        time.sleep(10)
+    t = wait("all nodes agree", lambda: agree(env, env.nodes), 30)
+    v = view(env, env.nodes[0])
+    share = [m["shards"] / 4096 for m in v["members"]]
+    even = 1 / len(env.nodes)
+    assert all(abs(s - even) < 0.03 for s in share), f"uneven spread {share}"
+    wait("one leader", lambda: len(leaders(env, env.nodes)) == 1, 20)
+    return f"converged {t:.1f} s after the last start; spread {[round(s, 3) for s in share]}"
+
+
+def t2(env: Env):
+    """Join under load."""
+    *base, last = env.nodes
+    stop(env, last)
+    wait("others drop the last node", lambda: agree(env, base), 30)
+    before = view(env, base[0])
+    procs = loadgen(env, base, "t2", 50_000, 90)
+    time.sleep(20)
+    start(env, last)
+    t = wait("join converges", lambda: agree(env, env.nodes), 30)
+    after = view(env, base[0])
+    moved = sum(1 for a, b in zip(before["shards"], after["shards"])
+                if before["owners"][a] != after["owners"][b])
+    finish(procs)
+    assert moved < 4096 / len(env.nodes) * 1.15, f"{moved} shards moved"
+    return f"converged {t:.1f} s; {moved} shards moved"
+
+
+def t3(env: Env):
+    """Graceful leave under load: no fallback points."""
+    *rest, last = env.nodes
+    fb = sum(counter(env, n, "kairox_cluster_fallback_points_total") for n in rest)
+    procs = loadgen(env, rest, "t3", 50_000, 60)
+    time.sleep(15)
+    stop(env, last, "TERM")
+    t = wait("leave converges", lambda: agree(env, rest), 10)
+    finish(procs)
+    fb2 = sum(counter(env, n, "kairox_cluster_fallback_points_total") for n in rest)
+    start(env, last)
+    wait("rejoin", lambda: agree(env, env.nodes), 30)
+    assert fb2 == fb, f"{fb2 - fb} fallback points on a graceful leave"
+    return f"shards moved in {t:.1f} s"
+
+
+def t4_t5(env: Env):
+    """Crash and return."""
+    victim = env.nodes[2]
+    rest = [n for n in env.nodes if n is not victim]
+    gen = next(m["generation"] for m in view(env, rest[0])["members"] if m["id"] == victim["name"])
+    procs = loadgen(env, rest, "t4", 50_000, 90)
+    time.sleep(15)
+    stop(env, victim, "KILL")
+    t = wait("crash detected", lambda: agree(env, rest), 20)
+    time.sleep(10)
+    start(env, victim)
+    t2 = wait("return converges", lambda: agree(env, env.nodes), 30)
+    finish(procs)
+    members = view(env, rest[0])["members"]
+    entries = [m for m in members if m["id"] == victim["name"]]
+    assert len(entries) == 1 and entries[0]["generation"] > gen, entries
+    return f"down after {t:.1f} s; back in {t2:.1f} s"
+
+
+def t6(env: Env):
+    """Leader handoff."""
+    wait("a leader", lambda: len(leaders(env, env.nodes)) == 1, 20)
+    lead = leaders(env, env.nodes)[0]
+    node = next(n for n in env.nodes if n["name"] == lead)
+    rest = [n for n in env.nodes if n is not node]
+    stop(env, node, "KILL")
+    t = wait("new leader", lambda: len(leaders(env, rest)) == 1 and leaders(env, rest)[0] != lead, 30)
+    start(env, node)
+    wait("rejoin", lambda: agree(env, env.nodes), 30)
+    assert len(leaders(env, env.nodes)) == 1
+    return f"{lead} killed; new leader after {t:.1f} s"
+
+
+def t8(env: Env):
+    """A node with a wrong secret is refused."""
+    n = dict(env.nodes[-1])
+    stop(env, n)
+    rejected = sum(counter(env, m, "kairox_cluster_rejected_calls_total") for m in env.nodes[:-1])
+    write_config(env, n, secret="wrong-secret-" + secrets.token_hex(8))
+    start(env, n)
+    time.sleep(10)
+    names = sorted(m["id"] for m in view(env, env.nodes[0])["members"] if m["alive"])
+    after = sum(counter(env, m, "kairox_cluster_rejected_calls_total") for m in env.nodes[:-1])
+    stop(env, n)
+    write_config(env, n)
+    start(env, n)
+    wait("rejoin", lambda: agree(env, env.nodes), 30)
+    assert n["name"] not in names and after > rejected, (names, rejected, after)
+    return f"refused; {after - rejected:.0f} calls rejected"
+
+
+def t13(env: Env):
+    """Gate: 280k points/s for 30 min, one node killed at minute 10."""
+    procs = loadgen(env, env.nodes[:-1], "gate", 280_000, 1800)
+    time.sleep(600)
+    stop(env, env.nodes[-1], "KILL")
+    res = finish(procs)
+    start(env, env.nodes[-1])
+    return " | ".join(res)
+
+
+TESTS = {"T1": t1, "T2": t2, "T3": t3, "T4": t4_t5, "T6": t6, "T8": t8, "T13": t13}
+
+
+def setup(env: Env):
+    """Copy the build and TLS files, write configs, set the admin password."""
+    b = env.cfg["build"]
+    tls = f"~/{DIR}/tls"
+    env.ssh(env.first, f"mkdir -p {tls} && cd {tls} && test -f ca.pem || ("
+            "openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj /CN=kx-test-ca -keyout ca.key -out ca.pem && "
+            "openssl req -newkey rsa:2048 -nodes -subj /CN=kairox-node -keyout node.key -out node.csr && "
+            "printf 'subjectAltName=DNS:kairox-node\\nextendedKeyUsage=serverAuth,clientAuth' > ext && "
+            "openssl x509 -req -in node.csr -CA ca.pem -CAkey ca.key -CAcreateserial -days 30 -extfile ext -out node.pem"
+            ") >/dev/null 2>&1; chmod 600 *.key")
+    env.ssh(env.first, f"cp {b}/kairox {b}/kairox-loadgen ~/{DIR}/")
+    for n in env.nodes:
+        if n["host"] != env.first:
+            env.ssh(n["host"], f"mkdir -p ~/{DIR}")
+            # Copy between the servers through this machine (scp -3), with the same key.
+            subprocess.run(["scp", "-3", "-r", "-i", env.key, "-o", "BatchMode=yes",
+                            f"{env.user}@{env.first}:{DIR}/kairox", f"{env.user}@{env.first}:{DIR}/tls",
+                            f"{env.user}@{n['host']}:{DIR}/"], check=True)
+        write_config(env, n)
+    start(env, env.nodes[0])
+    time.sleep(8)
+    log = env.ssh(env.first, f"sed 's/\\x1b\\[[0-9;]*m//g' ~/{DIR}/kairox.log | grep -o 'setup_token=[A-Za-z0-9_-]*' | tail -1", check=False)
+    token = log.strip().split("=", 1)[-1] if log.strip() else ""
+    if token:
+        body = json.dumps({"token": token, "password": env.password}).encode()
+        req = urllib.request.Request(env.url(env.nodes[0], "/api/v1/auth/setup"), data=body,
+                                     headers={"content-type": "application/json"})
+        urllib.request.urlopen(req, timeout=10)
+    stop(env, env.nodes[0])
+    print("setup done")
+
+
+def teardown(env: Env):
+    for n in env.nodes:
+        stop(env, n)
+    print("nodes stopped; drop keyspaces", KEYSPACE, f"{KEYSPACE}_sec", "when done")
+
+
+def main():
+    env = Env(sys.argv[1])
+    args = sys.argv[2:]
+    if args == ["setup"]:
+        return setup(env)
+    if args == ["teardown"]:
+        return teardown(env)
+    names = list(TESTS) if args == ["all"] else args
+    failed = 0
+    for name in names:
+        t0 = time.time()
+        try:
+            note = TESTS[name](env)
+            print(f"PASS {name} ({time.time() - t0:.0f} s): {note}")
+        except Exception as e:  # report and go on
+            failed += 1
+            print(f"FAIL {name} ({time.time() - t0:.0f} s): {e}")
+    sys.exit(1 if failed else 0)
+
+
+if __name__ == "__main__":
+    main()
