@@ -154,11 +154,12 @@ pub trait MetaStore: Send + Sync {
 
     /// Take, or renew, the lease `name` for `holder` for `ttl`: true when
     /// `holder` holds it afterwards. Atomic across every node sharing the
-    /// backend (the cluster's coordinator lease, ADR 0016). A backend no
-    /// other node shares grants it always.
+    /// backend (the cluster's coordinator lease, ADR 0016). Wrappers must
+    /// delegate it: the default refuses, so a forgotten delegation leaves
+    /// the cluster without a leader instead of making every node one.
     async fn try_lease(&self, name: &str, holder: &str, ttl: std::time::Duration) -> Result<bool> {
         let _ = (name, holder, ttl);
-        Ok(true)
+        Err(no_metadata())
     }
 }
 

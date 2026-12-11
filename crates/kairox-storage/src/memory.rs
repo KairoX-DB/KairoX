@@ -275,6 +275,11 @@ impl MetaStore for MemoryStore {
         Ok(())
     }
 
+    /// No other node shares this store: the lease is always granted.
+    async fn try_lease(&self, _name: &str, _holder: &str, _ttl: std::time::Duration) -> Result<bool> {
+        Ok(true)
+    }
+
     async fn meta_service_keys(&self, service: &str) -> Result<Vec<String>> {
         let m = self.meta.read().unwrap_or_else(|e| e.into_inner());
         let keys: BTreeSet<String> = m.keys().filter(|k| k.0 == service).map(|k| k.1.clone()).collect();

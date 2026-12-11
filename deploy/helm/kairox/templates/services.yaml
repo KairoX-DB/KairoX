@@ -1,0 +1,69 @@
+{{- $mode := .Values.mode }}
+{{- if not (has $mode (list "all" "cluster")) }}
+{{- fail (printf "mode must be all or cluster, not %q" $mode) }}
+{{- end }}
+# Query API and web UI: all nodes, or query nodes in cluster mode.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "kairox.fullname" . }}
+  labels:
+    {{- include "kairox.labels" . | nindent 4 }}
+  {{- with .Values.service.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: {{ .Values.service.type }}
+  selector:
+    {{- include "kairox.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: {{ ternary "all" "query" (eq $mode "all") }}
+  ports:
+    - name: http
+      port: {{ .Values.service.port }}
+      targetPort: http
+      protocol: TCP
+{{- if eq $mode "cluster" }}
+---
+# Writes (POST /api/v1/datapoints): ingest nodes.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "kairox.fullname" . }}-ingest
+  labels:
+    {{- include "kairox.labels" . | nindent 4 }}
+    app.kubernetes.io/component: ingest
+  {{- with .Values.service.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: {{ .Values.service.type }}
+  selector:
+    {{- include "kairox.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: ingest
+  ports:
+    - name: http
+      port: {{ .Values.service.port }}
+      targetPort: http
+      protocol: TCP
+{{- end }}
+---
+# Headless Service for discovery: every node of the release, ready or not,
+# so a new cluster can form. Node-to-node gRPC (membership and forwarding).
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "kairox.clusterService" . }}
+  labels:
+    {{- include "kairox.labels" . | nindent 4 }}
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector:
+    {{- include "kairox.selectorLabels" . | nindent 4 }}
+  ports:
+    - name: cluster-rpc
+      port: {{ .Values.cluster.rpcPort }}
+      targetPort: {{ .Values.cluster.rpcPort }}
+      protocol: TCP

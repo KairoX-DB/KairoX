@@ -23,7 +23,6 @@ All notable changes to KairoX are recorded here. The format follows
   Cluster pages in the UI (overview, servers, shard map).
 - `storage.cassandra.read_consistency`: `local_one` for faster queries in
   the read datacenter.
-
 - ISA-95 asset hierarchy: enterprise down to control modules, with level and
   cycle checks, free attributes and bindings from an asset to the series
   that measure it (`/api/v1/assets`); the new Assets section has the tree
@@ -33,6 +32,34 @@ All notable changes to KairoX are recorded here. The format follows
   `max_interval_ms`, held values stored after `[compression] hold_secs`,
   per-metric stats (`/api/v1/compression/stats`, `kairox_compression_*`)
   and a preview on stored data (Assets > Try a rule).
+- Helm chart (`deploy/helm/kairox`): `mode: all` runs one StatefulSet of
+  all-in-one nodes; `mode: cluster` runs ingest as a StatefulSet (WAL on a
+  volume per pod), query as a Deployment and three coordinators as a
+  StatefulSet, each role with its own ConfigMap. Services for HTTP 8080
+  (queries and UI; ingest) and a headless `<release>-kairox-cluster` on
+  TCP 8091 for node-to-node gRPC and discovery. Values for Cassandra
+  contact points, write and read datacenters, TLS Secrets, resources, PDBs,
+  probes (readiness on `/api/v1/health/check`), and pods that run as uid
+  10001 with a read-only root filesystem. The `[cluster]` keys are rendered
+  for the cluster release and off by default.
+- Optional Kafka / Redpanda tier (`[kafka]`, crate `kairox-kafka`, ADR 0015),
+  off by default. `produce`: a write is acknowledged only after the brokers
+  acknowledged it; `consume`: batches are stored through the storage trait
+  and the partition offset is committed only after the store accepted them
+  (at-least-once; replays overwrite themselves); `both`. Records use the WAL
+  codec, so value types, quality and server timestamps are kept; one
+  series stays in one partition; large writes are split. Pure-Rust client
+  (`rskafka`), static partition assignment by `consumer_index` (or a pod
+  name in `KAIROX_KAFKA_CONSUMER_INDEX`), `kairox_kafka_*` metrics and a
+  status line. Tested against Redpanda (`KAIROX_TEST_KAFKA`).
+- Load generator `kairox-loadgen` (`tools/loadgen`): drives
+  `POST /api/v1/datapoints` with set series, batch size, concurrency, rate
+  and duration, reports points/s, latency percentiles and errors, and
+  checks afterwards that exactly the accepted points are stored. Results of
+  the single-node run toward 1 billion points per hour are in
+  `docs/benchmarks.md`.
+- `KAIROX_CASSANDRA_PASSWORD` sets the Cassandra password (for Kubernetes
+  Secrets); `KAIROX_KAFKA_BROKERS` and `KAIROX_KAFKA_CONSUMER_INDEX`.
 - Annotations: notes on a moment or span, on one metric or all, with labels
   and series tags (`/api/v1/annotations`); the Explorer draws them on the
   chart, has a Note button, and its table shows text and boolean values.

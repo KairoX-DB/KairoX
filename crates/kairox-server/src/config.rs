@@ -42,6 +42,8 @@ pub struct Config {
     /// Several nodes as one (ADR 0016). Off by default.
     pub cluster: kairox_cluster::ClusterConfig,
     pub compression: CompressionSettings,
+    /// Optional Kafka / Redpanda tier (ADR 0015).
+    pub kafka: kairox_kafka::KafkaConfig,
 }
 
 /// Deadband and swinging-door compression at ingest. The rules themselves
@@ -348,6 +350,10 @@ fn env_layer(reg: &Registry) -> Result<BTreeMap<String, (String, Value)>, String
         put("storage.cassandra.contact_points", "KAIROX_CASSANDRA", Value::from(cps));
         put("storage.backend", "KAIROX_CASSANDRA", Value::from("cassandra"));
     }
+    if let Ok(v) = std::env::var("KAIROX_CASSANDRA_PASSWORD") {
+        // From a Kubernetes Secret, so the password stays out of config files.
+        put("storage.cassandra.password", "KAIROX_CASSANDRA_PASSWORD", Value::from(v));
+    }
     if let Ok(v) = std::env::var("KAIROX_JOBS_STORAGE") {
         let v = v.trim().to_string();
         put("jobs.storage", "KAIROX_JOBS_STORAGE", if v.is_empty() { Value::Null } else { Value::from(v) });
@@ -374,6 +380,17 @@ fn env_layer(reg: &Registry) -> Result<BTreeMap<String, (String, Value)>, String
         let d = reg.get("node.role").expect("registered");
         let v = d.check(&Value::from(v.clone())).map_err(|_| format!("KAIROX_NODE_ROLE: unknown role '{v}'"))?;
         put("node.role", "KAIROX_NODE_ROLE", v);
+    }
+    if let Ok(v) = std::env::var("KAIROX_KAFKA_BROKERS") {
+        let b: Vec<String> = v.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
+        put("kafka.brokers", "KAIROX_KAFKA_BROKERS", Value::from(b));
+    }
+    if let Ok(v) = std::env::var("KAIROX_KAFKA_CONSUMER_INDEX") {
+        // A number, or a StatefulSet pod name such as kairox-ingest-2.
+        let i = kairox_kafka::parse_index(&v).ok_or_else(|| {
+            format!("KAIROX_KAFKA_CONSUMER_INDEX: '{v}' is not a number or a name ending in -<number>")
+        })?;
+        put("kafka.consumer_index", "KAIROX_KAFKA_CONSUMER_INDEX", Value::from(i));
     }
     if let Ok(v) = std::env::var("KAIROX_LISTEN") {
         put("http.listen", "KAIROX_LISTEN", Value::from(v));
@@ -458,6 +475,9 @@ pub fn check(tree: &Value, changed: &BTreeSet<String>) -> Vec<Problem> {
                 "A cluster needs storage every node shares: set the storage backend to Cassandra.",
             ));
         }
+    }
+    for (k, msg) in cfg.kafka.problems() {
+        p.push(Problem::at(k, msg));
     }
     if cfg.http.admin_listen.as_deref() == Some(cfg.http.listen.as_str()) {
         p.push(Problem::at("http.admin_listen", "Must differ from the main listen address, or be left empty."));
@@ -615,7 +635,7 @@ pub fn registry() -> Registry {
                 .help("A few Cassandra nodes as host:port. KairoX finds the others itself."),
         )
         .add(Setting::text("storage.cassandra.username", "User name").optional().help("Leave empty if Cassandra does not ask for a login."))
-        .add(Setting::text("storage.cassandra.password", "Password").optional().secret().help("Password of the Cassandra user. Stored on this server only and never shown again."))
+        .add(Setting::text("storage.cassandra.password", "Password").optional().secret().env("KAIROX_CASSANDRA_PASSWORD").help("Password of the Cassandra user. Stored on this server only and never shown again."))
         .add(Setting::text("storage.cassandra.keyspace", "Keyspace").default("kairox").help("Name of the Cassandra keyspace that holds the data."))
         .add(Setting::text("storage.cassandra.write_datacenter", "Write datacenter").default("dc_write").help("Cassandra datacenter that receives writes."))
         .add(
@@ -802,6 +822,118 @@ pub fn registry() -> Registry {
             .optional()
             .placeholder("/etc/kairox/tls/server.key")
             .help("PEM private key for the certificate above."),
+    );
+
+    r.section(
+        "kafka",
+        "Kafka tier",
+        "Optional: put a Kafka or Redpanda topic between ingest and storage, so accepted writes survive the loss of a server's disk.",
+    )
+    .add(
+        Setting::bool("kafka.enabled", "Use Kafka")
+            .default(false)
+            .help("Off for most installations. Turn on only with a Kafka or Redpanda cluster of three or more brokers."),
+    )
+    .add(
+        Setting::list("kafka.brokers", "Brokers")
+            .optional()
+            .env("KAIROX_KAFKA_BROKERS")
+            .placeholder("kafka-1:9092, kafka-2:9092")
+            .help("A few Kafka brokers as host:port. KairoX finds the others itself."),
+    )
+    .add(Setting::text("kafka.topic", "Topic").default("kairox-points").help("Topic that carries the write batches."))
+    .add(
+        Setting::choice(
+            "kafka.mode",
+            "What this server does",
+            vec![
+                Choice::new("produce", "Produce", "Send accepted writes to the topic; other servers store them."),
+                Choice::new("consume", "Consume", "Read the topic and store what is in it."),
+                Choice::new("both", "Both", "Send writes to the topic and store the topic's contents."),
+            ],
+        )
+        .default("produce")
+        .help("Ingest servers produce; the servers that write into Cassandra consume. One server alone uses Both."),
+    )
+    .add(
+        Setting::text("kafka.consumer_group", "Consumer group")
+            .default("kairox")
+            .advanced()
+            .help("Name the read positions are saved under. Consumers of the same topic share it."),
+    )
+    .add(
+        Setting::int("kafka.consumer_count", "Consumers", 1, 10_000)
+            .default(1)
+            .unit("servers")
+            .help("How many servers consume the topic. Each reads its own share of the partitions."),
+    )
+    .add(
+        Setting::int("kafka.consumer_index", "This consumer's number", 0, 9_999)
+            .default(0)
+            .env("KAIROX_KAFKA_CONSUMER_INDEX")
+            .help("0 for the first consumer, 1 for the second, and so on; less than Consumers."),
+    )
+    .add(
+        Setting::bool("kafka.create_topic", "Create the topic")
+            .default(true)
+            .advanced()
+            .help("Create the topic with the partitions and copies below if it does not exist."),
+    )
+    .add(
+        Setting::int("kafka.partitions", "Partitions", 1, 100_000)
+            .default(12)
+            .advanced()
+            .unit("partitions")
+            .help("Partitions of a topic KairoX creates. More partitions let more servers consume in parallel."),
+    )
+    .add(
+        Setting::int("kafka.replication_factor", "Copies", 1, 16)
+            .default(1)
+            .advanced()
+            .unit("copies")
+            .help("Copies of each partition in a topic KairoX creates. Use 3 in production."),
+    )
+    .add(
+        Setting::choice(
+            "kafka.compression",
+            "Compression",
+            vec![
+                Choice::new("snappy", "Snappy", "Fast, good compression of point data."),
+                Choice::new("gzip", "Gzip", "Smaller, uses more CPU."),
+                Choice::new("none", "None", "No compression."),
+            ],
+        )
+        .default("snappy")
+        .advanced()
+        .help("How records are compressed on the way to the brokers."),
+    )
+    .add(
+        Setting::int("kafka.max_record_bytes", "Largest record", 1024, 100 << 20)
+            .default(900_000)
+            .advanced()
+            .unit("bytes")
+            .help("Bigger writes are split into several records. Keep it below the brokers' message size limit (1 MiB by default)."),
+    )
+    .add(
+        Setting::int("kafka.fetch_max_bytes", "Fetch size", 1024, 1 << 30)
+            .default(8_i64 << 20)
+            .advanced()
+            .unit("bytes")
+            .help("Most data read from one partition at once."),
+    )
+    .add(
+        Setting::int("kafka.fetch_max_wait_ms", "Fetch wait", 1, 30_000)
+            .default(500)
+            .advanced()
+            .unit("milliseconds")
+            .help("How long a read waits for new records before it returns."),
+    )
+    .add(
+        Setting::int("kafka.request_timeout_ms", "Request timeout", 100, 600_000)
+            .default(10_000)
+            .advanced()
+            .unit("milliseconds")
+            .help("How long to wait for the brokers. A write they do not confirm in time is refused with 503 so the sender retries."),
     );
 
     r.section("security", "Security", "Who may read and write data. The admin pages always need the admin password.")
@@ -1066,6 +1198,30 @@ mod tests {
         assert_eq!((cfg.connectors.listen.as_str(), cfg.connectors.max_batch_points), ("0.0.0.0:8090", 1000));
     }
 
+    #[test]
+    fn kafka_section() {
+        let d = Config::default();
+        assert!(!d.kafka.enabled, "off by default");
+        let cfg: Config = toml::from_str(
+            r#"
+            [kafka]
+            enabled = true
+            brokers = ["k1:9092", "k2:9092"]
+            mode = "consume"
+            consumer_count = 3
+            consumer_index = 1
+            "#,
+        )
+        .unwrap();
+        assert!(cfg.kafka.enabled && cfg.kafka.mode == kairox_kafka::Mode::Consume);
+        assert_eq!(cfg.kafka.brokers.len(), 2);
+        let none = BTreeSet::new();
+        let p = check(&json!({"kafka": {"enabled": true}}), &none);
+        assert_eq!(p[0].key.as_deref(), Some("kafka.brokers"));
+        let p = check(&json!({"kafka": {"enabled": true, "brokers": ["k"], "consumer_index": 2}}), &none);
+        assert_eq!(p[0].key.as_deref(), Some("kafka.consumer_index"));
+    }
+
     /// A value of the right type for `s`, for tests.
     fn sample(s: &Setting) -> Value {
         use kairox_core::settings::Kind;
@@ -1129,6 +1285,14 @@ mod tests {
         assert_eq!(num("storage.cassandra.concurrency") as usize, c.concurrency);
         assert_eq!(num("storage.cassandra.request_timeout_ms"), c.request_timeout_ms);
         assert_eq!(num("storage.cassandra.split_slices") as usize, c.split_slices);
+        let k = kairox_kafka::KafkaConfig::default();
+        assert_eq!(reg.get("kafka.topic").unwrap().default, json!(k.topic));
+        assert_eq!(num("kafka.partitions") as u32, k.partitions);
+        assert_eq!(num("kafka.max_record_bytes") as usize, k.max_record_bytes);
+        assert_eq!(num("kafka.fetch_max_bytes") as usize, k.fetch_max_bytes);
+        assert_eq!(num("kafka.fetch_max_wait_ms"), k.fetch_max_wait_ms);
+        assert_eq!(num("kafka.request_timeout_ms"), k.request_timeout_ms);
+        assert_eq!(num("kafka.consumer_count") as u32, k.consumer_count);
     }
 
     #[test]

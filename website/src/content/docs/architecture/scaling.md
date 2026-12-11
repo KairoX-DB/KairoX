@@ -51,12 +51,15 @@ Reading unflushed WAL tails from ingest nodes is planned for phase 4.
 ## Beyond 10 million points per second
 
 An optional **Kafka or Redpanda tier** sits between ingest and storage for
-very high rates and for surviving the loss of an ingest node's disk.
+very high rates and for surviving the loss of an ingest node's disk. It is
+available now (off by default); see [Kafka tier](../kafka/).
 
 ## Phase 3 gate
 
 The cluster must sustain **280,000 points per second with one node down**,
-proven by a load test at 1 billion points per hour.
+proven by a load test at 1 billion points per hour. The load generator
+(`tools/loadgen`) and the single-node results so far are in
+[the benchmarks](https://github.com/bisudw/KairoX/blob/main/docs/benchmarks.md#load-test-1-billion-points-per-hour).
 
 ## What the cluster UI will show
 
@@ -68,4 +71,4 @@ WAL buffer depth, the oldest unflushed point, and replay rate per node.
 - Deadband and swinging-door compression for process data (phase 3)
 - ISA-95 asset hierarchy (phase 3)
 - WAL replication to a peer node (phase 4)
-- Helm chart for Kubernetes (phase 3)
+- Helm chart for Kubernetes: see [Kubernetes (Helm)](../../install/kubernetes/)

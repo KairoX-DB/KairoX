@@ -12,7 +12,9 @@ members = [
     "crates/kairox-connector-sdk",
     "crates/kairox-jobs",
     "crates/kairox-api",
+    "crates/kairox-kafka",
     "crates/kairox-server",
+    "tools/loadgen",
     "tests",
     "benches",
 ]
@@ -38,6 +40,7 @@ kairox-cluster = { path = "crates/kairox-cluster" }
 kairox-api = { path = "crates/kairox-api" }
 kairox-jobs = { path = "crates/kairox-jobs" }
 kairox-connector-sdk = { path = "crates/kairox-connector-sdk" }
+kairox-kafka = { path = "crates/kairox-kafka" }
 
 # External crates
 aes-gcm = { version = "0.10.3", default-features = false, features = ["aes", "alloc"] }

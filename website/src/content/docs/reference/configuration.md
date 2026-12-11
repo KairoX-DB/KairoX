@@ -104,6 +104,29 @@ Background jobs: [export, import and backup](../../api/jobs/).
 | `audit_retention_days` | `365` | Days [audit events](../../security/audit/) are kept in Cassandra. |
 | `audit_file_mb` | `64` | Memory backend: size of `audit.jsonl` before it is rotated. |
 
+## `[kafka]`
+
+Optional Kafka / Redpanda tier, off by default. See
+[Kafka tier](../../architecture/kafka/).
+
+| Key | Default | Meaning |
+|---|---|---|
+| `enabled` | `false` | Use the tier |
+| `brokers` | `[]` | Bootstrap brokers, `host:port` (`KAIROX_KAFKA_BROKERS`) |
+| `topic` | `"kairox-points"` | Topic for write batches |
+| `mode` | `"produce"` | `produce` (writes go to the topic, acknowledged after the brokers), `consume` (store the topic's batches), or `both` |
+| `consumer_group` | `"kairox"` | Name the committed offsets are kept under |
+| `consumer_count` | `1` | Consumers sharing the topic |
+| `consumer_index` | `0` | This consumer, `0..consumer_count`; reads partitions `p % consumer_count == consumer_index` (`KAIROX_KAFKA_CONSUMER_INDEX`, a number or a pod name ending in `-N`) |
+| `create_topic` | `true` | Create the topic when missing, with `partitions` and `replication_factor` |
+| `partitions` | `12` | Partitions of a topic KairoX creates |
+| `replication_factor` | `1` | Copies per partition of a topic KairoX creates; use 3 in production |
+| `compression` | `"snappy"` | `none`, `snappy` or `gzip` |
+| `max_record_bytes` | `900000` | Larger writes are split into several records; keep below the brokers' message limit |
+| `fetch_max_bytes` | `8388608` | Most bytes one fetch reads from a partition |
+| `fetch_max_wait_ms` | `500` | How long a fetch waits for new records |
+| `request_timeout_ms` | `10000` | A write the brokers do not acknowledge in time gets 503 |
+
 ## Production example
 
 ```toml

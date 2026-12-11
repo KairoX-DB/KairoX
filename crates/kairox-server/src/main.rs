@@ -7,6 +7,7 @@
 //! `KAIROX_CONNECTORS_LISTEN` (enables the connector gRPC listener),
 //! `KAIROX_DATA_DIR`, `KAIROX_CASSANDRA` (comma-separated contact points;
 //! selects the Cassandra backend), `KAIROX_ACCESS_MODE`, `KAIROX_UI_DIR`,
+//! `KAIROX_CASSANDRA_PASSWORD`, `KAIROX_KAFKA_BROKERS`, `KAIROX_KAFKA_CONSUMER_INDEX`,
 //! `RUST_LOG`.
 //!
 //! Signals: SIGTERM / Ctrl-C shut down gracefully; SIGHUP reloads TLS
@@ -229,9 +230,15 @@ async fn main() -> ExitCode {
     let mut job_records: Arc<dyn SecretStore> = Arc::new(FileStore::new(cfg.node.data_dir.join("jobs.json")));
     let mut audit: Arc<dyn AuditStore> =
         Arc::new(FileAuditStore::new(cfg.node.data_dir.join("audit.jsonl"), cfg.security.audit_file_mb.max(1) << 20));
+    // `backend` is the database itself; `store` may add the WAL in front.
+    let backend: kairox_api::AppState;
     let store: kairox_api::AppState = match cfg.storage.backend {
         Backend::Memory => match MemoryStore::open(&cfg.node.data_dir) {
-            Ok(s) => Arc::new(s),
+            Ok(s) => {
+                let s: kairox_api::AppState = Arc::new(s);
+                backend = s.clone();
+                s
+            }
             Err(e) => {
                 tracing::error!(data_dir = %cfg.node.data_dir.display(), "open memory store: {e}");
                 return ExitCode::FAILURE;
@@ -249,6 +256,7 @@ async fn main() -> ExitCode {
                 return ExitCode::FAILURE;
             }
             let cassandra = Arc::new(CassandraStore::new(ccfg));
+            backend = cassandra.clone();
             secrets = Arc::new(CassandraSecrets(cassandra.clone()));
             job_records = Arc::new(CassandraJobs(cassandra.clone()));
             let ttl = cfg.security.audit_retention_days.saturating_mul(86_400).min(i32::MAX as u64) as i32;
@@ -276,6 +284,8 @@ async fn main() -> ExitCode {
             }
         }
     };
+
+    let store = if cfg.kafka.enabled { with_kafka(&cfg, store, backend) } else { store };
 
     let security = Arc::new(Security::open(cfg.security.access_mode, secrets.clone()).await.with_audit(audit));
 
@@ -344,11 +354,15 @@ async fn main() -> ExitCode {
             }
         };
         kairox_api::cluster::attach(&api, c.clone());
-        let ttl = Duration::from_secs(15);
-        c.campaign(ttl, move |holder, ttl| {
-            let s = lease_store.clone();
-            async move { s.try_lease("coordinator", &holder, ttl).await }
-        });
+        // Only coordinator and all nodes compete for the lease; on the
+        // others roll-ups and schedules never run.
+        if cfg.node.role.coordinates() {
+            let ttl = Duration::from_secs(15);
+            c.campaign(ttl, move |holder, ttl| {
+                let s = lease_store.clone();
+                async move { s.try_lease("coordinator", &holder, ttl).await }
+            });
+        }
         tracing::info!(node_id = c.id(), role = ?cfg.node.role, rpc = c.rpc_addr(), "cluster: joining {}", cfg.cluster.cluster_id);
         cluster = Some(c);
     }
@@ -478,6 +492,21 @@ async fn main() -> ExitCode {
     // Values the swinging door still holds are stored before exit.
     api.flush_compression().await;
     if ok { ExitCode::SUCCESS } else { ExitCode::FAILURE }
+}
+
+/// Put the Kafka tier in front of the store (ADR 0015). Consumers write into
+/// the backend directly: the topic, not the local WAL, is their buffer, and
+/// an offset is committed only once the backend has the points.
+fn with_kafka(cfg: &Config, store: kairox_api::AppState, backend: kairox_api::AppState) -> kairox_api::AppState {
+    let k = &cfg.kafka;
+    tracing::info!(brokers = ?k.brokers, topic = %k.topic, mode = ?k.mode, consumer = k.consumer_index, consumers = k.consumer_count, "kafka tier on");
+    let kafka = kairox_kafka::Kafka::new(k.clone());
+    let mut s = kairox_kafka::KafkaStore::new(store, kafka.clone());
+    if k.mode.consumes() {
+        let opts = kairox_kafka::ConsumerOptions { dead_letter_dir: Some(cfg.node.data_dir.join("kafka-dead-letter")) };
+        s = s.with_consumer(kairox_kafka::spawn_consumer(kafka, backend, opts));
+    }
+    Arc::new(s)
 }
 
 /// Settings the Settings page may change without a restart.

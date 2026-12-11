@@ -1,0 +1,81 @@
+{{- if eq .Values.mode "all" }}
+{{- $ctx := dict "root" $ "role" "all" "w" .Values.all "persistent" true }}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ include "kairox.fullname" . }}
+  labels:
+    {{- include "kairox.labels" . | nindent 4 }}
+    app.kubernetes.io/component: all
+spec:
+  replicas: {{ .Values.all.replicas }}
+  serviceName: {{ include "kairox.clusterService" . }}
+  podManagementPolicy: Parallel
+  selector:
+    matchLabels:
+      {{- include "kairox.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: all
+  template:
+    {{- include "kairox.podTemplate" $ctx | nindent 4 }}
+  {{- include "kairox.dataClaim" $ctx | nindent 2 }}
+{{- else }}
+{{- $ingest := dict "root" $ "role" "ingest" "w" .Values.ingest "persistent" true }}
+{{- $coord := dict "root" $ "role" "coordinator" "w" .Values.coordinator "persistent" true }}
+{{- $query := dict "root" $ "role" "query" "w" .Values.query "persistent" false }}
+# Ingest: owns shards and the write-ahead log, so each pod keeps its volume.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ include "kairox.fullname" . }}-ingest
+  labels:
+    {{- include "kairox.labels" . | nindent 4 }}
+    app.kubernetes.io/component: ingest
+spec:
+  replicas: {{ .Values.ingest.replicas }}
+  serviceName: {{ include "kairox.clusterService" . }}
+  podManagementPolicy: Parallel
+  selector:
+    matchLabels:
+      {{- include "kairox.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: ingest
+  template:
+    {{- include "kairox.podTemplate" $ingest | nindent 4 }}
+  {{- include "kairox.dataClaim" $ingest | nindent 2 }}
+---
+# Query: stateless, scales freely.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "kairox.fullname" . }}-query
+  labels:
+    {{- include "kairox.labels" . | nindent 4 }}
+    app.kubernetes.io/component: query
+spec:
+  replicas: {{ .Values.query.replicas }}
+  selector:
+    matchLabels:
+      {{- include "kairox.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: query
+  template:
+    {{- include "kairox.podTemplate" $query | nindent 4 }}
+---
+# Coordinators: shard map and roll-up scheduling; three for a quorum.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ include "kairox.fullname" . }}-coordinator
+  labels:
+    {{- include "kairox.labels" . | nindent 4 }}
+    app.kubernetes.io/component: coordinator
+spec:
+  replicas: {{ .Values.coordinator.replicas }}
+  serviceName: {{ include "kairox.clusterService" . }}
+  podManagementPolicy: Parallel
+  selector:
+    matchLabels:
+      {{- include "kairox.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: coordinator
+  template:
+    {{- include "kairox.podTemplate" $coord | nindent 4 }}
+  {{- include "kairox.dataClaim" $coord | nindent 2 }}
+{{- end }}
