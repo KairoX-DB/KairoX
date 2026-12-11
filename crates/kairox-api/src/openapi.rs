@@ -30,7 +30,9 @@ use utoipa::{OpenApi, ToSchema};
         list_queries, kill_query, correct, correction_history, create_annotation, query_annotations,
         delete_annotation, list_users, create_user, get_user, update_user, delete_user, list_groups,
         create_group, update_group, delete_group, list_rules, create_rule, delete_rule, check_access, audit_log,
-        get_settings, update_settings, reset_settings, settings_action
+        get_settings, update_settings, reset_settings, settings_action, asset_levels, list_assets, create_asset,
+        get_asset, update_asset, delete_asset, asset_values, compression_rules, put_compression_rule,
+        delete_compression_rule, compression_stats, compression_preview
     ),
     components(schemas(
         Metric, DataPoint, Quality, QueryRequest, MetricQuery, RelativeTime, TimeUnit, GroupBy, Aggregator,
@@ -42,7 +44,9 @@ use utoipa::{OpenApi, ToSchema};
         AnnotationQuery, AnnotationList, User, NewUser, UserUpdate, UserList, Group, NewGroup, GroupUpdate, GroupList, Subject,
         AclRule, NewRule, RuleList, CheckSubject, AccessCheck, AccessCheckResult, AuditOutcome, AuditEvent, AuditList,
         SettingSection, SettingAction, SettingChoice, SettingType, SettingSource, SettingEntry, SettingsView, SettingsChange, SettingsReset,
-        SettingsErrors
+        SettingsErrors, AssetLevel, AssetLevelList, Binding, AssetInput, Asset, AssetList, AssetChild, AssetDetail,
+        AssetDeleted, LatestValue, AssetValue, AssetValues, CompressionMode, CompressionRule, CompressionRules,
+        CompressionMetricStats, CompressionStats, CompressionPreview, CompressionSample, CompressionPreviewResult
     )),
     modifiers(&Security),
     tags(
@@ -51,7 +55,9 @@ use utoipa::{OpenApi, ToSchema};
         (name = "security", description = "Sign-in, passwords, API keys, users, groups, metric access rules and the audit log"),
         (name = "jobs", description = "Background export, import and configuration backup"),
         (name = "rollups", description = "Queries run on a timer that write their result to another metric"),
-        (name = "settings", description = "Server settings, viewable and editable by the admin")
+        (name = "settings", description = "Server settings, viewable and editable by the admin"),
+        (name = "assets", description = "ISA-95 asset hierarchy and the series bound to each asset"),
+        (name = "compression", description = "Deadband and swinging-door compression of incoming values")
     )
 )]
 pub struct ApiDoc;
@@ -1519,3 +1525,288 @@ fn reset_settings() {}
     responses((status = 200, body = serde_json::Value), (status = 400, body = SettingsErrors), (status = 404, body = Errors)),
     security(("basic" = [])))]
 fn settings_action() {}
+
+// ---- assets ----------------------------------------------------------------
+
+type Map = std::collections::BTreeMap<String, String>;
+
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct AssetLevel {
+    /// `enterprise`, `site`, `area`, `process_cell`, `production_unit`,
+    /// `production_line`, `storage_zone`, `unit`, `work_cell`,
+    /// `storage_unit`, `equipment_module` or `control_module`.
+    pub id: String,
+    pub label: String,
+    /// 0 (enterprise) to 6 (control module); a child is always deeper.
+    pub rank: u8,
+    pub description: String,
+    /// Levels that may sit directly below this one.
+    pub children: Vec<String>,
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct AssetLevelList {
+    pub levels: Vec<AssetLevel>,
+}
+
+/// A named link from an asset to the series that measure it.
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct Binding {
+    /// Unique per asset, e.g. `temperature`.
+    pub name: String,
+    pub metric: String,
+    /// Every tag listed must match; empty: every series of the metric.
+    pub tags: Option<Map>,
+    /// Engineering unit.
+    pub unit: Option<String>,
+    pub description: Option<String>,
+}
+
+/// An asset as created or replaced.
+#[derive(Serialize, Deserialize, ToSchema)]
+#[schema(example = json!({"name": "Oven 2", "level": "work_cell", "parent": "3f9a0c1d2e4b5a6c", "description": "Curing oven",
+    "attributes": {"vendor": "Acme"}, "bindings": [{"name": "temperature", "metric": "line1.oven.temp", "tags": {"zone": "2"}, "unit": "°C"}]}))]
+pub struct AssetInput {
+    /// 1 to 256 bytes, no `/`; unique among its siblings.
+    pub name: String,
+    /// An ISA-95 level id (see `GET /api/v1/assets/levels`).
+    pub level: String,
+    /// The parent's id; leave out for a root.
+    pub parent: Option<String>,
+    pub description: Option<String>,
+    /// Up to 64 free attributes.
+    pub attributes: Option<Map>,
+    /// Up to 256 bindings.
+    pub bindings: Option<Vec<Binding>>,
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct Asset {
+    pub id: String,
+    pub name: String,
+    pub level: String,
+    pub parent: Option<String>,
+    pub description: String,
+    pub attributes: Map,
+    pub bindings: Vec<Binding>,
+    pub created: i64,
+    pub updated: i64,
+    /// Who last changed it.
+    pub by: String,
+    /// Names from the root down, joined with `/` (lists only).
+    pub path: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct AssetList {
+    /// Sorted by path; each with `path` and `children` (a count).
+    pub assets: Vec<J>,
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct AssetChild {
+    pub id: String,
+    pub name: String,
+    pub level: String,
+}
+
+/// One asset with its path and direct children.
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct AssetDetail {
+    #[serde(flatten)]
+    pub asset: Asset,
+    pub children: Vec<AssetChild>,
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct AssetDeleted {
+    /// Children first.
+    pub deleted: Vec<String>,
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct LatestValue {
+    pub timestamp: i64,
+    pub value: J,
+    pub quality: Quality,
+    /// The tags of the series the value came from.
+    pub series: Map,
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct AssetValue {
+    pub asset: String,
+    pub path: String,
+    pub binding: String,
+    pub metric: String,
+    pub tags: Map,
+    pub unit: String,
+    /// Null when the series has no value within the look-back.
+    pub latest: Option<LatestValue>,
+    /// Set when the caller may not read the metric (no value is shown).
+    pub forbidden: Option<bool>,
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct AssetValues {
+    pub values: Vec<AssetValue>,
+    pub lookback_secs: i64,
+}
+
+/// The ISA-95 levels, top to bottom.
+#[utoipa::path(get, path = "/api/v1/assets/levels", tag = "assets",
+    responses((status = 200, body = AssetLevelList)), security((), ("bearer" = []), ("basic" = [])))]
+fn asset_levels() {}
+
+/// Every asset, sorted by path.
+#[utoipa::path(get, path = "/api/v1/assets", tag = "assets",
+    params(("q" = Option<String>, Query, description = "Text in the path, description, an attribute, a binding or its metric"),
+        ("metric" = Option<String>, Query, description = "Only assets with a binding to this metric")),
+    responses((status = 200, body = AssetList)), security((), ("bearer" = []), ("basic" = [])))]
+fn list_assets() {}
+
+/// Create an asset. Needs write access, and read access to every bound metric.
+#[utoipa::path(post, path = "/api/v1/assets", tag = "assets", request_body = AssetInput,
+    responses((status = 201, body = Asset), (status = 400, body = Errors), (status = 403, body = Errors), (status = 409, body = Errors)),
+    security((), ("bearer" = []), ("basic" = [])))]
+fn create_asset() {}
+
+/// One asset, its path and its direct children.
+#[utoipa::path(get, path = "/api/v1/assets/{id}", tag = "assets", params(("id" = String, Path)),
+    responses((status = 200, body = AssetDetail), (status = 404, body = Errors)), security((), ("bearer" = []), ("basic" = [])))]
+fn get_asset() {}
+
+/// Replace an asset: rename, move (`parent`), change its level or bindings.
+#[utoipa::path(put, path = "/api/v1/assets/{id}", tag = "assets", params(("id" = String, Path)), request_body = AssetInput,
+    responses((status = 200, body = Asset), (status = 400, body = Errors), (status = 404, body = Errors), (status = 409, body = Errors)),
+    security((), ("bearer" = []), ("basic" = [])))]
+fn update_asset() {}
+
+/// Delete an asset. An asset with children needs `recursive=true`.
+#[utoipa::path(delete, path = "/api/v1/assets/{id}", tag = "assets",
+    params(("id" = String, Path), ("recursive" = Option<bool>, Query, description = "Also delete every asset below")),
+    responses((status = 200, body = AssetDeleted), (status = 404, body = Errors), (status = 409, body = Errors)),
+    security((), ("bearer" = []), ("basic" = [])))]
+fn delete_asset() {}
+
+/// The latest value of each series bound to an asset.
+#[utoipa::path(get, path = "/api/v1/assets/{id}/values", tag = "assets",
+    params(("id" = String, Path), ("lookback_secs" = Option<i64>, Query, description = "How far back to look; default 3600, at most 31 days"),
+        ("descendants" = Option<bool>, Query, description = "Include every asset below")),
+    responses((status = 200, body = AssetValues), (status = 404, body = Errors)), security((), ("bearer" = []), ("basic" = [])))]
+fn asset_values() {}
+
+// ---- compression -------------------------------------------------------------
+
+#[derive(Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum CompressionMode {
+    /// Store a value when it differs from the last stored one by more than the deviation (read back as steps).
+    Deadband,
+    /// Store a value when a line from the last stored one can no longer pass within the deviation of every value since (read back by interpolation).
+    SwingingDoor,
+}
+
+/// Compression of a metric, or of every metric under a prefix (`plant1.*`).
+#[derive(Serialize, Deserialize, ToSchema)]
+#[schema(example = json!({"metric": "line1.oven.temp", "mode": "swinging_door", "deviation": 0.5, "max_interval_ms": 3600000, "note": "sensor accuracy ±0.5 °C"}))]
+pub struct CompressionRule {
+    /// A metric name, or a prefix ending in `*`. The longest match wins.
+    pub metric: String,
+    pub mode: CompressionMode,
+    /// The error band, in the metric's unit (at least 0).
+    pub deviation: f64,
+    /// Store a value at least this often (data time); 0 or absent: no limit.
+    pub max_interval_ms: Option<i64>,
+    pub note: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct CompressionRules {
+    /// `[compression] enabled`.
+    pub enabled: bool,
+    pub rules: Vec<CompressionRule>,
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct CompressionMetricStats {
+    pub metric: String,
+    /// The rule that applies now, if any.
+    pub rule: Option<String>,
+    pub received: u64,
+    pub stored: u64,
+    /// received / stored.
+    pub ratio: Option<f64>,
+}
+
+/// Since this server started.
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct CompressionStats {
+    pub enabled: bool,
+    pub received: u64,
+    pub stored: u64,
+    pub ratio: Option<f64>,
+    /// Values the swinging door holds in memory.
+    pub held: u64,
+    pub series: u64,
+    /// Values stored uncompressed because `[compression] max_series` was reached.
+    pub untracked: u64,
+    pub metrics: Vec<CompressionMetricStats>,
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct CompressionPreview {
+    pub metric: String,
+    pub mode: CompressionMode,
+    pub deviation: f64,
+    pub max_interval_ms: Option<i64>,
+    /// Only series with these tags.
+    pub tags: Option<Map>,
+    pub start_absolute: i64,
+    /// Default now.
+    pub end_absolute: Option<i64>,
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct CompressionSample {
+    /// Up to 2,000 values of the first series, `[timestamp, value]`.
+    pub original: Vec<J>,
+    /// The ones the rule keeps.
+    pub kept: Vec<J>,
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct CompressionPreviewResult {
+    pub series: u64,
+    pub received: u64,
+    pub stored: u64,
+    pub ratio: Option<f64>,
+    pub sample: CompressionSample,
+}
+
+/// Whether compression is on, and the rules.
+#[utoipa::path(get, path = "/api/v1/compression", tag = "compression",
+    responses((status = 200, body = CompressionRules)), security((), ("bearer" = []), ("basic" = [])))]
+fn compression_rules() {}
+
+/// Add or replace a rule. Admin only. Held values are stored first.
+#[utoipa::path(post, path = "/api/v1/compression/rules", tag = "compression", request_body = CompressionRule,
+    responses((status = 200, body = CompressionRule), (status = 400, body = Errors), (status = 401, body = Errors)),
+    security(("bearer" = []), ("basic" = [])))]
+fn put_compression_rule() {}
+
+/// Remove a rule (the metric name or prefix, URL-encoded). Admin only.
+#[utoipa::path(delete, path = "/api/v1/compression/rules/{metric}", tag = "compression", params(("metric" = String, Path)),
+    responses((status = 204, description = "Removed"), (status = 404, body = Errors)), security(("bearer" = []), ("basic" = [])))]
+fn delete_compression_rule() {}
+
+/// Values received and stored by compression rules since the server started.
+#[utoipa::path(get, path = "/api/v1/compression/stats", tag = "compression",
+    responses((status = 200, body = CompressionStats)), security((), ("bearer" = []), ("basic" = [])))]
+fn compression_stats() {}
+
+/// Run a rule over stored data (at most 2 million values) and report what it would keep. Changes nothing.
+#[utoipa::path(post, path = "/api/v1/compression/preview", tag = "compression", request_body = CompressionPreview,
+    responses((status = 200, body = CompressionPreviewResult), (status = 400, body = Errors)),
+    security((), ("bearer" = []), ("basic" = [])))]
+fn compression_preview() {}

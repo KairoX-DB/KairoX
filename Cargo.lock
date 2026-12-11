@@ -1672,6 +1672,7 @@ name = "kairox-ingest"
 version = "0.1.0"
 dependencies = [
  "kairox-core",
+ "serde",
  "serde_json",
 ]
 

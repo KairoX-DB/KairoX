@@ -5,6 +5,7 @@
 //! Graphite is intentionally not supported (ADR 0003). Plant protocols
 //! (OPC UA, MQTT, ...) arrive through connectors (ADR 0004).
 
+pub mod compression;
 pub mod json;
 
 /// Longest metric name, tag name or tag value, in bytes. Cassandra partition
