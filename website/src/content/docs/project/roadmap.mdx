@@ -17,95 +17,83 @@ Live status is tracked in GitHub
 
 | Phase | Theme | Status | Gate |
 |---|---|---|---|
-| 0 | Foundations | <span class="kx-ok">Done</span> (two items open) | Golden harness green on the prototype's features |
-| 1 | Compatible core | <span class="kx-wip">Core merged</span> | An existing KairosDB client and dashboard work unchanged |
-| 2 | Full parity | <span class="kx-plan">Next</span> | All KairosDB 1.3 golden tests pass |
-| 3 | Scale-out | <span class="kx-plan">Planned</span> | 280,000 points/s with one node down |
+| 0 | Foundations | <span class="kx-ok">Done</span> | Golden harness green on the prototype's features |
+| 1 | Compatible core | <span class="kx-ok">Done</span> | An existing KairosDB client and dashboard work unchanged |
+| 2 | Full parity | <span class="kx-ok">Done</span> (in review) | All KairosDB 1.3 golden tests pass |
+| 3 | Scale-out | <span class="kx-wip">In progress</span> | 280,000 points/s with one node down |
 | 4 | Hardening | <span class="kx-plan">Planned</span> | Security review and compliance checklist |
 
 ## What has been achieved
 
 ### Phase 0: Foundations <Badge text="Done" variant="success" />
 
-- Cargo workspace of 11 crates with storage traits and a conformance suite
+- Cargo workspace with storage traits and a conformance suite
 - Web UI shell (React, TypeScript, Vite, Tabler)
 - Linux packaging: Docker image, docker-compose with Cassandra 5.0.7,
   hardened systemd unit, default config at `/etc/kairox/kairox.toml`
 - CI on Ubuntu: fmt, clippy, tests, cargo-deny, frontend build, Docker build
-- Golden tests: 43 cases recorded from KairosDB 1.3.0, replayed on every run
+- Golden tests recorded from KairosDB 1.3.0, replayed on every run
 - Release workflow: tarballs for x86_64 and aarch64, ghcr.io image, GitHub Release notes
-- The server serves the built UI
-- Benchmarks for aggregators, WAL group commit, Cassandra ingest and REST writes
+- Benchmarks with published baseline numbers; Apache-2.0 license
 
-Still open: a LICENSE file (Apache-2.0) and published baseline benchmark numbers.
+### Phase 1: Compatible core <Badge text="Done" variant="success" />
 
-### Phase 1: Compatible core <Badge text="Core merged" variant="caution" />
-
-The phase 1 core engine was merged in
-[pull request 7](https://github.com/bisudw/KairoX/pull/7). Delivered:
-
-- **Ingest:** REST with gzip, `503` backpressure, ingest limits.
-  Telnet ingest was built, then dropped because no one used it; REST is
-  the single ingest protocol in core.
+- **Ingest:** REST with gzip, `503` backpressure, ingest limits
 - **Durability:** binary WAL with segments, CRC, group commit, circuit
-  breaker, replay, disk budget with `503` backpressure, dead-letter directory
-- **Storage:** Cassandra 5.0.7+ backend with a roaring-bitmap tag index;
-  lazy connect so a node starts while Cassandra is down
+  breaker, replay, disk budget, dead-letter directory
+- **Storage:** Cassandra 5.0.7+ backend with a roaring-bitmap tag index
 - **Query:** exact KairosDB bucketing, calendar months and years,
-  `time_zone`, 15 aggregators, `query/tags`, delete endpoints, metric and
-  tag listings, health status
+  `time_zone`, aggregators, `query/tags`, delete endpoints, listings
 - **UI:** query explorer with tag filters, group by, aggregator chain,
-  uPlot charts, table view and shareable URLs
-- **Security:** mandatory admin password (Argon2id) with first-start setup
-  token, API keys, access modes, HTTPS, Cassandra TLS with
-  optional client certificates, security headers
+  charts, table view and shareable URLs
+- **Security:** mandatory admin password, API keys, access modes, HTTPS,
+  Cassandra TLS
+- **Operations:** OpenAPI spec and generated types, Prometheus metrics,
+  query slots, data quality per value, clock drift warning
 
-Remaining before the phase 1 gate:
+Compressed point blocks (Gorilla) moved to a later phase.
 
-- OpenAPI spec (utoipa) and generated TypeScript types
-- Prometheus metrics endpoint
-- Data quality code stored with every value
-- Clock drift warning
-- Compressed point blocks (Gorilla)
+### Phase 2: Full parity <Badge text="Done" variant="success" />
 
-## What comes next
+In review as [pull request 22](https://github.com/bisudw/KairoX/pull/22).
 
-### Phase 2: Full parity
-
-**Goal:** every KairosDB 1.3 feature, plus the core historian features.
-
-- ~~All 21 KairosDB aggregators~~ (done)
-- ~~`group_by` time, value and bin~~ (done)
-- ~~Rollups: API, scheduler and UI pages~~ (done)
-- ~~Metadata and features APIs~~ (done)
-- Query cache and kill query
-- Import from an existing KairosDB keyspace
-- Users, groups and per-metric ACL; `mixed` mode enforcement
-- Audit log
+- All 21 KairosDB aggregators; `group_by` time, value and bin
+- Rollups with API, scheduler and UI; metadata and features APIs
+- Query cache and kill query; import from a KairosDB keyspace
+- Background jobs: exports (JSON lines, CSV, Parquet, encrypted), imports,
+  configuration backup and restore, schedules, object storage
+- Users, groups, per-metric access rules, `mixed` mode, audit log
 - Every setting editable in the UI
 - Connector gRPC interface and `kairox-connector-sdk`
 - Historian features: source and server timestamps, corrections that keep
-  originals, annotations, historian aggregates (`twa`, `interpolate`,
-  `at_time`, `duration_in_state`), string, boolean and state values
+  originals, annotations, `twa`, `interpolate`, `at_time`,
+  `duration_in_state`, string, boolean and state values
 
-**Gate:** all KairosDB 1.3 golden tests pass. This is the target for
-**KairoX 1.0**.
+## What is under way
 
-### Phase 3: Scale-out
+### Phase 3: Scale-out <Badge text="In progress" variant="caution" />
 
 **Goal:** a billion points per hour across a cluster.
 
-- Node roles: ingest, query, coordinator
-- 4,096-shard routing with rendezvous hashing and gRPC forwarding
-- Gossip membership and auto-discovery (seeds, DNS, Kubernetes, mDNS)
-- `dc_write` / `dc_read` split
-- Cluster management UI
-- Optional Kafka / Redpanda tier
-- Node-to-node mTLS
-- Load test at 1 billion points per hour
-- ISA-95 asset hierarchy
-- Deadband and swinging-door compression
-- Helm chart
+| Item | Status |
+|---|---|
+| Node roles: ingest, query, coordinator | Built |
+| 4,096-shard routing with rendezvous hashing and gRPC forwarding | Built |
+| Gossip membership and auto-discovery (seeds, DNS, Kubernetes, mDNS) | Built |
+| Leader election for roll-ups and schedules | Built |
+| `dc_write` / `dc_read` split | Built |
+| Cluster management UI | Built |
+| Node-to-node mTLS | Built |
+| ISA-95 asset hierarchy | Built |
+| Deadband and swinging-door compression | Built |
+| Optional Kafka / Redpanda tier | In progress |
+| Helm chart | In progress |
+| Load test at 1 billion points per hour | In progress |
+| Multi-server tests: join and leave, failover, rebalancing, leader handoff, gossip with 3 to 4 servers | Waiting for test servers |
+
+"Built" means the feature works and passes its automated tests, including
+tests with several nodes in one process. The phase is done only after the
+multi-server tests and the gate pass on real servers.
 
 **Gate:** sustains 280,000 points per second with one node down.
 
@@ -125,7 +113,7 @@ Remaining before the phase 1 gate:
 
 ### Connectors
 
-Released separately once the connector interface lands in phase 2:
+Released separately; the connector interface is in since phase 2:
 
 - OPC UA client
 - MQTT and Sparkplug B
