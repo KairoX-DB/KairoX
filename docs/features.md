@@ -93,8 +93,8 @@ level), 🚧 in progress, ⏳ planned.
 | Historian aggregates: `twa`, `interpolate`, `at_time`, `duration_in_state` | 2 | ✅ |
 | String, boolean and state values | 2 | ✅ |
 | Connector gRPC interface (`kairox.connector.v1`: handshake, health, streaming write with acks and backpressure) and `kairox-connector-sdk` client with retries and reconnect ([docs/connectors.md](connectors.md)) | 2 | ✅ (store-and-forward on disk and the Connectors page to come) |
-| Deadband and swinging-door compression | 3 | ⏳ |
-| ISA-95 asset hierarchy | 3 | ⏳ |
+| Deadband and swinging-door compression per metric or prefix, at ingest, with stats and a preview on stored data (`/api/v1/compression`, Assets > Compression) | 3 | ✅ |
+| ISA-95 asset hierarchy with metric bindings and live values (`/api/v1/assets`, Assets > Asset tree) | 3 | ✅ |
 | Clock drift warnings (`max_clock_drift_secs`, `kairox_future_points_total`) | 1 | ✅ |
 
 ## Connectors (separate releases)

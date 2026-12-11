@@ -317,6 +317,9 @@ async fn main() -> ExitCode {
         max_clock_drift: Duration::from_secs(cfg.http.max_clock_drift_secs),
         query_cache_points: cfg.http.query_cache_points,
         stamp_server_time: cfg.http.stamp_server_time,
+        compression_enabled: cfg.compression.enabled,
+        compression_hold: Duration::from_secs(cfg.compression.hold_secs.max(1)),
+        compression_max_series: cfg.compression.max_series.max(1),
     };
     tracing::info!(max_concurrent_queries = limits.max_concurrent_queries, "query limits");
     let access_mode = cfg.security.access_mode;
@@ -363,6 +366,7 @@ async fn main() -> ExitCode {
     wire_live_settings(&api, &settings);
     api.set_settings(Arc::new(settings));
     kairox_api::stats::spawn_sampler(api.clone(), cfg.node.data_dir.clone());
+    kairox_api::compression::spawn(api.clone());
     if let Some(dir) = &cfg.http.ui_dir {
         tracing::info!(ui_dir = %dir.display(), "serving the web ui");
     }
@@ -471,6 +475,8 @@ async fn main() -> ExitCode {
             ok = false;
         }
     }
+    // Values the swinging door still holds are stored before exit.
+    api.flush_compression().await;
     if ok { ExitCode::SUCCESS } else { ExitCode::FAILURE }
 }
 
@@ -498,6 +504,18 @@ fn wire_live_settings(api: &Arc<kairox_api::Api>, settings: &kairox_api::setting
         let cfg = kairox_jobs::storage::StorageConfig { location: location.to_string(), options };
         let r = kairox_jobs::storage::test_connection(&cfg).await;
         serde_json::to_value(r).unwrap_or_default()
+    });
+    let a = api.clone();
+    settings.on_change("compression.hold_secs", move |v| {
+        a.set_compression_hold(secs(v)?);
+        Ok(())
+    });
+    let a = api.clone();
+    settings.on_change("compression.enabled", move |v| {
+        let on = v.as_bool().ok_or_else(|| "not true or false".to_string())?;
+        let a = a.clone();
+        tokio::spawn(async move { a.set_compression_enabled(on).await });
+        Ok(())
     });
     let a = api.clone();
     settings.on_change("http.max_concurrent_queries", move |v| {

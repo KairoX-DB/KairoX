@@ -430,6 +430,401 @@
         ]
       }
     },
+    "/api/v1/assets": {
+      "get": {
+        "tags": [
+          "assets"
+        ],
+        "summary": "Every asset, sorted by path.",
+        "operationId": "list_assets",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Text in the path, description, an attribute, a binding or its metric",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "metric",
+            "in": "query",
+            "description": "Only assets with a binding to this metric",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssetList"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {},
+          {
+            "bearer": []
+          },
+          {
+            "basic": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "assets"
+        ],
+        "summary": "Create an asset. Needs write access, and read access to every bound metric.",
+        "operationId": "create_asset",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AssetInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Asset"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {},
+          {
+            "bearer": []
+          },
+          {
+            "basic": []
+          }
+        ]
+      }
+    },
+    "/api/v1/assets/levels": {
+      "get": {
+        "tags": [
+          "assets"
+        ],
+        "summary": "The ISA-95 levels, top to bottom.",
+        "operationId": "asset_levels",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssetLevelList"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {},
+          {
+            "bearer": []
+          },
+          {
+            "basic": []
+          }
+        ]
+      }
+    },
+    "/api/v1/assets/{id}": {
+      "get": {
+        "tags": [
+          "assets"
+        ],
+        "summary": "One asset, its path and its direct children.",
+        "operationId": "get_asset",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssetDetail"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {},
+          {
+            "bearer": []
+          },
+          {
+            "basic": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "assets"
+        ],
+        "summary": "Replace an asset: rename, move (`parent`), change its level or bindings.",
+        "operationId": "update_asset",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AssetInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Asset"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {},
+          {
+            "bearer": []
+          },
+          {
+            "basic": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "assets"
+        ],
+        "summary": "Delete an asset. An asset with children needs `recursive=true`.",
+        "operationId": "delete_asset",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "recursive",
+            "in": "query",
+            "description": "Also delete every asset below",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssetDeleted"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {},
+          {
+            "bearer": []
+          },
+          {
+            "basic": []
+          }
+        ]
+      }
+    },
+    "/api/v1/assets/{id}/values": {
+      "get": {
+        "tags": [
+          "assets"
+        ],
+        "summary": "The latest value of each series bound to an asset.",
+        "operationId": "asset_values",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "lookback_secs",
+            "in": "query",
+            "description": "How far back to look; default 3600, at most 31 days",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "descendants",
+            "in": "query",
+            "description": "Include every asset below",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssetValues"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {},
+          {
+            "bearer": []
+          },
+          {
+            "basic": []
+          }
+        ]
+      }
+    },
     "/api/v1/audit": {
       "get": {
         "tags": [
@@ -695,6 +1090,209 @@
             }
           }
         }
+      }
+    },
+    "/api/v1/compression": {
+      "get": {
+        "tags": [
+          "compression"
+        ],
+        "summary": "Whether compression is on, and the rules.",
+        "operationId": "compression_rules",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompressionRules"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {},
+          {
+            "bearer": []
+          },
+          {
+            "basic": []
+          }
+        ]
+      }
+    },
+    "/api/v1/compression/preview": {
+      "post": {
+        "tags": [
+          "compression"
+        ],
+        "summary": "Run a rule over stored data (at most 2 million values) and report what it would keep. Changes nothing.",
+        "operationId": "compression_preview",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CompressionPreview"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompressionPreviewResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {},
+          {
+            "bearer": []
+          },
+          {
+            "basic": []
+          }
+        ]
+      }
+    },
+    "/api/v1/compression/rules": {
+      "post": {
+        "tags": [
+          "compression"
+        ],
+        "summary": "Add or replace a rule. Admin only. Held values are stored first.",
+        "operationId": "put_compression_rule",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CompressionRule"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompressionRule"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "basic": []
+          }
+        ]
+      }
+    },
+    "/api/v1/compression/rules/{metric}": {
+      "delete": {
+        "tags": [
+          "compression"
+        ],
+        "summary": "Remove a rule (the metric name or prefix, URL-encoded). Admin only.",
+        "operationId": "delete_compression_rule",
+        "parameters": [
+          {
+            "name": "metric",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Removed"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "basic": []
+          }
+        ]
+      }
+    },
+    "/api/v1/compression/stats": {
+      "get": {
+        "tags": [
+          "compression"
+        ],
+        "summary": "Values received and stored by compression rules since the server started.",
+        "operationId": "compression_stats",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompressionStats"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {},
+          {
+            "bearer": []
+          },
+          {
+            "basic": []
+          }
+        ]
       }
     },
     "/api/v1/config/restore": {
@@ -3657,6 +4255,341 @@
           }
         }
       },
+      "Asset": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "level",
+          "description",
+          "attributes",
+          "bindings",
+          "created",
+          "updated",
+          "by"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "level": {
+            "type": "string"
+          },
+          "parent": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "description": {
+            "type": "string"
+          },
+          "attributes": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "bindings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Binding"
+            }
+          },
+          "created": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "updated": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "by": {
+            "type": "string",
+            "description": "Who last changed it."
+          },
+          "path": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Names from the root down, joined with `/` (lists only)."
+          }
+        }
+      },
+      "AssetChild": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "level"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "level": {
+            "type": "string"
+          }
+        }
+      },
+      "AssetDeleted": {
+        "type": "object",
+        "required": [
+          "deleted"
+        ],
+        "properties": {
+          "deleted": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Children first."
+          }
+        }
+      },
+      "AssetDetail": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Asset"
+          },
+          {
+            "type": "object",
+            "required": [
+              "children"
+            ],
+            "properties": {
+              "children": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/AssetChild"
+                }
+              }
+            }
+          }
+        ],
+        "description": "One asset with its path and direct children."
+      },
+      "AssetInput": {
+        "type": "object",
+        "description": "An asset as created or replaced.",
+        "required": [
+          "name",
+          "level"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "1 to 256 bytes, no `/`; unique among its siblings."
+          },
+          "level": {
+            "type": "string",
+            "description": "An ISA-95 level id (see `GET /api/v1/assets/levels`)."
+          },
+          "parent": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The parent's id; leave out for a root."
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "attributes": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Up to 64 free attributes.",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "bindings": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/Binding"
+            },
+            "description": "Up to 256 bindings."
+          }
+        },
+        "example": {
+          "attributes": {
+            "vendor": "Acme"
+          },
+          "bindings": [
+            {
+              "metric": "line1.oven.temp",
+              "name": "temperature",
+              "tags": {
+                "zone": "2"
+              },
+              "unit": "°C"
+            }
+          ],
+          "description": "Curing oven",
+          "level": "work_cell",
+          "name": "Oven 2",
+          "parent": "3f9a0c1d2e4b5a6c"
+        }
+      },
+      "AssetLevel": {
+        "type": "object",
+        "required": [
+          "id",
+          "label",
+          "rank",
+          "description",
+          "children"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "`enterprise`, `site`, `area`, `process_cell`, `production_unit`,\n`production_line`, `storage_zone`, `unit`, `work_cell`,\n`storage_unit`, `equipment_module` or `control_module`."
+          },
+          "label": {
+            "type": "string"
+          },
+          "rank": {
+            "type": "integer",
+            "format": "int32",
+            "description": "0 (enterprise) to 6 (control module); a child is always deeper.",
+            "minimum": 0
+          },
+          "description": {
+            "type": "string"
+          },
+          "children": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Levels that may sit directly below this one."
+          }
+        }
+      },
+      "AssetLevelList": {
+        "type": "object",
+        "required": [
+          "levels"
+        ],
+        "properties": {
+          "levels": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AssetLevel"
+            }
+          }
+        }
+      },
+      "AssetList": {
+        "type": "object",
+        "required": [
+          "assets"
+        ],
+        "properties": {
+          "assets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Value"
+            },
+            "description": "Sorted by path; each with `path` and `children` (a count)."
+          }
+        }
+      },
+      "AssetValue": {
+        "type": "object",
+        "required": [
+          "asset",
+          "path",
+          "binding",
+          "metric",
+          "tags",
+          "unit"
+        ],
+        "properties": {
+          "asset": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "binding": {
+            "type": "string"
+          },
+          "metric": {
+            "type": "string"
+          },
+          "tags": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "unit": {
+            "type": "string"
+          },
+          "latest": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/LatestValue",
+                "description": "Null when the series has no value within the look-back."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "forbidden": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Set when the caller may not read the metric (no value is shown)."
+          }
+        }
+      },
+      "AssetValues": {
+        "type": "object",
+        "required": [
+          "values",
+          "lookback_secs"
+        ],
+        "properties": {
+          "values": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AssetValue"
+            }
+          },
+          "lookback_secs": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
       "AuditEvent": {
         "type": "object",
         "description": "One audit event.",
@@ -3742,6 +4675,49 @@
           },
           "principal": {
             "$ref": "#/components/schemas/Principal"
+          }
+        }
+      },
+      "Binding": {
+        "type": "object",
+        "description": "A named link from an asset to the series that measure it.",
+        "required": [
+          "name",
+          "metric"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Unique per asset, e.g. `temperature`."
+          },
+          "metric": {
+            "type": "string"
+          },
+          "tags": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Every tag listed must match; empty: every series of the metric.",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "unit": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Engineering unit."
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
@@ -3893,6 +4869,284 @@
           },
           "counters": {
             "$ref": "#/components/schemas/ClusterCounters"
+          }
+        }
+      },
+      "CompressionMetricStats": {
+        "type": "object",
+        "required": [
+          "metric",
+          "received",
+          "stored"
+        ],
+        "properties": {
+          "metric": {
+            "type": "string"
+          },
+          "rule": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The rule that applies now, if any."
+          },
+          "received": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "stored": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "ratio": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "received / stored."
+          }
+        }
+      },
+      "CompressionMode": {
+        "type": "string",
+        "enum": [
+          "deadband",
+          "swinging_door"
+        ]
+      },
+      "CompressionPreview": {
+        "type": "object",
+        "required": [
+          "metric",
+          "mode",
+          "deviation",
+          "start_absolute"
+        ],
+        "properties": {
+          "metric": {
+            "type": "string"
+          },
+          "mode": {
+            "$ref": "#/components/schemas/CompressionMode"
+          },
+          "deviation": {
+            "type": "number",
+            "format": "double"
+          },
+          "max_interval_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "tags": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Only series with these tags.",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "start_absolute": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "end_absolute": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Default now."
+          }
+        }
+      },
+      "CompressionPreviewResult": {
+        "type": "object",
+        "required": [
+          "series",
+          "received",
+          "stored",
+          "sample"
+        ],
+        "properties": {
+          "series": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "received": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "stored": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "ratio": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "sample": {
+            "$ref": "#/components/schemas/CompressionSample"
+          }
+        }
+      },
+      "CompressionRule": {
+        "type": "object",
+        "description": "Compression of a metric, or of every metric under a prefix (`plant1.*`).",
+        "required": [
+          "metric",
+          "mode",
+          "deviation"
+        ],
+        "properties": {
+          "metric": {
+            "type": "string",
+            "description": "A metric name, or a prefix ending in `*`. The longest match wins."
+          },
+          "mode": {
+            "$ref": "#/components/schemas/CompressionMode"
+          },
+          "deviation": {
+            "type": "number",
+            "format": "double",
+            "description": "The error band, in the metric's unit (at least 0)."
+          },
+          "max_interval_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Store a value at least this often (data time); 0 or absent: no limit."
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "example": {
+          "deviation": 0.5,
+          "max_interval_ms": 3600000,
+          "metric": "line1.oven.temp",
+          "mode": "swinging_door",
+          "note": "sensor accuracy ±0.5 °C"
+        }
+      },
+      "CompressionRules": {
+        "type": "object",
+        "required": [
+          "enabled",
+          "rules"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "`[compression] enabled`."
+          },
+          "rules": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CompressionRule"
+            }
+          }
+        }
+      },
+      "CompressionSample": {
+        "type": "object",
+        "required": [
+          "original",
+          "kept"
+        ],
+        "properties": {
+          "original": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Value"
+            },
+            "description": "Up to 2,000 values of the first series, `[timestamp, value]`."
+          },
+          "kept": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Value"
+            },
+            "description": "The ones the rule keeps."
+          }
+        }
+      },
+      "CompressionStats": {
+        "type": "object",
+        "description": "Since this server started.",
+        "required": [
+          "enabled",
+          "received",
+          "stored",
+          "held",
+          "series",
+          "untracked",
+          "metrics"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "received": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "stored": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "ratio": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "held": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Values the swinging door holds in memory.",
+            "minimum": 0
+          },
+          "series": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "untracked": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Values stored uncompressed because `[compression] max_series` was reached.",
+            "minimum": 0
+          },
+          "metrics": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CompressionMetricStats"
+            }
           }
         }
       },
@@ -4370,6 +5624,37 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/ApiKey"
+            }
+          }
+        }
+      },
+      "LatestValue": {
+        "type": "object",
+        "required": [
+          "timestamp",
+          "value",
+          "quality",
+          "series"
+        ],
+        "properties": {
+          "timestamp": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "value": {
+            "$ref": "#/components/schemas/Value"
+          },
+          "quality": {
+            "$ref": "#/components/schemas/Quality"
+          },
+          "series": {
+            "type": "object",
+            "description": "The tags of the series the value came from.",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
             }
           }
         }
@@ -6426,6 +7711,14 @@
     {
       "name": "cluster",
       "description": "Cluster members, shard owners and routing counters"
+    },
+    {
+      "name": "assets",
+      "description": "ISA-95 asset hierarchy and the series bound to each asset"
+    },
+    {
+      "name": "compression",
+      "description": "Deadband and swinging-door compression of incoming values"
     }
   ]
 }

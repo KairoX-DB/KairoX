@@ -88,6 +88,13 @@ pub fn need_for(method: &Method, path: &str) -> Need {
     if first == "rollups" && method != Method::GET {
         return Need::Admin;
     }
+    // Compression rules drop data at ingest: admin only. A preview changes nothing.
+    if first == "compression" && method != Method::GET && api != "compression/preview" {
+        return Need::Admin;
+    }
+    if first == "assets" && method != Method::GET {
+        return Need::Write;
+    }
     if let Some(m) = api.strip_prefix("metadata/")
         && (method == Method::POST || method == Method::DELETE)
     {
@@ -144,6 +151,10 @@ pub fn audit_action(method: &Method, path: &str) -> Option<(String, String)> {
         ["schedules", ..] => named("schedule"),
         ["rollups", id, "run"] => Some(("rollup.run".into(), id.to_string())),
         ["rollups", ..] => named("rollup"),
+        ["assets", ..] => named("asset"),
+        ["compression", "preview"] => None,
+        ["compression", "rules", m] => Some((format!("compression.{verb}"), m.to_string())),
+        ["compression", ..] => Some(("compression.update".into(), String::new())),
         ["queries", id] => Some(("query.kill".into(), id.to_string())),
         ["config", "restore"] => Some(("config.restore".into(), String::new())),
         // Anything else that changes something (settings and future admin
@@ -552,6 +563,11 @@ mod tests {
         assert_eq!(need_for(&Method::PUT, "/api/v1/users/bob"), Need::Admin);
         assert_eq!(need_for(&Method::POST, "/api/v1/groups"), Need::Admin);
         assert_eq!(need_for(&Method::POST, "/api/v1/acl/check"), Need::Admin);
+        assert_eq!(need_for(&Method::POST, "/api/v1/compression/rules"), Need::Admin);
+        assert_eq!(need_for(&Method::POST, "/api/v1/compression/preview"), Need::Read);
+        assert_eq!(need_for(&Method::GET, "/api/v1/compression/stats"), Need::Read);
+        assert_eq!(need_for(&Method::PUT, "/api/v1/assets/x"), Need::Write);
+        assert_eq!(need_for(&Method::GET, "/api/v1/assets"), Need::Read);
         assert_eq!(need_for(&Method::GET, "/api/v1/audit"), Need::Admin);
         assert_eq!(need_for(&Method::POST, "/api/v1/datapoints"), Need::Write);
         assert_eq!(need_for(&Method::POST, "/api/v1/datapoints/delete"), Need::Write);
@@ -587,6 +603,10 @@ mod tests {
         assert_eq!(a(Method::POST, "/api/v1/jobs/j1/cancel").as_deref(), Some("job.cancel j1"));
         assert_eq!(a(Method::POST, "/api/v1/rollups/r1/run").as_deref(), Some("rollup.run r1"));
         assert_eq!(a(Method::PUT, "/api/v1/settings").as_deref(), Some("put /api/v1/settings"));
+        assert_eq!(a(Method::POST, "/api/v1/assets").as_deref(), Some("asset.create"));
+        assert_eq!(a(Method::PUT, "/api/v1/assets/ab").as_deref(), Some("asset.update ab"));
+        assert_eq!(a(Method::DELETE, "/api/v1/compression/rules/m").as_deref(), Some("compression.delete m"));
+        assert_eq!(a(Method::POST, "/api/v1/compression/preview"), None);
     }
 
     #[test]

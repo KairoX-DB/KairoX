@@ -11,6 +11,8 @@ export interface SeriesStyle {
   dash?: boolean
   /** Plot against the right-hand axis. */
   right?: boolean
+  /** Dots only, no line (e.g. the values a rule keeps). */
+  dots?: boolean
 }
 
 export interface TimeChartProps {
@@ -22,6 +24,8 @@ export interface TimeChartProps {
   legend?: boolean
   /** Annotations: a line at `start` or a band to `end` (seconds), labelled. */
   marks?: Mark[]
+  /** Fit the y axis to the data instead of starting at 0. */
+  fitY?: boolean
 }
 
 export interface Mark {
@@ -78,7 +82,7 @@ function fade(color: string, u: uPlot) {
 }
 
 /** Line chart that fills its container (width and height) and follows the theme. */
-export default function TimeChart({ data, series, format, legend = true, marks }: TimeChartProps) {
+export default function TimeChart({ data, series, format, legend = true, marks, fitY }: TimeChartProps) {
   const ref = useRef<HTMLDivElement>(null)
   const theme = useThemeName()
 
@@ -116,7 +120,8 @@ export default function TimeChart({ data, series, format, legend = true, marks }
             fill: s.area ? (u: uPlot) => fade(color, u) : undefined,
             scale: s.right ? 'y2' : 'y',
             spanGaps: false,
-            points: { show: many < 80, size: 5 },
+            ...(s.dots ? { paths: () => null } : {}),
+            points: s.dots ? { show: true, size: 6, fill: color } : { show: many < 80, size: 5 },
           }
         }),
       ],
@@ -130,7 +135,17 @@ export default function TimeChart({ data, series, format, legend = true, marks }
         axis(3, left, 'y'),
         ...(hasRight ? [axis(1, right, 'y2')] : []),
       ],
-      scales: { x: { time: true }, y: { range: (_u, min, max) => [Math.min(0, min), max > 0 ? max * 1.08 : 1] } },
+      scales: {
+        x: { time: true },
+        y: {
+          range: fitY
+            ? (_u, min, max) => {
+                const pad = (max - min) * 0.08 || Math.abs(max) * 0.05 || 1
+                return [min - pad, max + pad]
+              }
+            : (_u, min, max) => [Math.min(0, min), max > 0 ? max * 1.08 : 1],
+        },
+      },
       cursor: { drag: { x: true, y: false }, points: { size: 7 } },
       legend: { show: legend, live: true },
       hooks: marks?.length ? { draw: [(u: uPlot) => drawMarks(u, marks, p.axis)] } : undefined,
@@ -144,7 +159,7 @@ export default function TimeChart({ data, series, format, legend = true, marks }
       ro.disconnect()
       plot.destroy()
     }
-  }, [data, series, format, legend, theme, marks])
+  }, [data, series, format, legend, theme, marks, fitY])
 
   return <div ref={ref} className="kx-chart" />
 }

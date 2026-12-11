@@ -111,6 +111,20 @@ export type ClusterView = Schemas['ClusterView']
 export type ClusterMember = Schemas['Member']
 export type NodeRole = Schemas['NodeRole']
 export type Annotation = Schemas['Annotation']
+
+// ISA-95 assets and compression (types from the OpenAPI spec, narrowed where the spec is loose).
+export type AssetLevelInfo = Schemas['AssetLevel']
+export type Binding = Schemas['Binding']
+export type AssetInput = Schemas['AssetInput']
+/** An asset as listed: with its path and a count of children. */
+export type Asset = Omit<Schemas['Asset'], 'path'> & { path: string; children: number }
+export type AssetDetail = Omit<Schemas['Asset'], 'path'> & { path: string; children: Schemas['AssetChild'][] }
+export type AssetValue = Schemas['AssetValue']
+export type CompressionMode = Schemas['CompressionMode']
+export type CompressionRule = Schemas['CompressionRule']
+export type CompressionStats = Schemas['CompressionStats']
+export type CompressionPreview = Schemas['CompressionPreview']
+export type CompressionPreviewResult = Schemas['CompressionPreviewResult']
 export type NewAnnotation = Schemas['NewAnnotation']
 
 /** GET /api/v1/stats: host resources and load history (see crates/kairox-api/src/stats.rs). */
@@ -273,4 +287,32 @@ export const api = {
   /** Preview a configuration backup, or apply it with confirm = 'RESTORE'. */
   restoreConfig: (file: string, passphrase: string, confirm?: string) =>
     request<RestoreReport>('/api/v1/config/restore', post({ file, passphrase, confirm })),
+
+  assetLevels: () => request<{ levels: AssetLevelInfo[] }>('/api/v1/assets/levels').then((r) => r.levels),
+  assets: (q?: { q?: string; metric?: string }) => {
+    const p = new URLSearchParams()
+    if (q?.q) p.set('q', q.q)
+    if (q?.metric) p.set('metric', q.metric)
+    const qs = p.toString()
+    return request<{ assets: Asset[] }>(`/api/v1/assets${qs ? `?${qs}` : ''}`).then((r) => r.assets)
+  },
+  asset: (id: string) => request<AssetDetail>(`/api/v1/assets/${encodeURIComponent(id)}`),
+  createAsset: (a: AssetInput) => request<Asset>('/api/v1/assets', post(a)),
+  updateAsset: (id: string, a: AssetInput) =>
+    request<Asset>(`/api/v1/assets/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(a) }),
+  deleteAsset: (id: string, recursive = false) =>
+    request<{ deleted: string[] }>(`/api/v1/assets/${encodeURIComponent(id)}${recursive ? '?recursive=true' : ''}`, {
+      method: 'DELETE',
+    }),
+  assetValues: (id: string, descendants = false, lookbackSecs = 3600) =>
+    request<{ values: AssetValue[] }>(
+      `/api/v1/assets/${encodeURIComponent(id)}/values?descendants=${descendants}&lookback_secs=${lookbackSecs}`,
+    ).then((r) => r.values),
+  compressionRules: () => request<{ enabled: boolean; rules: CompressionRule[] }>('/api/v1/compression'),
+  putCompressionRule: (r: CompressionRule) => request<CompressionRule>('/api/v1/compression/rules', post(r)),
+  deleteCompressionRule: (metric: string) =>
+    request<void>(`/api/v1/compression/rules/${encodeURIComponent(metric)}`, { method: 'DELETE' }),
+  compressionStats: () => request<CompressionStats>('/api/v1/compression/stats'),
+  compressionPreview: (p: CompressionPreview) =>
+    request<CompressionPreviewResult>('/api/v1/compression/preview', post(p)),
 }

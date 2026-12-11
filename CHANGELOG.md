@@ -24,6 +24,15 @@ All notable changes to KairoX are recorded here. The format follows
 - `storage.cassandra.read_consistency`: `local_one` for faster queries in
   the read datacenter.
 
+- ISA-95 asset hierarchy: enterprise down to control modules, with level and
+  cycle checks, free attributes and bindings from an asset to the series
+  that measure it (`/api/v1/assets`); the new Assets section has the tree
+  with live values, a list of bound series and the ISA-95 levels.
+- Deadband and swinging-door compression at ingest, per metric or `prefix.*`
+  rule (`/api/v1/compression`, admin only), with a strict error bound,
+  `max_interval_ms`, held values stored after `[compression] hold_secs`,
+  per-metric stats (`/api/v1/compression/stats`, `kairox_compression_*`)
+  and a preview on stored data (Assets > Try a rule).
 - Annotations: notes on a moment or span, on one metric or all, with labels
   and series tags (`/api/v1/annotations`); the Explorer draws them on the
   chart, has a Note button, and its table shows text and boolean values.

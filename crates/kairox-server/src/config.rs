@@ -41,6 +41,32 @@ pub struct Config {
     pub connectors: ConnectorSettings,
     /// Several nodes as one (ADR 0016). Off by default.
     pub cluster: kairox_cluster::ClusterConfig,
+    pub compression: CompressionSettings,
+}
+
+/// Deadband and swinging-door compression at ingest. The rules themselves
+/// are kept in the database (Assets → Compression in the UI).
+#[derive(Debug, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct CompressionSettings {
+    /// Apply the rules. Default true (no rules: nothing changes).
+    pub enabled: bool,
+    /// Longest time the swinging door holds a value before storing it.
+    /// Default 300.
+    pub hold_secs: u64,
+    /// Series with compression state; more are stored uncompressed.
+    /// Default 1000000.
+    pub max_series: usize,
+}
+
+impl Default for CompressionSettings {
+    fn default() -> Self {
+        CompressionSettings {
+            enabled: true,
+            hold_secs: kairox_api::compression::DEFAULT_HOLD_SECS,
+            max_series: kairox_api::compression::DEFAULT_MAX_SERIES,
+        }
+    }
 }
 
 /// gRPC endpoint for connectors (OPC UA, MQTT, ...; ADR 0004).
@@ -663,6 +689,28 @@ pub fn registry() -> Registry {
         .add(Setting::int("wal.segment_bytes", "Segment size", 1 << 20, 1 << 30).default(64_i64 << 20).advanced().unit("bytes").help("Size of each log file."))
         .add(Setting::path("wal.dir", "Log folder").optional().advanced().default_text("<data folder>/wal").help("Where the log is kept. Must be a local disk."));
 
+    r.section("compression", "Compression", "Deadband and swinging-door compression of incoming values. The rules per metric are set under Assets → Compression.")
+        .add(
+            Setting::bool("compression.enabled", "Compress incoming values")
+                .default(true)
+                .live()
+                .help("Apply the compression rules to values written through the API and connectors. Turn off to store every value; imports and roll-ups are never compressed."),
+        )
+        .add(
+            Setting::int("compression.hold_secs", "Hold time", 1, 86_400)
+                .default(300)
+                .live()
+                .unit("seconds")
+                .help("The swinging door keeps the newest value of a series in memory until the next one shows whether it is needed. After this long it is stored anyway, so the latest value appears in queries."),
+        )
+        .add(
+            Setting::int("compression.max_series", "Series limit", 1, 100_000_000)
+                .default(1_000_000)
+                .advanced()
+                .unit("series")
+                .help("Most series compressed at once on this server (about 200 bytes of memory each). Values of further series are stored uncompressed. Takes effect after a restart."),
+        );
+
     r.section("jobs", "Background jobs", "Exports, imports, backups and roll-ups.")
         .add(Setting::int("jobs.max_concurrent", "Jobs at once", 1, 64).default(1).unit("jobs").help("Jobs that run at the same time; the rest wait their turn."))
         .add(
@@ -1068,6 +1116,8 @@ mod tests {
         assert_eq!(num("http.max_clock_drift_secs"), d.http.max_clock_drift_secs);
         assert_eq!(num("http.query_cache_points") as usize, d.http.query_cache_points);
         assert_eq!(num("wal.max_bytes"), d.wal.max_bytes);
+        assert_eq!(num("compression.hold_secs"), d.compression.hold_secs);
+        assert_eq!(num("compression.max_series") as usize, d.compression.max_series);
         assert_eq!(num("wal.segment_bytes"), d.wal.segment_bytes);
         assert_eq!(num("jobs.points_per_sec"), d.jobs.points_per_sec);
         assert_eq!(num("jobs.retention_days"), d.jobs.retention_days);

@@ -62,6 +62,10 @@ path = "api/connectors.rs"
 name = "settings"
 path = "api/settings.rs"
 
+[[test]]
+name = "assets"
+path = "api/assets.rs"
+
 [dependencies]
 axum.workspace = true
 http-body-util.workspace = true

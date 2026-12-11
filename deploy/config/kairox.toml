@@ -126,3 +126,10 @@ discovery = { method = "seeds", seeds = [] }
 # On Kubernetes: discovery = { method = "kubernetes", service = "kairox-cluster", namespace = "default", port = 8091 }
 # Mutual TLS between servers (recommended on any shared network).
 # tls = { ca_file = "/etc/kairox/tls/cluster-ca.pem", cert_file = "/etc/kairox/tls/cluster.pem", key_file = "/etc/kairox/tls/cluster.key", server_name = "kairox-node" }
+
+# Deadband and swinging-door compression of incoming values. The rules per
+# metric are set in the web UI (Assets > Compression) or /api/v1/compression.
+[compression]
+enabled = true
+hold_secs = 300                       # longest a swinging-door value waits in memory
+max_series = 1000000                  # series compressed at once; more are stored as they come

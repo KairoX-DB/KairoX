@@ -1,10 +1,15 @@
 import type { ReactNode } from 'react'
 import { Route, Routes } from 'react-router'
 import {
+  IconAdjustmentsHorizontal,
+  IconBinaryTree2,
   IconCalendarRepeat,
   IconGridDots,
   IconLayoutDashboard,
   IconServer2,
+  IconFlask,
+  IconLink,
+  IconStairs,
   IconDatabaseExport,
   IconDatabaseImport,
   IconFileText,
@@ -21,6 +26,7 @@ import {
   IconTransferIn,
 } from '@tabler/icons-react'
 import Layout from './components/Layout.tsx'
+import { AssetTreePage, BindingsPage, CompressionPage, LevelsPage, PreviewPage } from './pages/Assets.tsx'
 import SectionLayout, { type SectionItem } from './components/SectionLayout.tsx'
 import { ClusterNodes, ClusterOverview, ClusterShards } from './pages/Cluster.tsx'
 import { BackupPage, ExportPage, ImportPage, JobsPage, KairosDbPage, SchedulesPage } from './pages/Jobs.tsx'
@@ -55,6 +61,14 @@ const ROLLUPS: SectionItem[] = [
   { to: 'new', label: 'New roll-up', icon: IconPlus, adminOnly: true },
 ]
 
+const ASSETS: SectionItem[] = [
+  { to: '', label: 'Asset tree', icon: IconBinaryTree2 },
+  { to: 'bindings', label: 'Bound series', icon: IconLink },
+  { to: 'compression', label: 'Compression', icon: IconAdjustmentsHorizontal },
+  { to: 'preview', label: 'Try a rule', icon: IconFlask },
+  { to: 'levels', label: 'ISA-95 levels', icon: IconStairs },
+]
+
 const SECURITY: SectionItem[] = [
   { to: '', label: 'Overview', icon: IconShield },
   { to: 'users', label: 'Users', icon: IconUsers, adminOnly: true },
@@ -82,6 +96,13 @@ export default function App() {
         <Route path="rollups" element={<SectionLayout title="Rollups" base="/rollups" items={ROLLUPS} />}>
           <Route index element={<RollupsPage />} />
           <Route path="new" element={<NewRollupPage />} />
+        </Route>
+        <Route path="assets" element={<SectionLayout title="Assets" base="/assets" items={ASSETS} />}>
+          <Route index element={<AssetTreePage />} />
+          <Route path="bindings" element={<BindingsPage />} />
+          <Route path="compression" element={<CompressionPage />} />
+          <Route path="preview" element={<PreviewPage />} />
+          <Route path="levels" element={<LevelsPage />} />
         </Route>
         <Route path="jobs" element={<SectionLayout title="Jobs" base="/jobs" items={JOBS} />}>
           <Route index element={<JobsPage />} />
