@@ -1,0 +1,24 @@
+{{- $roles := ternary (list "all") (list "ingest" "query" "coordinator") (eq .Values.mode "all") }}
+{{- range $role := $roles }}
+{{- $w := index $.Values $role }}
+{{- if $w.pdb.enabled }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "kairox.fullname" $ }}-{{ $role }}
+  labels:
+    {{- include "kairox.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: {{ $role }}
+spec:
+  {{- if $w.pdb.minAvailable }}
+  minAvailable: {{ $w.pdb.minAvailable }}
+  {{- else }}
+  maxUnavailable: {{ $w.pdb.maxUnavailable | default 1 }}
+  {{- end }}
+  selector:
+    matchLabels:
+      {{- include "kairox.selectorLabels" $ | nindent 6 }}
+      app.kubernetes.io/component: {{ $role }}
+{{- end }}
+{{- end }}

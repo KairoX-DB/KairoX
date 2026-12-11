@@ -19,3 +19,4 @@ ADR that supersedes it instead). Template: [0000-template.md](0000-template.md).
 | [0012](0012-scheduled-jobs.md) | Scheduled jobs (amends 0011) | Accepted |
 | [0013](0013-rollups.md) | Rollups | Accepted |
 | [0014](0014-users-groups-acl-audit.md) | Users, groups, metric access rules and audit log (extends 0006) | Accepted |
+| [0015](0015-kafka-tier.md) | Optional Kafka / Redpanda tier (extends 0007) | Accepted |

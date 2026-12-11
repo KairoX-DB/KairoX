@@ -1,0 +1,13 @@
+{{- range $role := splitList "," (include "kairox.roles" .) }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "kairox.fullname" $ }}-{{ $role }}
+  labels:
+    {{- include "kairox.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: {{ $role }}
+data:
+  kairox.toml: |
+    {{- include "kairox.config" (dict "root" $ "role" $role) | nindent 4 }}
+{{- end }}

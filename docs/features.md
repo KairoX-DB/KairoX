@@ -75,7 +75,7 @@ level), 🚧 in progress, ⏳ planned.
 | Discovery: seeds, DNS, Kubernetes, mDNS, Cassandra registry | 3 | ⏳ |
 | Gossip membership (`chitchat`) | 3 | ⏳ |
 | 4,096 virtual shards, rendezvous hashing, gRPC forwarding | 3 | ⏳ |
-| Optional Kafka / Redpanda tier | 3 | ⏳ |
+| Optional Kafka / Redpanda tier (`[kafka]`: produce, consume or both; pure-Rust client; ack after the brokers, offsets committed after the store write; `kairox_kafka_*` metrics; [ADR 0015](adr/0015-kafka-tier.md)) | 3 | ✅ (no broker TLS/SASL, static partition assignment) |
 | WAL replication to a peer | 4 | ⏳ |
 
 ## Industrial historian
@@ -112,4 +112,5 @@ Historical Access server, Modbus TCP.
 | Scheduled exports and backups | 2 | ✅ |
 | Job files in S3 (and MinIO, Ceph, R2), Azure Blob, GCS or a mounted directory (`[jobs] storage`), with a connection test | 2 | ✅ |
 | Cassandra snapshot backup and restore from the UI | 3 | ⏳ |
-| Helm chart | 3 | ⏳ |
+| Helm chart (`deploy/helm/kairox`): `all` StatefulSet or ingest StatefulSet + query Deployment + coordinator StatefulSet, headless cluster Service, PDBs, probes, non-root read-only pods | 3 | ✅ (cluster keys forward-looking) |
+| Load generator (`tools/loadgen`) with exact stored-count check, 1 billion points/hour test ([benchmarks](benchmarks.md#load-test-1-billion-points-per-hour)) | 3 | 🚧 (single node measured; cluster run pending) |

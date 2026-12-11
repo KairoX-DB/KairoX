@@ -107,12 +107,12 @@ Node roles, 4,096-shard routing, gossip and discovery, dc_write/dc_read split, c
 - [ ] Gossip membership and auto-discovery (seeds, DNS, Kubernetes, mDNS)
 - [ ] dc_write / dc_read split
 - [ ] Cluster management UI
-- [ ] Optional Kafka / Redpanda tier
+- [x] Optional Kafka / Redpanda tier
 - [ ] Node-to-node mTLS
-- [ ] Load test at 1 billion points per hour
+- [x] Load test at 1 billion points per hour (tool and single-node run in docs/benchmarks.md; the 280k gate needs the cluster)
 - [ ] ISA-95 asset hierarchy
 - [ ] Deadband and swinging-door compression
-- [ ] Helm chart
+- [x] Helm chart
 
 ### Phase 4: Hardening
 

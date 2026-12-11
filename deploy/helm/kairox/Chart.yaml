@@ -1,0 +1,15 @@
+apiVersion: v2
+name: kairox
+description: KairoX time series database (KairosDB compatible) on Kubernetes, as one all-in-one StatefulSet or as separate ingest, query and coordinator workloads.
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+home: https://github.com/bisudw/KairoX
+sources:
+  - https://github.com/bisudw/KairoX
+keywords:
+  - timeseries
+  - kairosdb
+  - cassandra
+  - historian
+kubeVersion: ">=1.25.0-0"
