@@ -10,6 +10,7 @@ import {
   IconFlask,
   IconLink,
   IconStairs,
+  IconDatabase,
   IconDatabaseExport,
   IconDatabaseImport,
   IconFileText,
@@ -28,7 +29,7 @@ import {
 import Layout from './components/Layout.tsx'
 import { AssetTreePage, BindingsPage, CompressionPage, LevelsPage, PreviewPage } from './pages/Assets.tsx'
 import SectionLayout, { type SectionItem } from './components/SectionLayout.tsx'
-import { ClusterNodes, ClusterOverview, ClusterShards } from './pages/Cluster.tsx'
+import { ClusterNodes, ClusterOverview, ClusterShards, ClusterStorage } from './pages/Cluster.tsx'
 import { BackupPage, ExportPage, ImportPage, JobsPage, KairosDbPage, SchedulesPage } from './pages/Jobs.tsx'
 import Monitor from './pages/Monitor.tsx'
 import NotFound from './pages/NotFound.tsx'
@@ -83,6 +84,7 @@ const CLUSTER: SectionItem[] = [
   { to: '', label: 'Overview', icon: IconLayoutDashboard },
   { to: 'nodes', label: 'Servers', icon: IconServer2 },
   { to: 'shards', label: 'Shards', icon: IconGridDots },
+  { to: 'storage', label: 'Storage', icon: IconDatabase },
 ]
 
 const Scroll = ({ children }: { children: ReactNode }) => <div className="kx-page-scroll">{children}</div>
@@ -116,6 +118,7 @@ export default function App() {
           <Route index element={<ClusterOverview />} />
           <Route path="nodes" element={<ClusterNodes />} />
           <Route path="shards" element={<ClusterShards />} />
+          <Route path="storage" element={<ClusterStorage />} />
         </Route>
         <Route path="monitor" element={<Scroll><Monitor /></Scroll>} />
         <Route path="security" element={<SectionLayout title="Security" base="/security" items={SECURITY} />}>

@@ -109,6 +109,7 @@ export type RollupTask = Omit<Schemas['RollupTask'], 'rollups'> & { rollups: { s
 export type RollupStatus = Schemas['RollupStatus']
 export type ClusterView = Schemas['ClusterView']
 export type ClusterMember = Schemas['Member']
+export type StorageView = Schemas['StorageView']
 export type NodeRole = Schemas['NodeRole']
 export type Annotation = Schemas['Annotation']
 
@@ -186,6 +187,7 @@ export const api = {
   healthStatus: () => request<string[]>('/api/v1/health/status'),
   stats: (range: string) => request<Stats>(`/api/v1/stats?range=${encodeURIComponent(range)}`),
   cluster: () => request<ClusterView>('/api/v1/cluster'),
+  clusterStorage: () => request<StorageView>('/api/v1/cluster/storage'),
   /** The server's Prometheus counters and gauges, by name (labels dropped). */
   serverMetrics: async () => {
     const res = await fetch('/metrics', { credentials: 'same-origin' })

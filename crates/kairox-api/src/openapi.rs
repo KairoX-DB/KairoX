@@ -23,7 +23,7 @@ use utoipa::{OpenApi, ToSchema};
     paths(
         write, query, query_tags, delete_points, delete_metric, metric_names, tag_names, tag_values, version,
         meta_service_keys, meta_keys, meta_get, meta_put, meta_delete, features, feature,
-        health_check, health_status, stats, crate::cluster::get, metrics, auth_status, auth_setup, auth_login, auth_logout, auth_password,
+        health_check, health_status, stats, crate::cluster::get, crate::cluster::storage, metrics, auth_status, auth_setup, auth_login, auth_logout, auth_password,
         list_keys, create_key, revoke_key, list_jobs, submit_job, import_job, get_job, cancel_job, delete_job,
         job_file, test_job_storage, list_schedules, create_schedule, delete_schedule, run_schedule, config_restore,
         list_rollups, create_rollup, get_rollup, update_rollup, delete_rollup, rollup_status, run_rollup,
@@ -44,7 +44,7 @@ use utoipa::{OpenApi, ToSchema};
         AnnotationQuery, AnnotationList, User, NewUser, UserUpdate, UserList, Group, NewGroup, GroupUpdate, GroupList, Subject,
         AclRule, NewRule, RuleList, CheckSubject, AccessCheck, AccessCheckResult, AuditOutcome, AuditEvent, AuditList,
         SettingSection, SettingAction, SettingChoice, SettingType, SettingSource, SettingEntry, SettingsView, SettingsChange, SettingsReset,
-        SettingsErrors, crate::cluster::ClusterView, crate::cluster::ClusterCounters, kairox_cluster::Member,
+        SettingsErrors, crate::cluster::ClusterView, crate::cluster::StorageView, crate::cluster::Advice, kairox_storage::StorageTopology, kairox_storage::StorageNode, kairox_storage::KeyspaceReplication, crate::cluster::ClusterCounters, kairox_cluster::Member,
         kairox_cluster::NodeStats, kairox_cluster::NodeRole,
         AssetLevel, AssetLevelList, Binding, AssetInput, Asset, AssetList, AssetChild, AssetDetail,
         AssetDeleted, LatestValue, AssetValue, AssetValues, CompressionMode, CompressionRule, CompressionRules,
@@ -647,6 +647,23 @@ pub enum NewJob {
         passphrase: String,
         /// Include the node's config file. Default true.
         include_config: Option<bool>,
+    },
+    /// Apply a compression rule to stored points (admin): delete the points
+    /// the rule would not have kept. Only points between two kept points
+    /// go, so a job cut short leaves no hole. Cassandra frees the space
+    /// after compaction (`gc_grace_seconds`).
+    Compress {
+        /// Metric names or `*` patterns.
+        metrics: Vec<String>,
+        tags: Option<std::collections::BTreeMap<String, Vec<String>>>,
+        /// Milliseconds since the epoch, inclusive.
+        start: i64,
+        /// Inclusive; at most 10 minutes ago (the default).
+        end: Option<i64>,
+        /// Its `metric` is ignored: the rule is applied to each metric.
+        rule: CompressionRule,
+        /// Count what would go, delete nothing.
+        dry_run: Option<bool>,
     },
 }
 

@@ -516,6 +516,9 @@ impl PointStore for KafkaStore {
     async fn delete_metric(&self, metric: &str) -> Result<()> {
         self.inner.delete_metric(metric).await
     }
+    async fn delete_series_ranges(&self, metric: &str, tags: &Tags, ranges: &[(Timestamp, Timestamp)]) -> Result<()> {
+        self.inner.delete_series_ranges(metric, tags, ranges).await
+    }
 }
 
 #[async_trait]
@@ -562,6 +565,10 @@ impl MetaStore for KafkaStore {
 
     async fn try_lease(&self, name: &str, holder: &str, ttl: std::time::Duration) -> Result<bool> {
         self.inner.try_lease(name, holder, ttl).await
+    }
+
+    async fn topology(&self) -> Result<Option<kairox_storage::StorageTopology>> {
+        self.inner.topology().await
     }
 }
 

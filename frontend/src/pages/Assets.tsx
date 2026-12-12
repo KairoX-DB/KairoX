@@ -970,6 +970,7 @@ export function CompressionPage() {
               <Card.Body className="text-secondary">Only an administrator can change compression rules.</Card.Body>
             </Card>
           )}
+          {auth.isAdmin && <CompressExisting rules={rules.data?.rules ?? []} />}
           <Card>
             <Card.Body className="small text-secondary">
               Rules apply to values written through the API and connectors, not to imports or roll-ups. A prefix such as{' '}
@@ -980,6 +981,94 @@ export function CompressionPage() {
         </div>
       </div>
     </>
+  )
+}
+
+const DAY_MS = 24 * 3600 * 1000
+const dateInput = (ms: number) => new Date(ms).toISOString().slice(0, 10)
+
+/** Apply a rule to data already stored, as a background job: count first, then delete. */
+function CompressExisting({ rules }: { rules: CompressionRule[] }) {
+  const [metric, setMetric] = useState('')
+  const [from, setFrom] = useState(() => dateInput(Date.now() - 365 * DAY_MS))
+  const [to, setTo] = useState(() => dateInput(Date.now()))
+  const [jobId, setJobId] = useState<string | null>(null)
+  const rule = rules.find((r) => r.metric === metric) ?? rules[0]
+  const start = useMutation({
+    mutationFn: (dryRun: boolean) =>
+      api.startJob({
+        type: 'compress',
+        metrics: [rule.metric],
+        start: Date.parse(from),
+        end: Math.min(Date.parse(to) + DAY_MS - 1, Date.now() - 11 * 60_000),
+        rule,
+        dry_run: dryRun,
+      }),
+    onSuccess: (j) => setJobId(j.id),
+  })
+  const job = useQuery({
+    queryKey: ['jobs'],
+    queryFn: api.jobs,
+    enabled: jobId !== null,
+    refetchInterval: (q) => (q.state.data?.find((j) => j.id === jobId)?.status === 'running' || q.state.data?.find((j) => j.id === jobId)?.status === 'queued' ? 2000 : false),
+  })
+  const j = job.data?.find((x) => x.id === jobId)
+  const summary = j?.summary as { read?: number; kept?: number; deleted?: number; dry_run?: boolean } | undefined
+  const busy = j?.status === 'queued' || j?.status === 'running'
+  if (!rules.length) return null
+  return (
+    <Card>
+      <Card.Header>Compress existing data</Card.Header>
+      <Card.Body className="d-flex flex-column gap-2">
+        <div className="small text-secondary">
+          Apply a rule to points already stored. Only points between two kept ones are deleted, so stopping early leaves
+          no gaps. Cassandra frees the space after compaction.
+        </div>
+        <Form.Select size="sm" value={rule?.metric} onChange={(e) => setMetric(e.target.value)}>
+          {rules.map((r) => (
+            <option key={r.metric} value={r.metric}>
+              {r.metric} ({MODE_LABEL[r.mode]}, ±{r.deviation})
+            </option>
+          ))}
+        </Form.Select>
+        <InputGroup size="sm">
+          <InputGroup.Text>From</InputGroup.Text>
+          <Form.Control type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
+          <InputGroup.Text>to</InputGroup.Text>
+          <Form.Control type="date" value={to} onChange={(e) => setTo(e.target.value)} />
+        </InputGroup>
+        <div className="d-flex gap-2">
+          <Button size="sm" variant="outline-primary" disabled={busy || start.isPending} onClick={() => start.mutate(true)}>
+            Count first
+          </Button>
+          <Button
+            size="sm"
+            variant="danger"
+            disabled={busy || start.isPending}
+            onClick={() => {
+              if (window.confirm(`Delete the points of ${rule.metric} that the rule would not keep, from ${from} to ${to}? This cannot be undone.`))
+                start.mutate(false)
+            }}
+          >
+            Compress
+          </Button>
+        </div>
+        {start.isError && <Alert variant="danger" className="mb-0 py-1 small">{errorText(start.error)}</Alert>}
+        {j && (
+          <div className="small">
+            {busy && <>Running: {j.progress.points.toLocaleString()} points read…</>}
+            {j.status === 'failed' && <span className="text-danger">{j.error}</span>}
+            {j.status === 'succeeded' && summary && (
+              <>
+                {summary.dry_run ? 'Would delete' : 'Deleted'} <strong>{(summary.deleted ?? 0).toLocaleString()}</strong> of{' '}
+                {(summary.read ?? 0).toLocaleString()} points; {(summary.kept ?? 0).toLocaleString()} kept.
+              </>
+            )}{' '}
+            <Link to="/jobs">Jobs</Link>
+          </div>
+        )}
+      </Card.Body>
+    </Card>
   )
 }
 

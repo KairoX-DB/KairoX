@@ -105,6 +105,14 @@ pub trait PointStore: Send + Sync {
 
     /// Delete a metric with all its series and points.
     async fn delete_metric(&self, metric: &str) -> Result<()>;
+
+    /// Delete the points in each `[start, end]` range of exactly the series
+    /// `tags` (not of series with more tags). Used to compress stored data.
+    /// Wrappers must delegate it.
+    async fn delete_series_ranges(&self, metric: &str, tags: &Tags, ranges: &[(Timestamp, Timestamp)]) -> Result<()> {
+        let _ = (metric, tags, ranges);
+        Err(kairox_core::Error::Storage("this backend cannot delete single points".into()))
+    }
 }
 
 #[async_trait]
@@ -161,6 +169,47 @@ pub trait MetaStore: Send + Sync {
         let _ = (name, holder, ttl);
         Err(no_metadata())
     }
+
+    /// How the storage cluster is laid out (Cassandra: snitch, data
+    /// centres, racks, replication). `None` for backends without one.
+    /// Wrappers must delegate it.
+    async fn topology(&self) -> Result<Option<StorageTopology>> {
+        Ok(None)
+    }
+}
+
+/// The storage cluster as one of its nodes reports it.
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize, utoipa::ToSchema)]
+pub struct StorageTopology {
+    /// `endpoint_snitch` of the node answering, e.g. `GossipingPropertyFileSnitch`.
+    pub snitch: Option<String>,
+    /// Release of the node answering.
+    pub version: Option<String>,
+    /// Datacenter KairoX writes to / reads from.
+    pub write_datacenter: String,
+    pub read_datacenter: String,
+    pub read_consistency: String,
+    pub nodes: Vec<StorageNode>,
+    /// KairoX keyspaces and their replication per datacenter.
+    pub keyspaces: Vec<KeyspaceReplication>,
+}
+
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize, utoipa::ToSchema)]
+pub struct StorageNode {
+    pub address: String,
+    pub datacenter: Option<String>,
+    pub rack: Option<String>,
+    /// KairoX holds an open connection to it.
+    pub connected: bool,
+    pub host_id: String,
+}
+
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize, utoipa::ToSchema)]
+pub struct KeyspaceReplication {
+    pub name: String,
+    pub strategy: String,
+    /// Copies per datacenter (`replication_factor` for SimpleStrategy).
+    pub replication: std::collections::BTreeMap<String, u32>,
 }
 
 fn no_metadata() -> kairox_core::Error {

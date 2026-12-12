@@ -12,6 +12,7 @@ async-trait.workspace = true
 kairox-core.workspace = true
 kairox-wal.workspace = true
 serde.workspace = true
+utoipa.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 

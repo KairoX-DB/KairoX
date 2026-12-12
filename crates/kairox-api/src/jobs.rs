@@ -148,6 +148,8 @@ async fn submit(State(st): State<JobsState>, req: Request) -> Response {
         }
         // Reads a whole other keyspace and writes any metric.
         JobSpec::ImportKairosdb(_) | JobSpec::ConfigBackup(_) => Need::Admin,
+        // Deletes stored points.
+        JobSpec::Compress(_) => Need::Admin,
     };
     if let Err(r) = allowed(&st, &p, need) {
         return r;

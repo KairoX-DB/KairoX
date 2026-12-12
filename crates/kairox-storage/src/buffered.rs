@@ -336,6 +336,11 @@ impl<S: Storage + 'static> PointStore for BufferedStore<S> {
         self.flush(self.cfg.drain_timeout).await?;
         self.inner.delete_metric(metric).await
     }
+
+    async fn delete_series_ranges(&self, metric: &str, tags: &Tags, ranges: &[(Timestamp, Timestamp)]) -> Result<()> {
+        self.flush(self.cfg.drain_timeout).await?;
+        self.inner.delete_series_ranges(metric, tags, ranges).await
+    }
 }
 
 #[async_trait]
@@ -346,6 +351,10 @@ impl<S: Storage + 'static> MetaStore for BufferedStore<S> {
 
     async fn try_lease(&self, name: &str, holder: &str, ttl: Duration) -> Result<bool> {
         self.inner.try_lease(name, holder, ttl).await
+    }
+
+    async fn topology(&self) -> Result<Option<crate::StorageTopology>> {
+        self.inner.topology().await
     }
 
     // Metadata is small and rarely written: straight to the backend.

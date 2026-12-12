@@ -139,3 +139,38 @@ async fn cassandra_lease() {
     assert!(!store.try_lease("coordinator", "a/1", ttl).await.unwrap());
     drop_keyspace(&store).await;
 }
+
+/// Exact per-series deletes (compressing stored data) and the topology view.
+#[tokio::test]
+async fn cassandra_series_ranges_and_topology() {
+    use kairox_core::{Point, Value, WriteBatch};
+    use kairox_storage::{MetaStore, PointStore, TagFilter};
+    let Some(cp) = contact() else { return };
+    let store = CassandraStore::connect(config(cp, "exact")).await.expect("connect");
+    let t = |p: &[(&str, &str)]| p.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect::<kairox_core::Tags>();
+    let (a, b) = (t(&[("site", "p1")]), t(&[("site", "p1"), ("line", "2")]));
+    let day = 86_400_000i64;
+    // Points either side of a row boundary (rows are three weeks wide).
+    let base = kairox_storage_cassandra::ROW_WIDTH * 900 - 5 * day;
+    let pts: Vec<Point> = (0..10).map(|i| Point::new(base + i * day, Value::Long(i))).collect();
+    for tags in [&a, &b] {
+        store
+            .write(vec![WriteBatch { name: "exact.m".into(), tags: tags.clone(), points: pts.clone() }])
+            .await
+            .unwrap();
+    }
+    store
+        .delete_series_ranges("exact.m", &a, &[(base + day, base + 3 * day), (base + 4 * day + 1, base + 8 * day)])
+        .await
+        .unwrap();
+    let all = store.scan("exact.m", 0, i64::MAX, &TagFilter::all()).await.unwrap();
+    let of = |tags: &kairox_core::Tags| {
+        all.iter().find(|s| &s.tags == tags).unwrap().points.iter().map(|p| (p.ts - base) / day).collect::<Vec<_>>()
+    };
+    assert_eq!(of(&a), vec![0, 4, 9]);
+    assert_eq!(of(&b).len(), 10, "a series with more tags is not touched");
+    let topo = store.topology().await.unwrap().expect("cassandra has a topology");
+    assert!(!topo.nodes.is_empty());
+    assert!(topo.keyspaces.iter().any(|k| k.name.contains("_exact_")), "{topo:?}");
+    drop_keyspace(&store).await;
+}

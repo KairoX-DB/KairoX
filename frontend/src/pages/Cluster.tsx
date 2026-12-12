@@ -2,12 +2,13 @@
 //   /cluster          overview: members alive, leader, shard spread, routing counters
 //   /cluster/nodes    every node with role, version, load and write-ahead log
 //   /cluster/shards   which node owns each of the 4,096 shards
+//   /cluster/storage  the Cassandra cluster: snitch, datacenters, racks, copies, and advice
 
 import { useQuery } from '@tanstack/react-query'
 import { type ReactNode, useMemo, useState } from 'react'
 import { Alert, Badge, Card, Table } from 'react-bootstrap'
 import { Link } from 'react-router'
-import { ApiError, type ClusterMember, type ClusterView, api } from '../api/client.ts'
+import { ApiError, type ClusterMember, type ClusterView, type StorageView, api } from '../api/client.ts'
 import { useAuth } from '../auth.tsx'
 import { SubPageHeader } from '../components/SectionLayout.tsx'
 import { bytes } from '../jobs/util.ts'
@@ -223,6 +224,7 @@ function NodesBody({ v }: { v: ClusterView }) {
               <th className="text-end">Queries</th>
               <th className="text-end">Log backlog</th>
               <th className="text-end">Log size</th>
+              <th className="text-end">Disk</th>
               <th>Version</th>
               <th>Last heard</th>
             </tr>
@@ -250,6 +252,9 @@ function NodesBody({ v }: { v: ClusterView }) {
                 <td className="text-end">{rate(m.stats.queries_per_sec)}</td>
                 <td className="text-end">{count(m.stats.wal_backlog)}</td>
                 <td className="text-end">{bytes(m.stats.wal_bytes)}</td>
+                <td className="text-end">
+                  <DiskUse used={m.stats.disk_used ?? 0} total={m.stats.disk_total ?? 0} />
+                </td>
                 <td>{m.version}</td>
                 <td>{m.id === v.node_id ? 'now' : ago(m.last_seen_ms)}</td>
               </tr>
@@ -333,5 +338,158 @@ function ShardsBody({ v }: { v: ClusterView }) {
         </div>
       </Card.Body>
     </Card>
+  )
+}
+
+// ---------------------------------------------------------------- disk
+
+function DiskUse({ used, total }: { used: number; total: number }) {
+  if (!total) return <span className="text-secondary">–</span>
+  const pct = (used * 100) / total
+  const color = pct >= 90 ? 'var(--kx-danger, #d63939)' : pct >= 80 ? 'var(--kx-warning, #f59f00)' : undefined
+  return (
+    <span style={{ color }} title={`${bytes(used)} of ${bytes(total)}`}>
+      {pct.toFixed(0)}%
+    </span>
+  )
+}
+
+// ---------------------------------------------------------------- storage
+
+const LEVEL: Record<string, string> = { error: 'danger', warning: 'warning', info: 'secondary' }
+
+export function ClusterStorage() {
+  const auth = useAuth()
+  const q = useQuery({
+    queryKey: ['cluster-storage'],
+    queryFn: api.clusterStorage,
+    enabled: auth.isAdmin,
+    refetchInterval: 15000,
+  })
+  return (
+    <>
+      <SubPageHeader title="Storage">
+        The Cassandra cluster under KairoX: snitch, datacenters, racks and how many copies of the data it keeps.
+      </SubPageHeader>
+      <Gate>{() => (q.error ? <Alert variant="danger">{errorText(q.error)}</Alert> : q.data ? <StorageBody s={q.data} /> : <div className="text-secondary">Loading…</div>)}</Gate>
+    </>
+  )
+}
+
+function StorageBody({ s }: { s: StorageView }) {
+  const t = s.topology
+  const dcs = useMemo(() => {
+    const m = new Map<string, { nodes: number; racks: Set<string>; down: number }>()
+    for (const n of t?.nodes ?? []) {
+      const dc = n.datacenter ?? '?'
+      const e = m.get(dc) ?? { nodes: 0, racks: new Set<string>(), down: 0 }
+      e.nodes++
+      e.racks.add(n.rack ?? '?')
+      if (!n.connected) e.down++
+      m.set(dc, e)
+    }
+    return [...m.entries()]
+  }, [t])
+  const data = t?.keyspaces[0]
+  return (
+    <div className="d-flex flex-column gap-3" style={{ minHeight: 0, flex: 1 }}>
+      {s.advice.length > 0 && (
+        <div className="kx-glass kx-panel" style={{ maxHeight: 180, overflowY: 'auto' }}>
+          {s.advice.map((a) => (
+            <div key={a.text} className="d-flex gap-2 align-items-start mb-2">
+              <Badge bg={LEVEL[a.level] ?? 'secondary'} className="text-uppercase">
+                {a.level}
+              </Badge>
+              <div>
+                <div style={{ color: 'var(--kx-text)' }}>{a.text}</div>
+                {a.action && <code className="small">{a.action}</code>}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+      {!t ? (
+        <div className="kx-glass kx-panel kx-empty">This server stores data in memory; there is no storage cluster to show.</div>
+      ) : (
+        <>
+          <div className="kx-grid-4" style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 12 }}>
+            <Tile label="Snitch" value={<span style={{ fontSize: 18 }}>{t.snitch ?? 'unknown'}</span>} hint={t.version ? `Cassandra ${t.version}` : undefined} />
+            <Tile label="Nodes" value={t.nodes.length} hint={`${dcs.length} datacenter${dcs.length === 1 ? '' : 's'}`} />
+            <Tile
+              label="Copies of the data"
+              value={data ? Object.values(data.replication).join(' + ') || '–' : '–'}
+              hint={data ? `${data.strategy}` : undefined}
+            />
+            <Tile label="KairoX uses" value={<span style={{ fontSize: 18 }}>{t.write_datacenter}</span>} hint={`reads: ${t.read_datacenter}, ${t.read_consistency}`} />
+          </div>
+          <div className="d-flex gap-3" style={{ minHeight: 0, flex: 1 }}>
+            <Card style={{ flex: 1, minHeight: 0 }}>
+              <Card.Header>Datacenters and copies</Card.Header>
+              <div className="table-responsive" style={{ overflowY: 'auto' }}>
+                <Table className="card-table mb-0 kx-num">
+                  <thead>
+                    <tr>
+                      <th>Datacenter</th>
+                      <th className="text-end">Nodes</th>
+                      <th className="text-end">Racks</th>
+                      {t.keyspaces.map((k) => (
+                        <th key={k.name} className="text-end">
+                          {k.name}
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {dcs.map(([dc, e]) => (
+                      <tr key={dc}>
+                        <td>
+                          <strong>{dc}</strong>
+                          {dc === t.write_datacenter && <span className="text-secondary"> (KairoX)</span>}
+                        </td>
+                        <td className="text-end">
+                          {e.nodes}
+                          {e.down > 0 && <span className="text-danger"> ({e.down} down)</span>}
+                        </td>
+                        <td className="text-end">{e.racks.size}</td>
+                        {t.keyspaces.map((k) => (
+                          <td key={k.name} className="text-end">
+                            {k.replication[dc] ?? 0}
+                          </td>
+                        ))}
+                      </tr>
+                    ))}
+                  </tbody>
+                </Table>
+              </div>
+            </Card>
+            <Card style={{ flex: 1.4, minHeight: 0 }}>
+              <Card.Header>Nodes</Card.Header>
+              <div className="table-responsive" style={{ overflowY: 'auto' }}>
+                <Table hover className="card-table mb-0 kx-num">
+                  <thead>
+                    <tr>
+                      <th>Address</th>
+                      <th>Datacenter</th>
+                      <th>Rack</th>
+                      <th>Connection</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {t.nodes.map((n) => (
+                      <tr key={n.host_id || n.address}>
+                        <td>{n.address}</td>
+                        <td>{n.datacenter ?? '?'}</td>
+                        <td>{n.rack ?? '?'}</td>
+                        <td>{n.connected ? <Badge bg="success">Connected</Badge> : <Badge bg="danger">No connection</Badge>}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </Table>
+              </div>
+            </Card>
+          </div>
+        </>
+      )}
+    </div>
   )
 }

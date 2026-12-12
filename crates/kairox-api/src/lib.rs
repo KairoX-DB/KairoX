@@ -389,6 +389,7 @@ fn data_routes(api: Ctx) -> Router {
         .route("/api/v1/health/status", get(status))
         .route("/api/v1/stats", get(stats::get))
         .route("/api/v1/cluster", get(cluster::get))
+        .route("/api/v1/cluster/storage", get(cluster::storage))
         .route("/api/v1/queries", get(running::list))
         .route("/api/v1/queries/{id}", delete(running::kill))
         .route("/metrics", get(prometheus))
@@ -412,7 +413,7 @@ fn parse_query(body: &Bytes) -> Result<kairox_query::QueryRequest, Response> {
     serde_json::from_value(body).map_err(|e| errors(StatusCode::BAD_REQUEST, vec![format!("Invalid query: {e}")]))
 }
 
-fn storage_error(e: kairox_core::Error) -> Response {
+pub(crate) fn storage_error(e: kairox_core::Error) -> Response {
     let code = match e {
         // Backpressure: tell clients to retry instead of dropping data.
         kairox_core::Error::Unavailable(_) => StatusCode::SERVICE_UNAVAILABLE,

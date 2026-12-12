@@ -25,6 +25,7 @@
 //! are never stored.
 
 pub mod backup;
+pub mod compress;
 pub mod crypt;
 pub mod export;
 pub mod import;
@@ -85,6 +86,8 @@ pub enum JobSpec {
     Import(import::ImportSpec),
     ImportKairosdb(kairosdb::KairosDbImportSpec),
     ConfigBackup(backup::BackupSpec),
+    /// Apply a compression rule to stored data.
+    Compress(compress::CompressSpec),
 }
 
 impl JobSpec {
@@ -94,7 +97,7 @@ impl JobSpec {
             JobSpec::ConfigBackup(_) => true,
             JobSpec::Export(e) => e.encrypted,
             JobSpec::Import(i) => i.encrypted,
-            JobSpec::ImportKairosdb(_) => false,
+            JobSpec::ImportKairosdb(_) | JobSpec::Compress(_) => false,
         }
     }
 
@@ -104,6 +107,7 @@ impl JobSpec {
             JobSpec::Import(_) => "import",
             JobSpec::ImportKairosdb(_) => "import_kairosdb",
             JobSpec::ConfigBackup(_) => "config_backup",
+            JobSpec::Compress(_) => "compress",
         }
     }
 }
@@ -531,6 +535,7 @@ impl Jobs {
                     return Err(SubmitError::Invalid(kairosdb::not_available().to_string()));
                 }
             }
+            JobSpec::Compress(c) => c.validate().map_err(SubmitError::Invalid)?,
             JobSpec::ConfigBackup(b) => {
                 backup::check_passphrase(&b.passphrase).map_err(SubmitError::Invalid)?;
                 secret = Some(std::mem::take(&mut b.passphrase));
@@ -727,6 +732,7 @@ impl Jobs {
                     Some(c) => kairosdb::run(&ctx, s, c.as_ref()).await,
                     None => Err(kairosdb::not_available()),
                 },
+                JobSpec::Compress(s) => compress::run(&ctx, s).await,
                 JobSpec::ConfigBackup(_) => match secret {
                     Some(p) => backup::run(&ctx, &p).await,
                     None => Err(Error::Storage("the passphrase is gone; start the backup again".into())),

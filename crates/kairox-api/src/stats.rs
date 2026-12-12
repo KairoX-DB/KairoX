@@ -158,6 +158,11 @@ impl Stats {
     }
 
     /// The newest 10 second sample.
+    /// Host resources as last measured.
+    pub fn host_now(&self) -> Host {
+        self.host.lock().unwrap().clone()
+    }
+
     pub fn latest(&self) -> Option<Sample> {
         self.samples.lock().unwrap().back().copied()
     }

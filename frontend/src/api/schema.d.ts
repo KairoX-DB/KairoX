@@ -334,6 +334,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/cluster/storage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["storage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/compression": {
         parameters: {
             query?: never;
@@ -1223,6 +1239,13 @@ export interface components {
              */
             created: number;
         };
+        Advice: {
+            /** @description `error`, `warning` or `info`. */
+            level: string;
+            text: string;
+            /** @description What to run or change, when there is one thing. */
+            action?: string | null;
+        };
         /**
          * @description One step of the aggregator chain; fields beyond `name` depend on the
          *     aggregator (see the aggregator reference).
@@ -1845,6 +1868,14 @@ export interface components {
         KeyList: {
             keys: components["schemas"]["ApiKey"][];
         };
+        KeyspaceReplication: {
+            name: string;
+            strategy: string;
+            /** @description Copies per datacenter (`replication_factor` for SimpleStrategy). */
+            replication: {
+                [key: string]: number;
+            };
+        };
         LatestValue: {
             /** Format: int64 */
             timestamp: number;
@@ -2063,6 +2094,28 @@ export interface components {
             include_config?: boolean | null;
             /** @enum {string} */
             type: "config_backup";
+        } | {
+            /** @description Metric names or `*` patterns. */
+            metrics: string[];
+            tags?: {
+                [key: string]: string[];
+            } | null;
+            /**
+             * Format: int64
+             * @description Milliseconds since the epoch, inclusive.
+             */
+            start: number;
+            /**
+             * Format: int64
+             * @description Inclusive; at most 10 minutes ago (the default).
+             */
+            end?: number | null;
+            /** @description Its `metric` is ignored: the rule is applied to each metric. */
+            rule: components["schemas"]["CompressionRule"];
+            /** @description Count what would go, delete nothing. */
+            dry_run?: boolean | null;
+            /** @enum {string} */
+            type: "compress";
         };
         NewKey: {
             name: string;
@@ -2134,6 +2187,13 @@ export interface components {
             fallback_points: number;
             /** @description Holds the coordinator lease (runs roll-ups and scheduled jobs). */
             leader: boolean;
+            /**
+             * Format: int64
+             * @description The disk that holds this node's data directory, in bytes.
+             */
+            disk_used?: number;
+            /** Format: int64 */
+            disk_total?: number;
         };
         PasswordChange: {
             current: string;
@@ -2476,6 +2536,14 @@ export interface components {
             token: string;
             password: string;
         };
+        StorageNode: {
+            address: string;
+            datacenter?: string | null;
+            rack?: string | null;
+            /** @description KairoX holds an open connection to it. */
+            connected: boolean;
+            host_id: string;
+        };
         StorageTest: {
             ok: boolean;
             location: string;
@@ -2485,6 +2553,26 @@ export interface components {
             message: string;
             /** Format: int64 */
             millis: number;
+        };
+        /** @description The storage cluster as one of its nodes reports it. */
+        StorageTopology: {
+            /** @description `endpoint_snitch` of the node answering, e.g. `GossipingPropertyFileSnitch`. */
+            snitch?: string | null;
+            /** @description Release of the node answering. */
+            version?: string | null;
+            /** @description Datacenter KairoX writes to / reads from. */
+            write_datacenter: string;
+            read_datacenter: string;
+            read_consistency: string;
+            nodes: components["schemas"]["StorageNode"][];
+            /** @description KairoX keyspaces and their replication per datacenter. */
+            keyspaces: components["schemas"]["KeyspaceReplication"][];
+        };
+        /** @description The storage cluster under KairoX and what to change in it. */
+        StorageView: {
+            topology?: components["schemas"]["StorageTopology"] | null;
+            /** @description Problems and suggestions, most important first. */
+            advice: components["schemas"]["Advice"][];
         };
         /** @description Who a rule is for. */
         Subject: {
@@ -3272,6 +3360,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ClusterView"];
+                };
+            };
+        };
+    };
+    storage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Storage layout (Cassandra snitch, datacenters, racks, replication) and advice */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StorageView"];
                 };
             };
         };

@@ -1092,6 +1092,26 @@
         }
       }
     },
+    "/api/v1/cluster/storage": {
+      "get": {
+        "tags": [
+          "cluster"
+        ],
+        "operationId": "storage",
+        "responses": {
+          "200": {
+            "description": "Storage layout (Cassandra snitch, datacenters, racks, replication) and advice",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StorageView"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/compression": {
       "get": {
         "tags": [
@@ -3919,6 +3939,29 @@
           }
         }
       },
+      "Advice": {
+        "type": "object",
+        "required": [
+          "level",
+          "text"
+        ],
+        "properties": {
+          "level": {
+            "type": "string",
+            "description": "`error`, `warning` or `info`."
+          },
+          "text": {
+            "type": "string"
+          },
+          "action": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What to run or change, when there is one thing."
+          }
+        }
+      },
       "Aggregator": {
         "type": "object",
         "description": "One step of the aggregator chain; fields beyond `name` depend on the\naggregator (see the aggregator reference).",
@@ -5628,6 +5671,34 @@
           }
         }
       },
+      "KeyspaceReplication": {
+        "type": "object",
+        "required": [
+          "name",
+          "strategy",
+          "replication"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "strategy": {
+            "type": "string"
+          },
+          "replication": {
+            "type": "object",
+            "description": "Copies per datacenter (`replication_factor` for SimpleStrategy).",
+            "additionalProperties": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          }
+        }
+      },
       "LatestValue": {
         "type": "object",
         "required": [
@@ -6219,6 +6290,70 @@
                 ]
               }
             }
+          },
+          {
+            "type": "object",
+            "description": "Apply a compression rule to stored points (admin): delete the points\nthe rule would not have kept. Only points between two kept points\ngo, so a job cut short leaves no hole. Cassandra frees the space\nafter compaction (`gc_grace_seconds`).",
+            "required": [
+              "metrics",
+              "start",
+              "rule",
+              "type"
+            ],
+            "properties": {
+              "metrics": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Metric names or `*` patterns."
+              },
+              "tags": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "additionalProperties": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "propertyNames": {
+                  "type": "string"
+                }
+              },
+              "start": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Milliseconds since the epoch, inclusive."
+              },
+              "end": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int64",
+                "description": "Inclusive; at most 10 minutes ago (the default)."
+              },
+              "rule": {
+                "$ref": "#/components/schemas/CompressionRule",
+                "description": "Its `metric` is ignored: the rule is applied to each metric."
+              },
+              "dry_run": {
+                "type": [
+                  "boolean",
+                  "null"
+                ],
+                "description": "Count what would go, delete nothing."
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "compress"
+                ]
+              }
+            }
           }
         ],
         "description": "A job to start. `export` needs read access; `import_kairosdb` and\n`config_backup` need admin."
@@ -6391,6 +6526,17 @@
           "leader": {
             "type": "boolean",
             "description": "Holds the coordinator lease (runs roll-ups and scheduled jobs)."
+          },
+          "disk_used": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The disk that holds this node's data directory, in bytes.",
+            "minimum": 0
+          },
+          "disk_total": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
           }
         }
       },
@@ -7505,6 +7651,38 @@
           }
         }
       },
+      "StorageNode": {
+        "type": "object",
+        "required": [
+          "address",
+          "connected",
+          "host_id"
+        ],
+        "properties": {
+          "address": {
+            "type": "string"
+          },
+          "datacenter": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "rack": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "connected": {
+            "type": "boolean",
+            "description": "KairoX holds an open connection to it."
+          },
+          "host_id": {
+            "type": "string"
+          }
+        }
+      },
       "StorageTest": {
         "type": "object",
         "required": [
@@ -7535,6 +7713,83 @@
             "type": "integer",
             "format": "int64",
             "minimum": 0
+          }
+        }
+      },
+      "StorageTopology": {
+        "type": "object",
+        "description": "The storage cluster as one of its nodes reports it.",
+        "required": [
+          "write_datacenter",
+          "read_datacenter",
+          "read_consistency",
+          "nodes",
+          "keyspaces"
+        ],
+        "properties": {
+          "snitch": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`endpoint_snitch` of the node answering, e.g. `GossipingPropertyFileSnitch`."
+          },
+          "version": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Release of the node answering."
+          },
+          "write_datacenter": {
+            "type": "string",
+            "description": "Datacenter KairoX writes to / reads from."
+          },
+          "read_datacenter": {
+            "type": "string"
+          },
+          "read_consistency": {
+            "type": "string"
+          },
+          "nodes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StorageNode"
+            }
+          },
+          "keyspaces": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/KeyspaceReplication"
+            },
+            "description": "KairoX keyspaces and their replication per datacenter."
+          }
+        }
+      },
+      "StorageView": {
+        "type": "object",
+        "description": "The storage cluster under KairoX and what to change in it.",
+        "required": [
+          "advice"
+        ],
+        "properties": {
+          "topology": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/StorageTopology",
+                "description": "`None` on backends without a cluster of their own (memory)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "advice": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Advice"
+            },
+            "description": "Problems and suggestions, most important first."
           }
         }
       },

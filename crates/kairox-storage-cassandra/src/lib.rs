@@ -1136,6 +1136,35 @@ impl PointStore for CassandraStore {
         Ok(out)
     }
 
+    async fn delete_series_ranges(&self, metric: &str, tags: &Tags, ranges: &[(Timestamp, Timestamp)]) -> Result<()> {
+        if ranges.is_empty() {
+            return Ok(());
+        }
+        let c = self.conn().await?;
+        let filter = TagFilter { tags: tags.iter().map(|(k, v)| (k.clone(), vec![v.clone()])).collect() };
+        let Some(id) = self.resolve(c, metric, &filter).await?.into_iter().find(|(_, t)| t == tags).map(|(id, _)| id)
+        else {
+            return Ok(());
+        };
+        let mut futs = vec![];
+        for &(start, end) in ranges {
+            if start > end {
+                continue;
+            }
+            let mut row = row_time(start);
+            while row <= end {
+                let (a, b) = (start.max(row), end.min(row + ROW_WIDTH - 1));
+                futs.push(async move {
+                    c.session.execute_unpaged(&c.st.del_points_range, (id, row, a, b)).await.map_err(unavailable)?;
+                    Ok::<_, Error>(())
+                });
+                row += ROW_WIDTH;
+            }
+        }
+        self.run(futs).await?;
+        Ok(())
+    }
+
     async fn delete_range(&self, metric: &str, start: Timestamp, end: Timestamp, filter: &TagFilter) -> Result<()> {
         if start > end {
             return Ok(());
@@ -1216,6 +1245,81 @@ impl MetaStore for CassandraStore {
     /// A lightweight transaction (Paxos, `SERIAL`, so it holds across
     /// datacenters) on `<security keyspace>.leases`; the row expires with
     /// the lease, so a dead holder's lease frees itself.
+    async fn topology(&self) -> Result<Option<kairox_storage::StorageTopology>> {
+        use scylla::statement::unprepared::Statement;
+        let c = self.conn().await?;
+        let read = |q: &str| {
+            let mut s = Statement::new(q.to_string());
+            s.set_execution_profile_handle(Some(c.write.clone()));
+            s
+        };
+        // Virtual table of the node answering (Cassandra 4 and later).
+        let mut snitch = None;
+        if let Ok(r) = c
+            .session
+            .query_unpaged(read("SELECT value FROM system_views.settings WHERE name = 'endpoint_snitch'"), &[])
+            .await
+            && let Ok(rows) = r.into_rows_result()
+            && let Ok(Some((v,))) = rows.maybe_first_row::<(Option<String>,)>()
+        {
+            snitch = v.map(|v| v.rsplit('.').next().unwrap_or(&v).to_string());
+        }
+        let mut version = None;
+        if let Ok(r) = c.session.query_unpaged(read("SELECT release_version FROM system.local"), &[]).await
+            && let Ok(rows) = r.into_rows_result()
+            && let Ok(Some((v,))) = rows.maybe_first_row::<(Option<String>,)>()
+        {
+            version = v;
+        }
+        let state = c.session.get_cluster_state();
+        let mut nodes: Vec<kairox_storage::StorageNode> = state
+            .get_nodes_info()
+            .iter()
+            .map(|n| kairox_storage::StorageNode {
+                address: n.address.to_string(),
+                datacenter: n.datacenter.clone(),
+                rack: n.rack.clone(),
+                connected: n.is_connected(),
+                host_id: n.host_id.to_string(),
+            })
+            .collect();
+        nodes.sort_by(|a, b| (&a.datacenter, &a.rack, &a.address).cmp(&(&b.datacenter, &b.rack, &b.address)));
+        let mut keyspaces = vec![];
+        for ks in [&self.cfg.keyspace, &self.cfg.security_keyspace] {
+            let r = c
+                .session
+                .query_unpaged(
+                    read("SELECT replication FROM system_schema.keyspaces WHERE keyspace_name = ?"),
+                    (ks.as_str(),),
+                )
+                .await
+                .map_err(unavailable)?
+                .into_rows_result()
+                .map_err(err)?;
+            let Some((repl,)) = r.maybe_first_row::<(BTreeMap<String, String>,)>().map_err(err)? else { continue };
+            let strategy = repl.get("class").map(|c| c.rsplit('.').next().unwrap_or(c).to_string()).unwrap_or_default();
+            let replication = repl
+                .iter()
+                .filter(|(k, _)| k.as_str() != "class")
+                .filter_map(|(k, v)| v.parse::<u32>().ok().map(|n| (k.clone(), n)))
+                .collect();
+            keyspaces.push(kairox_storage::KeyspaceReplication { name: ks.clone(), strategy, replication });
+        }
+        Ok(Some(kairox_storage::StorageTopology {
+            snitch,
+            version,
+            write_datacenter: self.cfg.write_datacenter.clone(),
+            read_datacenter: self.cfg.read_dc().to_string(),
+            read_consistency: match self.cfg.read_consistency {
+                ReadConsistency::LocalQuorum => "local_quorum",
+                ReadConsistency::LocalOne => "local_one",
+            }
+            .to_string(),
+            nodes,
+            keyspaces,
+        }))
+    }
+
     async fn try_lease(&self, name: &str, holder: &str, ttl: Duration) -> Result<bool> {
         use scylla::statement::SerialConsistency;
         use scylla::statement::unprepared::Statement;

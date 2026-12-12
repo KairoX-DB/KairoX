@@ -282,6 +282,11 @@ pub struct NodeStats {
     pub fallback_points: u64,
     /// Holds the coordinator lease (runs roll-ups and scheduled jobs).
     pub leader: bool,
+    /// The disk that holds this node's data directory, in bytes.
+    #[serde(default)]
+    pub disk_used: u64,
+    #[serde(default)]
+    pub disk_total: u64,
 }
 
 /// One node as this node sees it.
