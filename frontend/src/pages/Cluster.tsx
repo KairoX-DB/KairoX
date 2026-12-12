@@ -356,7 +356,7 @@ function DiskUse({ used, total }: { used: number; total: number }) {
 
 // ---------------------------------------------------------------- storage
 
-const LEVEL: Record<string, string> = { error: 'danger', warning: 'warning', info: 'secondary' }
+const LEVEL: Record<string, string> = { error: 'danger', warning: 'warning', info: 'info' }
 
 export function ClusterStorage() {
   const auth = useAuth()
@@ -413,14 +413,14 @@ function StorageBody({ s }: { s: StorageView }) {
       ) : (
         <>
           <div className="kx-grid-4" style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 12 }}>
-            <Tile label="Snitch" value={<span style={{ fontSize: 18 }}>{t.snitch ?? 'unknown'}</span>} hint={t.version ? `Cassandra ${t.version}` : undefined} />
+            <Tile label="Snitch" value={<span className="d-block text-truncate" style={{ fontSize: 16 }} title={t.snitch ?? undefined}>{t.snitch ?? 'unknown'}</span>} hint={t.version ? `Cassandra ${t.version}` : undefined} />
             <Tile label="Nodes" value={t.nodes.length} hint={`${dcs.length} datacenter${dcs.length === 1 ? '' : 's'}`} />
             <Tile
               label="Copies of the data"
               value={data ? Object.values(data.replication).join(' + ') || '–' : '–'}
               hint={data ? `${data.strategy}` : undefined}
             />
-            <Tile label="KairoX uses" value={<span style={{ fontSize: 18 }}>{t.write_datacenter}</span>} hint={`reads: ${t.read_datacenter}, ${t.read_consistency}`} />
+            <Tile label="KairoX uses" value={<span className="d-block text-truncate" style={{ fontSize: 16 }}>{t.write_datacenter}</span>} hint={`reads: ${t.read_datacenter}, ${t.read_consistency}`} />
           </div>
           <div className="d-flex gap-3" style={{ minHeight: 0, flex: 1 }}>
             <Card style={{ flex: 1, minHeight: 0 }}>

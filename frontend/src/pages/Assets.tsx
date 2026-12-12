@@ -1007,10 +1007,14 @@ function CompressExisting({ rules }: { rules: CompressionRule[] }) {
     onSuccess: (j) => setJobId(j.id),
   })
   const job = useQuery({
-    queryKey: ['jobs'],
+    queryKey: ['jobs', jobId],
     queryFn: api.jobs,
     enabled: jobId !== null,
-    refetchInterval: (q) => (q.state.data?.find((j) => j.id === jobId)?.status === 'running' || q.state.data?.find((j) => j.id === jobId)?.status === 'queued' ? 2000 : false),
+    // Until this job has finished.
+    refetchInterval: (q) => {
+      const status = q.state.data?.find((j) => j.id === jobId)?.status
+      return status === 'succeeded' || status === 'failed' || status === 'cancelled' ? false : 2000
+    },
   })
   const j = job.data?.find((x) => x.id === jobId)
   const summary = j?.summary as { read?: number; kept?: number; deleted?: number; dry_run?: boolean } | undefined
