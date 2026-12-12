@@ -13,12 +13,12 @@ use tokio::sync::watch;
 
 /// Members not heard from for this long are forgotten.
 const FORGET_AFTER: Duration = Duration::from_secs(3600);
-/// A peer a forward failed to is skipped for this long.
-const PEER_BACKOFF: Duration = Duration::from_secs(5);
 /// Peers each gossip round talks to.
 const FANOUT: usize = 3;
-/// Longest wait for a forwarded batch.
-const FORWARD_TIMEOUT: Duration = Duration::from_secs(10);
+/// Longest wait for a forwarded batch. A lost server shows up as a stall
+/// of at most this long; then its points are kept here (multi-server test
+/// F1: 10 s stalls at p99 with the old 10 s limit).
+const FORWARD_TIMEOUT: Duration = Duration::from_secs(2);
 
 fn now_ms() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
@@ -457,7 +457,10 @@ impl Cluster {
                     self.down_until
                         .lock()
                         .unwrap_or_else(|e| e.into_inner())
-                        .insert(owner.to_string(), Instant::now() + PEER_BACKOFF);
+                        // Skip it until gossip has had time to call it down
+                        // (or to see it is fine), so writes stall once, not
+                        // every few seconds.
+                        .insert(owner.to_string(), Instant::now() + Duration::from_millis(self.cfg.dead_after_ms));
                     local.extend(bs);
                 }
             }

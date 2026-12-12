@@ -35,6 +35,7 @@ import secrets
 import subprocess
 import sys
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -184,13 +185,13 @@ def leaders(env: Env, live: list[dict]) -> list[str]:
     return sorted(out)
 
 
-def loadgen(env: Env, targets: list[dict], prefix: str, rate: int, secs: int) -> list[subprocess.Popen]:
+def loadgen(env: Env, targets: list[dict], prefix: str, rate: int, secs: int, verify_wait: int = 120) -> list[subprocess.Popen]:
     """One verifying loadgen per target node, run on the first host."""
     procs = []
     per = max(1, rate // len(targets))
     for n in targets:
         cmd = (f"~/{DIR}/kairox-loadgen --url {env.url(n, '')} --series 2000 --rate {per} --duration {secs} "
-               f"--prefix {prefix}_{n['name']} --verify --verify-wait 120")
+               f"--prefix {prefix}_{n['name']} --verify --verify-wait {verify_wait}")
         procs.append(subprocess.Popen(
             ["ssh", "-i", env.key, "-o", "BatchMode=yes", f"{env.user}@{env.first}", cmd],
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True))
@@ -334,7 +335,154 @@ def ensure_all(env: Env):
     wait("all nodes up and agreeing", lambda: agree(env, env.nodes), 60)
 
 
-TESTS = {"T1": t1, "T2": t2, "T3": t3, "T4": t4_t5, "T6": t6, "T8": t8, "T13": t13}
+# ------------------------------------------------------------- failure tests
+#
+# Each records what a client sees on every node (write and read) while the
+# failure lasts, and whether every accepted point is stored in the end.
+
+RESULTS: dict[str, dict] = {}
+
+
+def probe(env: Env, n: dict, tag: str) -> dict:
+    """One write and one read through node `n`: HTTP status (or error) and ms."""
+    out = {}
+    now = int(time.time() * 1000)
+    body = json.dumps([{"name": "probe", "tags": {"node": n["name"], "t": tag}, "datapoints": [[now, 1]]}]).encode()
+    q = json.dumps({"start_relative": {"value": 1, "unit": "hours"}, "metrics": [{"name": "probe"}]}).encode()
+    for kind, path, data in (("write", "/api/v1/datapoints", body), ("read", "/api/v1/datapoints/query", q)):
+        t0 = time.time()
+        try:
+            req = urllib.request.Request(env.url(n, path), data=data, headers={"content-type": "application/json"})
+            with urllib.request.urlopen(req, timeout=15) as r:
+                out[kind] = r.status
+        except urllib.error.HTTPError as e:
+            out[kind] = e.code
+        except Exception as e:  # connection refused, timeout
+            out[kind] = type(getattr(e, "reason", e)).__name__
+        out[kind + "_ms"] = round((time.time() - t0) * 1000)
+    return out
+
+
+def probe_all(env: Env, tag: str) -> dict:
+    return {n["name"]: probe(env, n, tag) for n in env.nodes}
+
+
+def summary(procs: list[subprocess.Popen]) -> list[dict]:
+    """Loadgen results without failing: accepted, refused, verify line, latency."""
+    out = []
+    for p in procs:
+        text, _ = p.communicate(timeout=1800)
+        row = {"exit": p.returncode}
+        for line in text.splitlines():
+            for key in ("points accepted", "points refused", "verify ", "latency", "errors "):
+                if line.startswith(key):
+                    row[key.strip()] = line[len(key):].strip()
+        out.append(row)
+    return out
+
+
+def verified(rows: list[dict]) -> bool:
+    return all(r.get("verify", "").startswith("OK") for r in rows)
+
+
+def isolate(env: Env, n: dict, secs: int):
+    """Cut a server off the network except SSH, for `secs` (reverted by itself)."""
+    rules = ("iptables -N KXTEST 2>/dev/null; iptables -F KXTEST; "
+             "iptables -A KXTEST -i lo -j RETURN; iptables -A KXTEST -p tcp --dport 22 -j RETURN; "
+             "iptables -A KXTEST -p tcp --sport 22 -j RETURN; iptables -A KXTEST -j DROP; "
+             "iptables -I INPUT -j KXTEST; iptables -I OUTPUT -j KXTEST")
+    undo = "iptables -D INPUT -j KXTEST; iptables -D OUTPUT -j KXTEST; iptables -F KXTEST; iptables -X KXTEST"
+    env.ssh(n["host"], f"sudo sh -c '{rules}' && (sudo nohup sh -c 'sleep {secs}; {undo}' >/dev/null 2>&1 &)")
+
+
+def cassandra(env: Env, action: str):
+    env.ssh(env.cfg["cassandra"].split(":")[0], f"sudo docker {action} cassandra >/dev/null", timeout=300)
+
+
+def f1(env: Env):
+    """Whole server lost (network cut): kx2."""
+    victim = env.nodes[1]
+    rest = [n for n in env.nodes if n is not victim]
+    procs = loadgen(env, rest, "f1", 30_000, 120)
+    time.sleep(20)
+    before = probe_all(env, "before")
+    isolate(env, victim, 45)
+    t0 = time.time()
+    during = probe_all(env, "during")
+    t = wait("others drop it", lambda: agree(env, rest), 30)
+    after_detect = probe_all(env, "detected")
+    wait("network back and agreeing", lambda: agree(env, env.nodes), 120)
+    healed = time.time() - t0
+    rows = summary(procs)
+    RESULTS["F1"] = {"before": before, "during": during, "after_detect": after_detect, "detect_s": round(t, 1),
+                     "back_s": round(healed, 1), "load": rows}
+    assert verified(rows), rows
+    return f"detected in {t:.1f} s, back after {healed:.0f} s; all accepted points stored"
+
+
+def f2(env: Env):
+    """KairoX process down on one node: kx3 killed."""
+    victim = env.nodes[2]
+    rest = [n for n in env.nodes if n is not victim]
+    procs = loadgen(env, rest, "f2", 30_000, 90)
+    time.sleep(20)
+    stop(env, victim, "KILL")
+    during = probe_all(env, "during")
+    t = wait("others drop it", lambda: agree(env, rest), 30)
+    after_detect = probe_all(env, "detected")
+    time.sleep(10)
+    start(env, victim)
+    wait("rejoin", lambda: agree(env, env.nodes), 60)
+    rows = summary(procs)
+    RESULTS["F2"] = {"during": during, "after_detect": after_detect, "detect_s": round(t, 1), "load": rows}
+    assert verified(rows), rows
+    return f"detected in {t:.1f} s; all accepted points stored"
+
+
+def f3(env: Env):
+    """Cassandra down for 60 s under load."""
+    procs = loadgen(env, env.nodes, "f3", 30_000, 120, verify_wait=600)
+    time.sleep(20)
+    cassandra(env, "stop")
+    time.sleep(10)
+    during = probe_all(env, "during")
+    backlog = {n["name"]: counter(env, n, "kairox_wal_backlog_records") for n in env.nodes}
+    time.sleep(50)
+    cassandra(env, "start")
+    t0 = time.time()
+    wait("reads work again", lambda: probe(env, env.nodes[0], "x")["read"] == 200, 300, every=3)
+    back = time.time() - t0
+    after = probe_all(env, "after")
+    rows = summary(procs)
+    RESULTS["F3"] = {"during": during, "wal_backlog_during": backlog, "reads_back_s": round(back, 1),
+                     "after": after, "load": rows}
+    assert verified(rows), rows
+    return f"writes kept in the WAL; reads back {back:.0f} s after Cassandra started; all accepted points stored"
+
+
+def f4(env: Env):
+    """Everything down at once (all KairoX nodes killed, Cassandra stopped), then started again."""
+    procs = loadgen(env, env.nodes[:1], "f4", 20_000, 30, verify_wait=900)
+    time.sleep(40)  # sending done; points sit in WALs and Cassandra
+    for n in env.nodes:
+        stop(env, n, "KILL")
+    cassandra(env, "stop")
+    during = probe_all(env, "during")
+    time.sleep(10)
+    cassandra(env, "start")
+    for n in env.nodes:
+        start(env, n)
+    t0 = time.time()
+    wait("cluster back", lambda: agree(env, env.nodes), 300, every=3)
+    wait("reads work", lambda: probe(env, env.nodes[0], "x")["read"] == 200, 300, every=3)
+    back = time.time() - t0
+    rows = summary(procs)
+    RESULTS["F4"] = {"during": during, "back_s": round(back, 1), "load": rows}
+    assert verified(rows), rows
+    return f"back in {back:.0f} s; all accepted points stored"
+
+
+TESTS = {"T1": t1, "T2": t2, "T3": t3, "T4": t4_t5, "T6": t6, "T8": t8, "T13": t13, "F1": f1, "F2": f2, "F3": f3, "F4": f4}
 
 
 def setup(env: Env):
@@ -396,6 +544,12 @@ def main():
         except Exception as e:  # report and go on
             failed += 1
             print(f"FAIL {name} ({time.time() - t0:.0f} s): {e}")
+    if RESULTS:
+        out = Path(sys.argv[1]).with_name("results.json")
+        old = json.loads(out.read_text()) if out.exists() else {}
+        old.update(RESULTS)
+        out.write_text(json.dumps(old, indent=1))
+        print("results in", out)
     sys.exit(1 if failed else 0)
 
 

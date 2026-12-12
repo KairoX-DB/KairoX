@@ -21,7 +21,7 @@
 //!
 //! Other data types (strings, complex) are counted and skipped.
 
-use crate::{CassandraConfig, err, unavailable};
+use crate::{CassandraConfig, err, row_err, unavailable};
 use futures::StreamExt;
 use kairox_core::{Error, Point, Result, Tags, Timestamp, Value, WriteBatch};
 use scylla::client::session::Session;
@@ -198,9 +198,9 @@ impl KairosDbSource {
         T: for<'f, 'm> scylla::deserialize::row::DeserializeRow<'f, 'm>,
     {
         let mut out = Vec::new();
-        let mut s = self.session.query_iter(cql, values).await.map_err(err)?.rows_stream::<T>().map_err(err)?;
+        let mut s = self.session.query_iter(cql, values).await.map_err(unavailable)?.rows_stream::<T>().map_err(err)?;
         while let Some(r) = s.next().await {
-            out.push(r.map_err(err)?);
+            out.push(r.map_err(row_err)?);
         }
         Ok(out)
     }
@@ -271,7 +271,7 @@ impl KairosDbSource {
             .rows_stream::<(Vec<u8>, Vec<u8>)>()
             .map_err(err)?;
         while let Some(r) = s.next().await {
-            let (c, v) = r.map_err(err)?;
+            let (c, v) = r.map_err(row_err)?;
             match decode(&row.data_type, row.row_time, &c, &v) {
                 Some(p) if p.ts >= start && p.ts <= end => points.push(p),
                 Some(_) => {}

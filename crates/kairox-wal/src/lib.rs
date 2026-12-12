@@ -362,7 +362,16 @@ impl Writer {
                     Err(_) => break,
                 }
             }
-            self.commit(group);
+            let start = (self.segment, self.offset, self.next_lsn);
+            let committed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.commit(group)));
+            if committed.is_err() {
+                // The callers of this group see "writer stopped"; the log
+                // goes on from where it was.
+                tracing::error!("wal: writer panicked; rolling back the group");
+                if let Err(e) = self.rollback(start) {
+                    tracing::error!(error = %e, "wal: rollback failed");
+                }
+            }
         }
         if let Some(mut f) = self.file.take() {
             let _ = f.flush();
@@ -370,7 +379,42 @@ impl Writer {
         }
     }
 
+    /// Undo everything written after `to` (segment, offset, next LSN): drop
+    /// buffered bytes, delete segments started since and cut the segment
+    /// back. A failed write or sync (a full disk) leaves half a record
+    /// behind, and the next record must not land after it: readers would
+    /// stop there for good.
+    fn rollback(&mut self, to: (u64, u64, u64)) -> io::Result<()> {
+        let (segment, offset, next_lsn) = to;
+        if let Some(f) = self.file.take() {
+            // Throw the buffer away rather than write it on drop.
+            let _ = f.into_parts();
+        }
+        {
+            let mut segs = self.shared.segments.lock().unwrap_or_else(|e| e.into_inner());
+            let later: Vec<u64> = segs.range(segment + 1..).map(|(k, _)| *k).collect();
+            for k in later {
+                segs.remove(&k);
+                let _ = fs::remove_file(seg_path(&self.cfg.dir, k));
+            }
+        }
+        self.segment = segment;
+        self.offset = offset;
+        self.next_lsn = next_lsn;
+        if segment != 0 {
+            let path = seg_path(&self.cfg.dir, segment);
+            let f = OpenOptions::new().write(true).open(&path)?;
+            f.set_len(offset)?;
+            let mut f = f;
+            f.seek(SeekFrom::End(0))?;
+            self.file = Some(BufWriter::with_capacity(1 << 20, f));
+        }
+        Ok(())
+    }
+
     fn commit(&mut self, group: Vec<Request>) {
+        let start = (self.segment, self.offset, self.next_lsn);
+        let mut good = start;
         let mut results: Vec<io::Result<u64>> = Vec::with_capacity(group.len());
         let mut used = self.shared.segments.lock().unwrap_or_else(|e| e.into_inner()).values().sum::<u64>();
         let mut failed: Option<io::ErrorKind> = None;
@@ -388,16 +432,34 @@ impl Writer {
                 Ok(lsn) => {
                     used += rec;
                     results.push(Ok(lsn));
+                    good = (self.segment, self.offset, self.next_lsn);
                 }
                 Err(e) => {
+                    tracing::error!(error = %e, "wal: write failed");
                     failed = Some(e.kind());
                     results.push(Err(e));
                 }
             }
         }
+        // Cut off the half-written record; the ones before it can still be
+        // made durable.
+        if failed.is_some()
+            && let Err(e) = self.rollback(good)
+        {
+            tracing::error!(error = %e, "wal: rollback after a failed write failed");
+        }
         let synced = self.sync();
         if let Err(e) = &synced {
             tracing::error!(error = %e, "wal: sync failed");
+            // Nothing of this group is durable: take it all back.
+            for r in results.iter_mut() {
+                if r.is_ok() {
+                    *r = Err(io::Error::other("wal sync failed"));
+                }
+            }
+            if let Err(e) = self.rollback(start) {
+                tracing::error!(error = %e, "wal: rollback after a failed sync failed");
+            }
         }
         let durable = synced.is_ok();
         let last_ok = results.iter().filter_map(|r| r.as_ref().ok().copied()).max();
@@ -488,8 +550,30 @@ impl WalReader {
                     }
                 }
                 None if is_active => return Ok(out),
-                // End of a closed segment: continue with the next one.
-                None => self.cur = None,
+                // End of a closed segment: continue with the next one. If
+                // that one starts later than expected, records in between
+                // are unreadable; skip them rather than read this one again
+                // forever.
+                None => {
+                    let seg = *seg;
+                    self.cur = None;
+                    let after = self
+                        .shared
+                        .segments
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .range(seg + 1..)
+                        .next()
+                        .map(|(k, _)| *k);
+                    match after {
+                        Some(n) if n > self.next => {
+                            tracing::error!(from = self.next, to = n - 1, "wal: records unreadable, skipped");
+                            self.next = n;
+                        }
+                        Some(_) => {}
+                        None => return Ok(out),
+                    }
+                }
             }
         }
     }
@@ -529,6 +613,51 @@ mod tests {
             }
             v.extend(b);
         }
+    }
+
+    /// A full disk must fail writes, not stop the log: once space is back,
+    /// appends work again and every record acknowledged is readable, also
+    /// after a reopen. Needs a small file system of its own, so it only runs
+    /// when `KAIROX_TEST_FULL_DIR` names one (CI: a 4 MB tmpfs).
+    #[test]
+    fn recovers_from_a_full_disk() {
+        let Some(root) = std::env::var_os("KAIROX_TEST_FULL_DIR") else { return };
+        let root = Path::new(&root);
+        let dir = root.join("wal");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let filler = root.join("filler");
+        let wal = Wal::open(WalConfig { segment_bytes: 64 << 10, ..WalConfig::new(&dir) }).unwrap();
+        // Fill the disk, then append until it refuses.
+        {
+            let mut f = File::create(&filler).unwrap();
+            let chunk = vec![0u8; 64 << 10];
+            while f.write_all(&chunk).is_ok() {}
+            let _ = f.sync_all();
+        }
+        let mut acked = vec![];
+        let mut failures = 0;
+        for i in 0..2000u32 {
+            match wal.append_blocking(i.to_le_bytes().repeat(256)) {
+                Ok(lsn) => acked.push((lsn, i)),
+                Err(_) => failures += 1,
+            }
+        }
+        assert!(failures > 0, "the disk never filled up");
+        std::fs::remove_file(&filler).unwrap();
+        for i in 2000..2100u32 {
+            let lsn = wal.append_blocking(i.to_le_bytes().repeat(256)).expect("appends work once space is back");
+            acked.push((lsn, i));
+        }
+        let check = |wal: &Wal| {
+            let got: std::collections::HashMap<u64, Vec<u8>> = all(wal, 1).into_iter().collect();
+            for (lsn, i) in &acked {
+                assert_eq!(got.get(lsn), Some(&i.to_le_bytes().repeat(256)), "record {lsn}");
+            }
+        };
+        check(&wal);
+        drop(wal);
+        check(&Wal::open(WalConfig { segment_bytes: 64 << 10, ..WalConfig::new(&dir) }).unwrap());
     }
 
     #[test]

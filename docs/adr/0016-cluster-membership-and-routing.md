@@ -40,8 +40,9 @@ Building it showed three problems:
   live ingest and `all` nodes that are not leaving. `Api::ingest` splits each
   request by owner and forwards foreign batches (encoded with the WAL codec)
   to their owner, which writes them through its own WAL. If the owner cannot
-  be reached the points are written locally (no loss) and the owner is
-  skipped for 5 seconds. A node that shuts down announces `leaving` first, so
+  be reached within 2 seconds the points are written locally (no loss; a
+  point stored twice is the same Cassandra row) and the owner is skipped for
+  `dead_after_ms`, so a lost server stalls writes once. A node that shuts down announces `leaving` first, so
   its shards move at once.
 - **Leader**: one lease row in Cassandra (`leases`, lightweight transaction
   at SERIAL, TTL 15 s), renewed every 5 s. A node trusts its leadership for

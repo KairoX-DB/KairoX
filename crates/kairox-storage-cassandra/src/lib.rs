@@ -314,6 +314,15 @@ fn unavailable(e: impl std::fmt::Display) -> Error {
     Error::Unavailable(format!("cassandra: {e}"))
 }
 
+/// A row from a paged read: a failed page fetch (Cassandra down or slow) is
+/// worth retrying, a row that does not decode is not.
+pub(crate) fn row_err(e: scylla::client::pager::NextRowError) -> Error {
+    match e {
+        scylla::client::pager::NextRowError::NextPageError(_) => unavailable(e),
+        _ => err(e),
+    }
+}
+
 struct Stmts {
     ins_series: PreparedStatement,
     ins_tag_index: PreparedStatement,
@@ -661,7 +670,7 @@ impl CassandraStore {
                         .rows_stream::<(i64,)>()
                         .map_err(err)?;
                     while let Some(r) = rows.next().await {
-                        ids.insert(r.map_err(err)?.0 as u64);
+                        ids.insert(r.map_err(row_err)?.0 as u64);
                     }
                     Ok::<_, Error>(ids)
                 })
@@ -710,11 +719,11 @@ impl CassandraStore {
                     .session
                     .execute_iter(c.st.sel_series_shard.clone(), (metric, shard))
                     .await
-                    .map_err(err)?
+                    .map_err(unavailable)?
                     .rows_stream::<(i64, BTreeMap<String, String>)>()
                     .map_err(err)?;
                 while let Some(r) = rows.next().await {
-                    let (id, tags) = r.map_err(err)?;
+                    let (id, tags) = r.map_err(row_err)?;
                     if only.is_none_or(|s| s.contains(id as u64)) {
                         out.push((id, tags));
                     }
@@ -736,7 +745,7 @@ impl CassandraStore {
             .rows_stream::<(i64,)>()
             .map_err(err)?;
         while let Some(r) = rows.next().await {
-            out.push(r.map_err(err)?.0);
+            out.push(r.map_err(row_err)?.0);
         }
         Ok(out)
     }
@@ -761,11 +770,11 @@ impl CassandraStore {
                     .session
                     .execute_iter(c.st.sel_points.clone(), (id, row, from, to))
                     .await
-                    .map_err(err)?
+                    .map_err(unavailable)?
                     .rows_stream::<(i64, Vec<u8>)>()
                     .map_err(err)?;
                 while let Some(r) = rows.next().await {
-                    let (ts, v) = r.map_err(err)?;
+                    let (ts, v) = r.map_err(row_err)?;
                     match decode_value(ts, &v) {
                         Some(p) => points.push(p),
                         None => tracing::warn!(series_id = id, ts, "cassandra: skipping undecodable value"),
@@ -786,11 +795,11 @@ impl CassandraStore {
             .session
             .execute_iter(c.st.sel_strings.clone(), (kind,))
             .await
-            .map_err(err)?
+            .map_err(unavailable)?
             .rows_stream::<(String,)>()
             .map_err(err)?;
         while let Some(r) = rows.next().await {
-            out.push(r.map_err(err)?.0);
+            out.push(r.map_err(row_err)?.0);
         }
         Ok(out)
     }
@@ -1139,9 +1148,12 @@ impl PointStore for CassandraStore {
                 for row in self.rows_in_range(c, id, start, end).await? {
                     // `series_rows` entries stay: other nodes may have them cached.
                     if start <= row && row + ROW_WIDTH - 1 <= end {
-                        c.session.execute_unpaged(&c.st.del_points_partition, (id, row)).await.map_err(err)?;
+                        c.session.execute_unpaged(&c.st.del_points_partition, (id, row)).await.map_err(unavailable)?;
                     } else {
-                        c.session.execute_unpaged(&c.st.del_points_range, (id, row, start, end)).await.map_err(err)?;
+                        c.session
+                            .execute_unpaged(&c.st.del_points_range, (id, row, start, end))
+                            .await
+                            .map_err(unavailable)?;
                     }
                 }
                 Ok::<_, Error>(())
@@ -1162,14 +1174,14 @@ impl PointStore for CassandraStore {
                     .session
                     .execute_iter(c.st.sel_series_rows_all.clone(), (id,))
                     .await
-                    .map_err(err)?
+                    .map_err(unavailable)?
                     .rows_stream::<(i64,)>()
                     .map_err(err)?;
                 while let Some(r) = rows.next().await {
-                    let row = r.map_err(err)?.0;
-                    c.session.execute_unpaged(&c.st.del_points_partition, (id, row)).await.map_err(err)?;
+                    let row = r.map_err(row_err)?.0;
+                    c.session.execute_unpaged(&c.st.del_points_partition, (id, row)).await.map_err(unavailable)?;
                 }
-                c.session.execute_unpaged(&c.st.del_series_rows, (id,)).await.map_err(err)?;
+                c.session.execute_unpaged(&c.st.del_series_rows, (id,)).await.map_err(unavailable)?;
                 for (k, v) in tags {
                     c.session
                         .execute_unpaged(&c.st.del_tag_index, (metric, k.as_str(), v.as_str(), id))
@@ -1182,12 +1194,12 @@ impl PointStore for CassandraStore {
         self.run(futs).await?;
         let shards: Vec<_> = (0..SHARDS)
             .map(|shard| async move {
-                c.session.execute_unpaged(&c.st.del_series_shard, (metric, shard)).await.map_err(err)?;
+                c.session.execute_unpaged(&c.st.del_series_shard, (metric, shard)).await.map_err(unavailable)?;
                 Ok::<_, Error>(())
             })
             .collect();
         self.run(shards).await?;
-        c.session.execute_unpaged(&c.st.del_string, (KIND_METRIC, metric)).await.map_err(err)?;
+        c.session.execute_unpaged(&c.st.del_string, (KIND_METRIC, metric)).await.map_err(unavailable)?;
         self.reset_caches();
         Ok(())
     }

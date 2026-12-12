@@ -59,7 +59,7 @@ impl Peers {
         let scheme = if self.tls.is_some() { "https" } else { "http" };
         let mut ep = Endpoint::from_shared(format!("{scheme}://{addr}"))
             .map_err(|e| e.to_string())?
-            .connect_timeout(Duration::from_secs(3))
+            .connect_timeout(Duration::from_secs(1))
             .tcp_nodelay(true)
             .http2_keep_alive_interval(Duration::from_secs(30));
         if let Some(t) = &self.tls {
