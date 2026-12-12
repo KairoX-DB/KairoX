@@ -232,6 +232,8 @@ async fn main() -> ExitCode {
         Arc::new(FileAuditStore::new(cfg.node.data_dir.join("audit.jsonl"), cfg.security.audit_file_mb.max(1) << 20));
     // `backend` is the database itself; `store` may add the WAL in front.
     let backend: kairox_api::AppState;
+    // The write-ahead log, drained into Cassandra on a clean stop.
+    let mut wal_store = None;
     let store: kairox_api::AppState = match cfg.storage.backend {
         Backend::Memory => match MemoryStore::open(&cfg.node.data_dir) {
             Ok(s) => {
@@ -276,7 +278,11 @@ async fn main() -> ExitCode {
             let mut bcfg = BufferConfig::new(wal);
             bcfg.replay_points_per_sec = cfg.wal.replay_points_per_sec;
             match BufferedStore::open(cassandra, bcfg) {
-                Ok(s) => Arc::new(s),
+                Ok(s) => {
+                    let s = Arc::new(s);
+                    wal_store = Some(s.clone());
+                    s
+                }
                 Err(e) => {
                     tracing::error!(wal_dir = %wal_dir.display(), "open write-ahead log: {e}");
                     return ExitCode::FAILURE;
@@ -491,6 +497,16 @@ async fn main() -> ExitCode {
     }
     // Values the swinging door still holds are stored before exit.
     api.flush_compression().await;
+    // Store what the write-ahead log still holds, so a stopped node's points
+    // are visible without waiting for its restart. What does not make it in
+    // time stays in the log and is replayed on the next start.
+    if let Some(w) = wal_store {
+        let t0 = std::time::Instant::now();
+        match w.flush(Duration::from_secs(30)).await {
+            Ok(()) => tracing::info!(secs = t0.elapsed().as_secs_f32(), "write-ahead log drained"),
+            Err(e) => tracing::warn!("write-ahead log not fully drained, kept for the next start: {e}"),
+        }
+    }
     if ok { ExitCode::SUCCESS } else { ExitCode::FAILURE }
 }
 

@@ -19,6 +19,9 @@ hosts.json:
       "nodes": [{"name": "kx1", "host": "172.16.0.11"}, ...]
     }
 
+Several nodes may share a host (a rehearsal on one server): give each its
+own "dir", "http" and "rpc" ports.
+
 The cluster secret and the admin password are generated, kept in files on
 this machine, and never printed.
 """
@@ -38,6 +41,18 @@ from pathlib import Path
 DIR = "kx-cluster-test"
 HTTP, RPC = 8180, 8191
 KEYSPACE = "kx_cluster_test"
+
+
+def d(n: dict) -> str:
+    return n.get("dir", DIR)
+
+
+def http_port(n: dict) -> int:
+    return n.get("http", HTTP)
+
+
+def rpc_port(n: dict) -> int:
+    return n.get("rpc", RPC)
 
 
 class Env:
@@ -70,7 +85,7 @@ class Env:
         return r.stdout
 
     def url(self, n: dict, path: str) -> str:
-        return f"http://{n['host']}:{HTTP}{path}"
+        return f"http://{n['host']}:{http_port(n)}{path}"
 
     def get(self, n: dict, path: str, admin=True, timeout=5):
         req = urllib.request.Request(self.url(n, path))
@@ -83,12 +98,13 @@ class Env:
 
 
 def config(env: Env, n: dict, role="all", secret=None, tls=True) -> str:
-    seeds = ", ".join(f'"{m["host"]}:{RPC}"' for m in env.nodes[:2])
+    seeds = ", ".join(f'"{m["host"]}:{rpc_port(m)}"' for m in env.nodes[:2])
+    home = f"/home/{env.user}/{d(n)}"
     t = f"""[node]
 role = "{role}"
-data_dir = "/home/{env.user}/{DIR}/data"
+data_dir = "{home}/data"
 [http]
-listen = "0.0.0.0:{HTTP}"
+listen = "0.0.0.0:{http_port(n)}"
 [storage]
 backend = "cassandra"
 [storage.cassandra]
@@ -99,9 +115,9 @@ security_keyspace = "{KEYSPACE}_sec"
 enabled = true
 node_id = "{n['name']}"
 secret = "{secret or env.secret}"
-rpc_listen = "0.0.0.0:{RPC}"
-rpc_advertise = "{n['host']}:{RPC}"
-http_advertise = "{n['host']}:{HTTP}"
+rpc_listen = "0.0.0.0:{rpc_port(n)}"
+rpc_advertise = "{n['host']}:{rpc_port(n)}"
+http_advertise = "{n['host']}:{http_port(n)}"
 discovery = {{ method = "seeds", seeds = [{seeds}] }}
 """
     if tls:
@@ -109,21 +125,22 @@ discovery = {{ method = "seeds", seeds = [{seeds}] }}
 ca_file = "/home/{env.user}/{DIR}/tls/ca.pem"
 cert_file = "/home/{env.user}/{DIR}/tls/node.pem"
 key_file = "/home/{env.user}/{DIR}/tls/node.key"
+
 """
     return t
 
 
 def write_config(env: Env, n: dict, **kw):
     text = config(env, n, **kw).replace("'", "'\\''")
-    env.ssh(n["host"], f"mkdir -p ~/{DIR}/data && printf '%s' '{text}' > ~/{DIR}/kairox.toml && chmod 600 ~/{DIR}/kairox.toml")
+    env.ssh(n["host"], f"mkdir -p ~/{d(n)}/data && printf '%s' '{text}' > ~/{d(n)}/kairox.toml && chmod 600 ~/{d(n)}/kairox.toml")
 
 
 def start(env: Env, n: dict):
-    env.ssh(n["host"], f"cd ~/{DIR} && (nohup ./kairox --config kairox.toml > kairox.log 2>&1 &) ; sleep 0.5")
+    env.ssh(n["host"], f"cd ~/{d(n)} && (nohup ~/{DIR}/kairox --config /home/{env.user}/{d(n)}/kairox.toml >> kairox.log 2>&1 &) ; sleep 0.5")
 
 
 def stop(env: Env, n: dict, signal="TERM"):
-    env.ssh(n["host"], f"pkill -{signal} -f '{DIR}/kairox.toml|./kairox --config kairox.toml' ; sleep 1", check=False)
+    env.ssh(n["host"], f"pkill -{signal} -f -- '[k]airox --config /home/{env.user}/{d(n)}/kairox.toml$' ; sleep 1", check=False)
 
 
 def view(env: Env, n: dict):
@@ -150,7 +167,8 @@ def agree(env: Env, live: list[dict]) -> bool:
         v = view(env, n)
         if not v:
             return False
-        alive = sorted(m["id"] for m in v["members"] if m["alive"])
+        # A leaving node is still heard from until it stops, but owns nothing.
+        alive = sorted(m["id"] for m in v["members"] if m["alive"] and not m["leaving"])
         if alive != names:
             return False
         seen.append((tuple(v["owners"]), tuple(v["shards"])))
@@ -307,6 +325,15 @@ def t13(env: Env):
     return " | ".join(res)
 
 
+def ensure_all(env: Env):
+    """Start any node that is down (a failed test may leave one stopped) and wait until all agree."""
+    for n in env.nodes:
+        if view(env, n) is None:
+            write_config(env, n)
+            start(env, n)
+    wait("all nodes up and agreeing", lambda: agree(env, env.nodes), 60)
+
+
 TESTS = {"T1": t1, "T2": t2, "T3": t3, "T4": t4_t5, "T6": t6, "T8": t8, "T13": t13}
 
 
@@ -321,8 +348,10 @@ def setup(env: Env):
             "openssl x509 -req -in node.csr -CA ca.pem -CAkey ca.key -CAcreateserial -days 30 -extfile ext -out node.pem"
             ") >/dev/null 2>&1; chmod 600 *.key")
     env.ssh(env.first, f"cp {b}/kairox {b}/kairox-loadgen ~/{DIR}/")
+    copied = {env.first}
     for n in env.nodes:
-        if n["host"] != env.first:
+        if n["host"] not in copied:
+            copied.add(n["host"])
             env.ssh(n["host"], f"mkdir -p ~/{DIR}")
             # Copy between the servers through this machine (scp -3), with the same key.
             subprocess.run(["scp", "-3", "-r", "-i", env.key, "-o", "BatchMode=yes",
@@ -331,7 +360,7 @@ def setup(env: Env):
         write_config(env, n)
     start(env, env.nodes[0])
     time.sleep(8)
-    log = env.ssh(env.first, f"sed 's/\\x1b\\[[0-9;]*m//g' ~/{DIR}/kairox.log | grep -o 'setup_token=[A-Za-z0-9_-]*' | tail -1", check=False)
+    log = env.ssh(env.first, f"sed 's/\\x1b\\[[0-9;]*m//g' ~/{d(env.nodes[0])}/kairox.log | grep -o 'setup_token=[A-Za-z0-9_-]*' | tail -1", check=False)
     token = log.strip().split("=", 1)[-1] if log.strip() else ""
     if token:
         body = json.dumps({"token": token, "password": env.password}).encode()
@@ -360,6 +389,8 @@ def main():
     for name in names:
         t0 = time.time()
         try:
+            if name != "T1":
+                ensure_all(env)
             note = TESTS[name](env)
             print(f"PASS {name} ({time.time() - t0:.0f} s): {note}")
         except Exception as e:  # report and go on
