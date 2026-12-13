@@ -249,6 +249,12 @@ and seeds, start it, and wait until `nodetool status` shows it `UN` (up,
 normal). Then run `nodetool cleanup` on the older nodes, one at a time, to
 delete the data they no longer own. Only then is the space free.
 
+Add **one node at a time**: start the next one only after the last shows
+`UN`. Two nodes that join at the same moment can pick the same token
+ranges, and one of them then owns nothing (`nodetool status` lists only one
+of them). We hit this while building the test cluster; the fix is to stop
+the node that is missing, delete its data folder and start it again alone.
+
 **Remove a Cassandra node.** Run `nodetool decommission` on it. Its data
 streams to the others first, so make sure they have room.
 

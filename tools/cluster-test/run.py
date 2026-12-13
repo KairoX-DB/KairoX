@@ -34,6 +34,7 @@ import os
 import secrets
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -103,16 +104,16 @@ def config(env: Env, n: dict, role="all", secret=None, tls=True) -> str:
     home = f"/home/{env.user}/{d(n)}"
     t = f"""[node]
 role = "{role}"
-data_dir = "{home}/data"
+data_dir = "{data_dir(env, n)}"
 [http]
 listen = "0.0.0.0:{http_port(n)}"
-[storage]
+{ui_line(env)}[storage]
 backend = "cassandra"
 [storage.cassandra]
-contact_points = ["{env.cfg['cassandra']}"]
+contact_points = {json.dumps(contacts(env))}
 keyspace = "{KEYSPACE}"
 security_keyspace = "{KEYSPACE}_sec"
-[cluster]
+{replication(env)}[cluster]
 enabled = true
 node_id = "{n['name']}"
 secret = "{secret or env.secret}"
@@ -131,13 +132,45 @@ key_file = "/home/{env.user}/{DIR}/tls/node.key"
     return t
 
 
+def contacts(env: Env) -> list[str]:
+    """`cassandra` in the server file: one "host:port" or a list of them."""
+    c = env.cfg["cassandra"]
+    return [c] if isinstance(c, str) else list(c)
+
+
+def replication(env: Env) -> str:
+    """Optional `replication` in the server file, e.g. {"dc_write": 3}."""
+    r = env.cfg.get("replication")
+    return "" if not r else "replication = { " + ", ".join(f"{k} = {v}" for k, v in r.items()) + " }\n"
+
+
+def ui_line(env: Env) -> str:
+    """Optional `ui_dir` in the server file: serve the web UI from there."""
+    u = env.cfg.get("ui_dir")
+    return f'ui_dir = "{u}"\n' if u else ""
+
+
+def log_path(env: Env, n: dict) -> str:
+    """The server's log: next to its data on `data_root` when that is set."""
+    root = env.cfg.get("data_root")
+    return f"{root}/{d(n)}.log" if root else f"~/{d(n)}/kairox.log"
+
+
+def data_dir(env: Env, n: dict) -> str:
+    """`data_root` in the server file (e.g. "/mnt/ssd/kx") keeps the
+    write-ahead log off a small root disk; default next to the config."""
+    root = env.cfg.get("data_root")
+    return f"{root}/{d(n)}" if root else f"/home/{env.user}/{d(n)}/data"
+
+
 def write_config(env: Env, n: dict, **kw):
     text = config(env, n, **kw).replace("'", "'\\''")
+    env.ssh(n["host"], f"sudo mkdir -p {data_dir(env, n)} && sudo chown {env.user} {data_dir(env, n)} $(dirname {data_dir(env, n)})")
     env.ssh(n["host"], f"mkdir -p ~/{d(n)}/data && printf '%s' '{text}' > ~/{d(n)}/kairox.toml && chmod 600 ~/{d(n)}/kairox.toml")
 
 
 def start(env: Env, n: dict):
-    env.ssh(n["host"], f"cd ~/{d(n)} && (nohup ~/{DIR}/kairox --config /home/{env.user}/{d(n)}/kairox.toml >> kairox.log 2>&1 &) ; sleep 0.5")
+    env.ssh(n["host"], f"cd ~/{d(n)} && (nohup ~/{DIR}/kairox --config /home/{env.user}/{d(n)}/kairox.toml >> {log_path(env, n)} 2>&1 &) ; sleep 0.5")
 
 
 def stop(env: Env, n: dict, signal="TERM"):
@@ -509,15 +542,31 @@ def setup(env: Env):
         if n["host"] not in copied:
             copied.add(n["host"])
             env.ssh(n["host"], f"mkdir -p ~/{DIR}")
-            # Copy between the servers through this machine (scp -3), with the same key.
-            subprocess.run(["scp", "-3", "-r", "-i", env.key, "-o", "BatchMode=yes",
-                            f"{env.user}@{env.first}:{DIR}/kairox", f"{env.user}@{env.first}:{DIR}/tls",
-                            f"{env.user}@{n['host']}:{DIR}/"], check=True)
+            # Copy between the servers through this machine (scp -3 drops large files).
+            with tempfile.TemporaryDirectory() as tmp:
+                scp = ["scp", "-q", "-r", "-i", env.key, "-o", "BatchMode=yes"]
+                subprocess.run(scp + [f"{env.user}@{env.first}:{DIR}/kairox", f"{env.user}@{env.first}:{DIR}/tls", tmp],
+                               check=True)
+                subprocess.run(scp + [os.path.join(tmp, "kairox"), os.path.join(tmp, "tls"),
+                                      f"{env.user}@{n['host']}:{DIR}/"], check=True)
+            env.ssh(n["host"], f"chmod +x ~/{DIR}/kairox")  # scp from Windows drops the mode
         write_config(env, n)
+    first_log = log_path(env, env.nodes[0])
+    seen = int(env.ssh(env.first, f"cat {first_log} 2>/dev/null | wc -l", check=False).strip() or 0)
     start(env, env.nodes[0])
-    time.sleep(8)
-    log = env.ssh(env.first, f"sed 's/\\x1b\\[[0-9;]*m//g' ~/{d(env.nodes[0])}/kairox.log | grep -o 'setup_token=[A-Za-z0-9_-]*' | tail -1", check=False)
-    token = log.strip().split("=", 1)[-1] if log.strip() else ""
+    # Only this start's lines: an old token in the log would be refused. Creating
+    # the keyspaces on a multi-node Cassandra can take a while.
+    token, ready = "", ""
+    for _ in range(120):
+        new = f"tail -n +{seen + 1} {first_log} | sed 's/\\x1b\\[[0-9;]*m//g'"
+        token = env.ssh(env.first, f"{new} | grep -o 'setup_token=[A-Za-z0-9_-]*' | tail -1", check=False).strip()
+        ready = env.ssh(env.first, f"{new} | grep -c ' ready '", check=False).strip()
+        if token or ready not in ("", "0"):
+            break
+        time.sleep(1)
+    token = token.split("=", 1)[-1] if token else ""
+    if not token:
+        print("no setup token in this start's log: the admin password was set before")
     if token:
         body = json.dumps({"token": token, "password": env.password}).encode()
         req = urllib.request.Request(env.url(env.nodes[0], "/api/v1/auth/setup"), data=body,

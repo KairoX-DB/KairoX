@@ -30,8 +30,8 @@ use std::time::{Duration, Instant};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
-/// Failed writes, with the backend otherwise healthy, before a batch is
-/// moved to the dead-letter directory.
+/// Rejected writes (not [`Error::Unavailable`]), with the backend otherwise
+/// healthy, before a batch is moved to the dead-letter directory.
 pub const POISON_ATTEMPTS: u32 = 5;
 
 #[derive(Debug, Clone)]
@@ -227,7 +227,10 @@ async fn write_with_retry<S: Storage>(
                     tracing::warn!(error = %e, "backend write failed; buffering in the wal (circuit open)");
                 }
                 *state.last_error.lock().unwrap_or_else(|e| e.into_inner()) = Some(e.to_string());
-                if inner.health().await.is_ok() {
+                // Only a rejection counts towards poison. `Unavailable` (overload,
+                // timeouts, too few replicas) is the backend being busy, even when its
+                // health check passes, so the batch waits for it however long it takes.
+                if !matches!(e, Error::Unavailable(_)) && inner.health().await.is_ok() {
                     failures_while_healthy += 1;
                     if failures_while_healthy >= POISON_ATTEMPTS {
                         match dead_letter(wal_dir, recs) {
@@ -271,12 +274,15 @@ fn dead_letter(wal_dir: &std::path::Path, recs: &[(u64, Vec<u8>)]) -> std::io::R
     Ok(path)
 }
 
+/// A write the log could not take was not accepted, and the client should
+/// send it again: 503, never 500. A full disk shows up as `StorageFull`
+/// (ENOSPC), the disk budget as the same kind, and a failed group as other.
 fn wal_error(e: std::io::Error) -> Error {
     match e.kind() {
-        std::io::ErrorKind::StorageFull => {
-            Error::Unavailable("write-ahead log is full; the backend is down or too slow".into())
-        }
-        _ => Error::Io(e),
+        std::io::ErrorKind::StorageFull => Error::Unavailable(format!(
+            "write-ahead log is full (disk or budget); the backend is down or too slow, or the disk is full: {e}"
+        )),
+        _ => Error::Unavailable(format!("write-ahead log write failed, retry: {e}")),
     }
 }
 
@@ -474,6 +480,70 @@ mod tests {
         async fn health(&self) -> Result<()> {
             if self.up.load(Ordering::SeqCst) { Ok(()) } else { Err(Error::Unavailable("down".into())) }
         }
+    }
+
+    /// Times out (Unavailable) on the first `busy` writes while its health check passes.
+    struct Busy {
+        inner: MemoryStore,
+        busy: AtomicU64,
+    }
+
+    #[async_trait]
+    impl SeriesIndex for Busy {
+        async fn metric_names(&self) -> Result<Vec<String>> {
+            self.inner.metric_names().await
+        }
+        async fn tag_names(&self) -> Result<Vec<String>> {
+            self.inner.tag_names().await
+        }
+        async fn tag_values(&self) -> Result<Vec<String>> {
+            self.inner.tag_values().await
+        }
+        async fn series(&self, m: &str, f: &TagFilter, s: Timestamp, e: Timestamp) -> Result<Vec<Tags>> {
+            self.inner.series(m, f, s, e).await
+        }
+    }
+
+    #[async_trait]
+    impl MetaStore for Busy {
+        async fn health(&self) -> Result<()> {
+            Ok(())
+        }
+    }
+
+    #[async_trait]
+    impl PointStore for Busy {
+        async fn write(&self, b: Vec<WriteBatch>) -> Result<()> {
+            if self.busy.load(Ordering::SeqCst) > 0 {
+                self.busy.fetch_sub(1, Ordering::SeqCst);
+                return Err(Error::Unavailable("client timeout".into()));
+            }
+            self.inner.write(b).await
+        }
+        async fn scan(&self, m: &str, s: Timestamp, e: Timestamp, f: &TagFilter) -> Result<Vec<SeriesData>> {
+            self.inner.scan(m, s, e, f).await
+        }
+        async fn delete_range(&self, m: &str, s: Timestamp, e: Timestamp, f: &TagFilter) -> Result<()> {
+            self.inner.delete_range(m, s, e, f).await
+        }
+        async fn delete_metric(&self, m: &str) -> Result<()> {
+            self.inner.delete_metric(m).await
+        }
+    }
+
+    /// Gate finding: an overloaded Cassandra timed out while healthy and batches
+    /// went to the dead-letter directory. Timeouts must only ever delay a batch.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn busy_backend_never_dead_letters() {
+        let dir = tempfile::tempdir().unwrap();
+        let backend = Arc::new(Busy { inner: MemoryStore::new(), busy: AtomicU64::new(POISON_ATTEMPTS as u64 + 2) });
+        let store = BufferedStore::open(backend.clone(), BufferConfig::new(WalConfig::new(dir.path()))).unwrap();
+        store.write(vec![wb(1)]).await.unwrap();
+        store.write(vec![wb(2)]).await.unwrap();
+        store.flush(Duration::from_secs(60)).await.unwrap();
+        let st = store.stats();
+        assert_eq!(st.dead_letter_records, 0, "{st:?}");
+        assert_eq!(count(&store).await, 2);
     }
 
     #[tokio::test(flavor = "multi_thread")]
