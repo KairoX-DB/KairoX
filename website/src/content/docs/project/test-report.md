@@ -1,13 +1,14 @@
 ---
 title: Cluster test report
-description: How a four-server KairoX cluster behaved when servers joined, left, crashed, lost the network, and when Cassandra went down. Every accepted point was stored.
+description: How a KairoX cluster behaved when servers joined, left, crashed, lost the network, and when Cassandra went down, and the 280,000 points/s gate on three servers. Every accepted point was stored.
 ---
 
 **Result: every cluster and failure test passed, and no accepted point was
-lost in any of them.** The load gate passed at 150,000 points/s; the full
-280,000 points/s needs a bigger Cassandra than the test machines have.
-Four bugs were found on the way and fixed before this report; they are
-listed at the end.
+lost in any of them.** The load gate passed at the full 280,000 points/s
+(1 billion points an hour) for 30 minutes on three servers with a 3-node
+Cassandra, one server killed a third of the way in: 504,000,000 points
+accepted, none refused, all 504,000,000 stored. Six bugs were found on the
+way and fixed before this report; they are listed at the end.
 
 *Run in December 2026 on the phase 3 code (branch `feature/phase3-cluster`)
 with the test driver in
@@ -49,36 +50,47 @@ while the failure lasts, so it shows what a client of each server sees.
 | T6 Leader handoff | The server holding the leader lease is killed | New leader after 15.8 s (lease time 15 s) | Pass |
 | T8 Wrong secret | A server with another secret tries to join | Refused; 22 calls rejected and counted | Pass |
 | F1–F4 | Failures above | See the table above | Pass |
-| T13 Gate | 150,000 points/s for 5 min, one of four servers killed at 100 s | 45,000,000 accepted, 0 refused, 0 errors, p99 95–106 ms; all 45,000,000 stored | Pass at 150k |
+| T13 Gate (small) | 150,000 points/s for 5 min, one of four servers killed at 100 s, one Cassandra node | 45,000,000 accepted, 0 refused, 0 errors, p99 95–106 ms; all 45,000,000 stored | Pass |
+| T13 Gate | 280,000 points/s for 30 min, one of three servers killed at 10 min, 3-node Cassandra | 504,000,000 accepted, 0 refused, 0 errors, p99 673–699 ms; all 504,000,000 stored | Pass |
 
 ### T13: 280,000 points per second with a server killed
 
-The real gate, 280,000 points/s (1 billion points an hour), could not be
-measured here: **the single test Cassandra node (2 GB heap, on a shared
-8-core machine) ran out of memory** at that rate and restarted. KairoX kept
-accepting writes into its write-ahead logs throughout and stored them once
-Cassandra was back.
+The gate: 280,000 points/s (1 billion points an hour) for 30 minutes while
+one KairoX server is killed a third of the way in, and every accepted point
+counted back afterwards.
 
-At 150,000 points/s, three writers sending to three servers while the
-fourth server was killed a third of the way in:
+| | |
+|---|---|
+| KairoX | 3 servers (`kx1`–`kx3`), one per machine, release build, role `all` |
+| Cassandra | 5.0.7, 3 nodes (one per machine, 6 GB heap, racks 1–3), replication factor 3, `LOCAL_QUORUM` |
+| Machines | the same 3 virtual machines, now 8 vCPU and 16 GB RAM each; data and logs on a separate 50 GB disk |
+| Load | 2 writers of 140,000 points/s each, sending to `kx1` and `kx2`; `kx3` killed (`kill -9`) at 10 min and started again after the run |
 
-| | kx1 | kx2 | kx3 |
-|---|---|---|---|
-| Points accepted | 15,000,000 | 15,000,000 | 15,000,000 |
-| Refused or failed | 0 | 0 | 0 |
-| Write latency p50 / p99 | 26.5 / 95.0 ms | 27.7 / 101.8 ms | 27.2 / 105.5 ms |
-| Stored (counted afterwards) | 15,000,000 | 15,000,000 | 15,000,000 |
+| | Writer to kx1 | Writer to kx2 |
+|---|---|---|
+| Points accepted | 252,000,000 | 252,000,000 |
+| Refused or failed | 0 | 0 |
+| Write latency p50 / p99 / max | 46.1 / 672.8 / 1,870 ms | 46.3 / 699.2 / 2,344 ms |
+| Stored (counted afterwards) | 252,000,000 | 252,000,000 |
 
-Cassandra was again overloaded at this rate (out-of-memory errors and long
-garbage collections), so the count right after the run timed out and had to
-be repeated once Cassandra had caught up. One count taken a minute after a
-Cassandra restart read 624 points short for one writer; every count after it
-was exact. That one short read is still being looked into.
+Cassandra could not keep up with 280,000 points/s with three copies of
+each point on these machines: it timed out and reported itself overloaded
+from about minute 30 on. KairoX went on accepting at full rate and held the
+difference in its write-ahead logs (about 90,000 batches at the end), which
+it stored in the 16 minutes after the load stopped. Writes never waited for
+Cassandra. Counting the points needs small time windows while Cassandra is
+this busy: one count over the whole run timed out.
 
-The 280,000 points/s gate needs a Cassandra cluster sized for it (at least
-3 nodes with 8 GB heaps on their own disks, see
-[Scale to N nodes](../../install/scale/)); it is planned again on such
-hardware.
+The first run of this gate found a bug: after five timeouts in a row from a
+Cassandra that still answered its health check, KairoX set a batch aside in
+its dead-letter directory as if Cassandra had rejected it. 28,714 of
+504,000,000 points (0.006%) went there; they were kept on disk, not lost,
+but not stored either. A timeout or "overloaded" now only delays a batch
+(bug 6 below); the second run above set nothing aside.
+
+The same gate at 150,000 points/s on a single Cassandra node with a 2 GB
+heap (the first setup) also stored every point, but that Cassandra ran out
+of memory at 280,000 points/s.
 
 ## Bugs found and fixed
 
@@ -96,11 +108,19 @@ hardware.
 4. **Queries during a Cassandra outage answered 500** ("error") instead of
    503 ("retry"), also when Cassandra was only overloaded and timing out
    (found by F3 and the gate).
+5. **A full disk answered 500** to writes. When the write-ahead log cannot
+   take a write (disk full, a failed write) the answer is now 503 "retry".
+   Found when a runaway container log filled two test machines' system
+   disks during the gate.
+6. **An overloaded Cassandra sent batches to the dead-letter directory**
+   (found by the gate, see above). Only a batch Cassandra rejects is set
+   aside now; a new test checks that timeouts never are.
 
 ## Limits of this test
 
-- One Cassandra node: these tests are about KairoX. Cassandra's own
-  replication (RF 3, a node down) is standard Cassandra behaviour; see
+- The failure tests (F1–F4, T1–T8) ran with one Cassandra node: they are
+  about KairoX. The gate ran on a 3-node Cassandra with replication factor 3;
+  a Cassandra node going down is standard Cassandra behaviour, see
   [Scale to N nodes](../../install/scale/) for the layouts.
 - Small virtual machines that share a host; absolute latencies on real
   hardware will differ.

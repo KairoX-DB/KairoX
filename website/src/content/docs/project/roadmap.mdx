@@ -20,7 +20,7 @@ Live status is tracked in GitHub
 | 0 | Foundations | <span class="kx-ok">Done</span> | Golden harness green on the prototype's features |
 | 1 | Compatible core | <span class="kx-ok">Done</span> | An existing KairosDB client and dashboard work unchanged |
 | 2 | Full parity | <span class="kx-ok">Done</span> (in review) | All KairosDB 1.3 golden tests pass |
-| 3 | Scale-out | <span class="kx-wip">In progress</span> | 280,000 points/s with one node down |
+| 3 | Scale-out | <span class="kx-ok">Done</span> | 280,000 points/s with one node down |
 | 4 | Hardening | <span class="kx-plan">Planned</span> | Security review and compliance checklist |
 
 ## What has been achieved
@@ -69,9 +69,7 @@ In review as [pull request 22](https://github.com/bisudw/KairoX/pull/22).
   originals, annotations, `twa`, `interpolate`, `at_time`,
   `duration_in_state`, string, boolean and state values
 
-## What is under way
-
-### Phase 3: Scale-out <Badge text="In progress" variant="caution" />
+### Phase 3: Scale-out <Badge text="Done" variant="success" />
 
 **Goal:** a billion points per hour across a cluster.
 
@@ -91,13 +89,15 @@ In review as [pull request 22](https://github.com/bisudw/KairoX/pull/22).
 | Cassandra topology page with scaling advice, and compressing stored data | Built |
 | Multi-server tests: join and leave, failover, rebalancing, leader handoff, gossip with 4 servers on 3 machines | Done, all pass ([report](../test-report/)) |
 | Failure tests: a server cut off, a server killed, Cassandra down, everything down | Done, no accepted point lost |
-| Load test at 1 billion points per hour | Needs a Cassandra cluster; the test machines hold one small Cassandra node |
+| Gate: 1 billion points per hour (280,000 points/s) with one server down | Done: 504,000,000 points in 30 min, all stored ([report](../test-report/)) |
 
 "Built" means the feature works and passes its automated tests, including
 tests with several nodes in one process. The phase is done only after the
 multi-server tests and the gate pass on real servers.
 
 **Gate:** sustains 280,000 points per second with one node down.
+
+## What comes next
 
 ### Phase 4: Hardening
 
