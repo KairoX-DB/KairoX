@@ -64,6 +64,14 @@ export default defineConfig({
           ],
         },
         {
+          label: 'Industrial features',
+          items: [
+            { label: 'Historian features', slug: 'guides/historian' },
+            { label: 'ISA-95 asset hierarchy', slug: 'guides/assets' },
+            { label: 'Compression', slug: 'guides/compression' },
+          ],
+        },
+        {
           label: 'API',
           items: [
             { label: 'REST overview', slug: 'api/overview' },
@@ -103,6 +111,7 @@ export default defineConfig({
             { label: 'Storage', slug: 'architecture/storage' },
             { label: 'Scaling and clusters', slug: 'architecture/scaling' },
             { label: 'Run a cluster', slug: 'install/cluster' },
+            { label: 'Scale to N nodes', slug: 'install/scale' },
             { label: 'Kafka tier', slug: 'architecture/kafka' },
             { label: 'Design decisions', slug: 'architecture/decisions' },
           ],
@@ -112,6 +121,7 @@ export default defineConfig({
           items: [
             { label: 'Roadmap', slug: 'project/roadmap' },
             { label: 'Feature status', slug: 'project/features' },
+            { label: 'Cluster test report', slug: 'project/test-report' },
             { label: 'Downloads', slug: 'project/downloads' },
             { label: 'Releases and versioning', slug: 'project/releases' },
             { label: 'Contributing', slug: 'project/contributing' },

@@ -317,9 +317,11 @@ def t8(env: Env):
 
 
 def t13(env: Env):
-    """Gate: 280k points/s for 30 min, one node killed at minute 10."""
-    procs = loadgen(env, env.nodes[:-1], "gate", 280_000, 1800)
-    time.sleep(600)
+    """Gate: 280k points/s for 30 min, one node killed a third of the way in.
+    KX_GATE_SECS shortens it on small test machines."""
+    secs = int(os.environ.get("KX_GATE_SECS", "1800"))
+    procs = loadgen(env, env.nodes[:-1], "gate", 280_000, secs, verify_wait=900)
+    time.sleep(secs // 3)
     stop(env, env.nodes[-1], "KILL")
     res = finish(procs)
     start(env, env.nodes[-1])

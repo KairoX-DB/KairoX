@@ -5,7 +5,7 @@ import BenchmarkSlides from '../components/BenchmarkSlides.astro';
 const base = import.meta.env.BASE_URL.replace(/\/$/, '');
 const url = (p: string) => `${base}${p}`;
 
-const features = [
+const features: { title: string; body: string; icon: string; href?: string }[] = [
   {
     title: 'Drop-in for KairosDB 1.3',
     body: 'Same REST endpoints and query JSON. Bucketing and aggregator output are checked against a real KairosDB 1.3.0 by recorded golden tests.',
@@ -18,7 +18,7 @@ const features = [
   },
   {
     title: 'Secure by default',
-    body: 'A mandatory admin password, API keys, three access modes, HTTPS and TLS to Cassandra. Per-metric ACLs and an audit log come next.',
+    body: 'A mandatory admin password, users, groups and API keys, per-metric access rules, an audit log, HTTPS and TLS to Cassandra and between servers.',
     icon: 'M12 3 5 6v6c0 4.4 3 7.8 7 9 4-1.2 7-4.6 7-9V6l-7-3Z',
   },
   {
@@ -27,13 +27,32 @@ const features = [
     icon: 'M4 6c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3Zm0 0v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3',
   },
   {
+    title: 'An industrial historian',
+    body: 'Good, uncertain and bad quality on every value, source and server timestamps, states and text, audited corrections, and time-weighted, interpolated and time-in-state aggregates.',
+    icon: 'M3 17l5-6 4 4 4-7 5 9M3 21h18',
+    href: '/guides/historian/',
+  },
+  {
+    title: 'ISA-95 asset model',
+    body: 'Model the plant from enterprise to control module, bind each piece of equipment to its series, and browse the latest values by line, area or site.',
+    icon: 'M12 3v4M12 7H6v4M12 7h6v4M6 11v4h-2M6 15h2M18 11v4',
+    href: '/guides/assets/',
+  },
+  {
+    title: 'Deadband and swinging door',
+    body: 'Store the shape of a signal, not every sample, within the error band you set per metric. Try a rule on stored data first, then compress existing data too.',
+    icon: 'M3 12h4l3-7 4 14 3-7h4',
+    href: '/guides/compression/',
+  },
+  {
     title: 'A modern web UI',
     body: 'Query explorer with tag filters, group by, an aggregator chain and fast charts. Setup, login and API key pages ship in the same binary.',
     icon: 'M3 5h18v12H3zM8 21h8M12 17v4',
   },
   {
     title: 'Built to scale out',
-    body: 'Planned: ingest, query and coordinator roles, gossip discovery, 4,096 virtual shards and separate read and write datacenters, sized for a billion points an hour.',
+    body: 'Ingest, query and coordinator roles, gossip discovery, 4,096 virtual shards and separate read and write datacenters. Tested on real servers: a server lost, Cassandra down, everything down, no point lost.',
+    href: '/project/test-report/',
     icon: 'M6 6h4v4H6zM14 6h4v4h-4zM6 14h4v4H6zM14 14h4v4h-4z',
   },
 ];
@@ -65,7 +84,7 @@ const phases = [
     name: 'Scale-out',
     state: 'now',
     label: 'In progress',
-    text: 'Cluster, sharding, gossip, read/write split, cluster UI, assets and compression are built. Next: Helm, Kafka, multi-server tests, 1 billion points per hour.',
+    text: 'Cluster, sharding, gossip, read/write split, cluster and storage UI, ISA-95 assets, compression, Helm and Kafka are built, and failure-tested on real servers.',
   },
   {
     n: '4',
@@ -179,6 +198,7 @@ const phases = [
               </svg>
               <h3>{f.title}</h3>
               <p>{f.body}</p>
+              {f.href && <a class="card-link" href={url(f.href)}>How to use it →</a>}
             </article>
           ))
         }
