@@ -104,10 +104,10 @@ def config(env: Env, n: dict, role="all", secret=None, tls=True) -> str:
     home = f"/home/{env.user}/{d(n)}"
     t = f"""[node]
 role = "{role}"
-data_dir = "{home}/data"
+data_dir = "{data_dir(env, n)}"
 [http]
 listen = "0.0.0.0:{http_port(n)}"
-[storage]
+{ui_line(env)}[storage]
 backend = "cassandra"
 [storage.cassandra]
 contact_points = {json.dumps(contacts(env))}
@@ -144,13 +144,33 @@ def replication(env: Env) -> str:
     return "" if not r else "replication = { " + ", ".join(f"{k} = {v}" for k, v in r.items()) + " }\n"
 
 
+def ui_line(env: Env) -> str:
+    """Optional `ui_dir` in the server file: serve the web UI from there."""
+    u = env.cfg.get("ui_dir")
+    return f'ui_dir = "{u}"\n' if u else ""
+
+
+def log_path(env: Env, n: dict) -> str:
+    """The server's log: next to its data on `data_root` when that is set."""
+    root = env.cfg.get("data_root")
+    return f"{root}/{d(n)}.log" if root else f"~/{d(n)}/kairox.log"
+
+
+def data_dir(env: Env, n: dict) -> str:
+    """`data_root` in the server file (e.g. "/mnt/ssd/kx") keeps the
+    write-ahead log off a small root disk; default next to the config."""
+    root = env.cfg.get("data_root")
+    return f"{root}/{d(n)}" if root else f"/home/{env.user}/{d(n)}/data"
+
+
 def write_config(env: Env, n: dict, **kw):
     text = config(env, n, **kw).replace("'", "'\\''")
+    env.ssh(n["host"], f"sudo mkdir -p {data_dir(env, n)} && sudo chown {env.user} {data_dir(env, n)} $(dirname {data_dir(env, n)})")
     env.ssh(n["host"], f"mkdir -p ~/{d(n)}/data && printf '%s' '{text}' > ~/{d(n)}/kairox.toml && chmod 600 ~/{d(n)}/kairox.toml")
 
 
 def start(env: Env, n: dict):
-    env.ssh(n["host"], f"cd ~/{d(n)} && (nohup ~/{DIR}/kairox --config /home/{env.user}/{d(n)}/kairox.toml >> kairox.log 2>&1 &) ; sleep 0.5")
+    env.ssh(n["host"], f"cd ~/{d(n)} && (nohup ~/{DIR}/kairox --config /home/{env.user}/{d(n)}/kairox.toml >> {log_path(env, n)} 2>&1 &) ; sleep 0.5")
 
 
 def stop(env: Env, n: dict, signal="TERM"):
@@ -529,8 +549,9 @@ def setup(env: Env):
                                check=True)
                 subprocess.run(scp + [os.path.join(tmp, "kairox"), os.path.join(tmp, "tls"),
                                       f"{env.user}@{n['host']}:{DIR}/"], check=True)
+            env.ssh(n["host"], f"chmod +x ~/{DIR}/kairox")  # scp from Windows drops the mode
         write_config(env, n)
-    first_log = f"~/{d(env.nodes[0])}/kairox.log"
+    first_log = log_path(env, env.nodes[0])
     seen = int(env.ssh(env.first, f"cat {first_log} 2>/dev/null | wc -l", check=False).strip() or 0)
     start(env, env.nodes[0])
     # Only this start's lines: an old token in the log would be refused. Creating
