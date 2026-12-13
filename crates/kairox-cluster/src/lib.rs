@@ -308,4 +308,8 @@ pub struct Member {
     /// Shards it owns now.
     pub shards: usize,
     pub stats: NodeStats,
+    /// Its clock minus this node's clock, in ms, measured on direct gossip
+    /// exchanges (0 for this node; none until measured).
+    #[serde(default)]
+    pub clock_offset_ms: Option<i64>,
 }

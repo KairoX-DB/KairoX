@@ -40,6 +40,11 @@ message GossipRequest {
 
 message GossipReply {
   repeated MemberState members = 1;
+  // The answering node's clock, ms since the epoch, read just before the
+  // reply is sent; the caller compares it with its own to see clock skew.
+  int64 now_ms = 2;
+  // The answering node's id.
+  string id = 3;
 }
 
 message ForwardRequest {

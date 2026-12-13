@@ -1745,6 +1745,14 @@ pre {
   font-weight: 400;
   color: var(--kx-muted);
 }
+.kx-side-group {
+  margin: 14px 12px 4px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--kx-muted);
+}
 .kx-side-note {
   margin-top: auto;
   padding: 12px;
@@ -2220,5 +2228,137 @@ pre {
   }
   .kx-row-inputs.kx-binding-inputs {
     grid-template-columns: 1fr 1fr;
+  }
+}
+
+/* Cluster: Add a server stepper and Join a cluster. */
+.kx-steps {
+  display: flex;
+  gap: 18px;
+  flex-wrap: wrap;
+}
+.kx-step {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--kx-muted);
+  font-weight: 500;
+}
+.kx-step.now {
+  color: var(--kx-text);
+}
+.kx-step-dot {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  background: var(--kx-chip);
+  border: 1px solid var(--kx-line);
+}
+.kx-step.now .kx-step-dot {
+  background: var(--kx-s1);
+  border-color: var(--kx-s1);
+  color: #fff;
+}
+.kx-step.done .kx-step-dot {
+  background: var(--kx-ok);
+  border-color: var(--kx-ok);
+  color: #10301f;
+}
+.kx-join-card {
+  min-height: 0;
+  flex: 1;
+}
+.kx-join-body {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+.kx-join-key {
+  font-size: 44px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  color: var(--kx-text);
+  padding: 10px 0;
+  user-select: all;
+}
+.kx-join-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow-y: auto;
+  min-height: 72px;
+  max-height: 260px;
+}
+.kx-join-item,
+.kx-role {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--kx-line);
+  background: var(--kx-chip);
+  color: var(--kx-text);
+  text-align: left;
+}
+.kx-join-item:hover,
+.kx-role:hover:not(:disabled) {
+  background: var(--kx-hover);
+}
+.kx-join-item.active,
+.kx-role.active {
+  border-color: var(--kx-s1);
+  background: var(--kx-active);
+}
+.kx-role-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 10px;
+}
+.kx-role {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+.kx-role:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.kx-check {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 5px 0;
+  color: var(--kx-muted);
+}
+.kx-check.ok {
+  color: var(--kx-text);
+}
+.kx-check.ok svg {
+  color: var(--kx-ok);
+}
+.kx-join-wait {
+  display: flex;
+  gap: 16px;
+  align-items: flex-start;
+  margin-bottom: 18px;
+}
+.kx-join-choices {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 16px;
+  align-content: start;
+}
+.kx-spin {
+  animation: kxSpin 1s linear infinite;
+}
+@keyframes kxSpin {
+  to {
+    transform: rotate(360deg);
   }
 }

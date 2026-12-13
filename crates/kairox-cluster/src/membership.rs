@@ -20,7 +20,8 @@ const FANOUT: usize = 3;
 /// F1: 10 s stalls at p99 with the old 10 s limit).
 const FORWARD_TIMEOUT: Duration = Duration::from_secs(2);
 
-fn now_ms() -> i64 {
+/// Wall-clock time, ms since the epoch.
+pub(crate) fn now_ms() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
 }
 
@@ -66,7 +67,7 @@ pub struct ClusterCounters {
 pub struct Cluster {
     pub(crate) cfg: ClusterConfig,
     discovery: Discovery,
-    id: String,
+    pub(crate) id: String,
     role: NodeRole,
     generation: i64,
     http: String,
@@ -84,6 +85,8 @@ pub struct Cluster {
     stats_source: OnceLock<StatsSource>,
     /// Addresses found by mDNS, used as extra seeds.
     pub(crate) found: Mutex<HashSet<String>>,
+    /// Clock offset of peers, measured on each direct gossip exchange.
+    clocks: Mutex<HashMap<String, Clock>>,
     pub counters: ClusterCounters,
     stop: watch::Sender<bool>,
 }
@@ -132,6 +135,7 @@ impl Cluster {
             writer: OnceLock::new(),
             stats_source: OnceLock::new(),
             found: Mutex::new(HashSet::new()),
+            clocks: Mutex::new(HashMap::new()),
             counters: ClusterCounters::default(),
             stop,
             cfg,
@@ -298,6 +302,26 @@ impl Cluster {
         self.routing.read().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
+    /// Remember a peer's clock: its time, against the middle of the round
+    /// trip on this node's clock (the NTP estimate). A slow round trip
+    /// makes a poor estimate, so it replaces a good one only when that is old.
+    fn note_clock(&self, id: &str, sent: i64, back: i64, remote: i64) {
+        let rtt = (back - sent).max(0);
+        let offset = remote - (sent + back) / 2;
+        let mut c = self.clocks.lock().unwrap_or_else(|e| e.into_inner());
+        let keep = c.get(id).is_some_and(|o| o.rtt_ms < rtt && o.at.elapsed() < Duration::from_secs(60));
+        if !keep {
+            c.insert(id.to_string(), Clock { offset_ms: offset, rtt_ms: rtt, at: Instant::now() });
+        }
+    }
+
+    /// Measured clock offset of a peer (its clock minus this node's), when
+    /// measured in the last 5 minutes.
+    pub fn clock_offset(&self, id: &str) -> Option<i64> {
+        let c = self.clocks.lock().unwrap_or_else(|e| e.into_inner());
+        c.get(id).filter(|o| o.at.elapsed() < Duration::from_secs(300)).map(|o| o.offset_ms)
+    }
+
     /// Every member this node knows, this node first.
     pub fn members(&self) -> Vec<Member> {
         let routing = self.routing();
@@ -305,12 +329,15 @@ impl Cluster {
             routing.map.nodes().iter().map(String::as_str).zip(routing.map.counts()).collect();
         let me = self.self_state();
         let mut out = vec![member(&me, true, 0, counts.get(self.id.as_str()).copied().unwrap_or(0))];
+        out[0].clock_offset_ms = Some(0);
         let t = self.table.lock().unwrap_or_else(|e| e.into_inner());
         let mut others: Vec<Member> = t
             .values()
             .map(|e| {
                 let shards = counts.get(e.state.id.as_str()).copied().unwrap_or(0);
-                member(&e.state, self.is_alive(e), e.changed.elapsed().as_millis() as u64, shards)
+                let mut m = member(&e.state, self.is_alive(e), e.changed.elapsed().as_millis() as u64, shards);
+                m.clock_offset_ms = self.clock_offset(&e.state.id);
+                m
             })
             .collect();
         others.sort_by(|a, b| (!a.alive, &a.id).cmp(&(!b.alive, &b.id)));
@@ -338,14 +365,18 @@ impl Cluster {
             let calls = targets.iter().map(|addr| {
                 let me = me.clone();
                 async move {
+                    let sent = now_ms();
                     let r = tokio::time::timeout(wait, this.peers.gossip(addr, &this.cfg.cluster_id, me)).await;
-                    (addr, r)
+                    (addr, sent, now_ms(), r)
                 }
             });
-            for (addr, r) in futures::future::join_all(calls).await {
+            for (addr, sent, back, r) in futures::future::join_all(calls).await {
                 match r {
-                    Ok(Ok(states)) => {
-                        self.merge(states);
+                    Ok(Ok(reply)) => {
+                        if !reply.id.is_empty() && reply.now_ms > 0 {
+                            self.note_clock(&reply.id, sent, back, reply.now_ms);
+                        }
+                        self.merge(reply.members);
                     }
                     Ok(Err(e)) => {
                         self.counters.gossip_errors.fetch_add(1, Relaxed);
@@ -544,7 +575,14 @@ fn member(s: &MemberState, alive: bool, last_seen_ms: u64, shards: usize) -> Mem
         last_seen_ms,
         shards,
         stats: serde_json::from_str(&s.stats).unwrap_or_default(),
+        clock_offset_ms: None,
     }
+}
+
+struct Clock {
+    offset_ms: i64,
+    rtt_ms: i64,
+    at: Instant,
 }
 
 fn hostname() -> Option<String> {

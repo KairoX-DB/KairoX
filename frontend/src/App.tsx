@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import { Route, Routes } from 'react-router'
 import {
+  IconAdjustments,
   IconAdjustmentsHorizontal,
   IconBinaryTree2,
   IconCalendarRepeat,
@@ -25,11 +26,13 @@ import {
   IconShieldCheck,
   IconStack2,
   IconTransferIn,
+  IconRefresh,
 } from '@tabler/icons-react'
 import Layout from './components/Layout.tsx'
 import { AssetTreePage, BindingsPage, CompressionPage, LevelsPage, PreviewPage } from './pages/Assets.tsx'
 import SectionLayout, { type SectionItem } from './components/SectionLayout.tsx'
-import { ClusterNodes, ClusterOverview, ClusterShards, ClusterStorage } from './pages/Cluster.tsx'
+import { AddServerPage, JoinClusterPage } from './pages/ClusterJoin.tsx'
+import { ClusterNodes, ClusterOverview, ClusterSettings, ClusterShards, ClusterStorage, ClusterSync } from './pages/Cluster.tsx'
 import { BackupPage, ExportPage, ImportPage, JobsPage, KairosDbPage, SchedulesPage } from './pages/Jobs.tsx'
 import Monitor from './pages/Monitor.tsx'
 import NotFound from './pages/NotFound.tsx'
@@ -83,8 +86,11 @@ const SECURITY: SectionItem[] = [
 const CLUSTER: SectionItem[] = [
   { to: '', label: 'Overview', icon: IconLayoutDashboard },
   { to: 'nodes', label: 'Servers', icon: IconServer2 },
-  { to: 'shards', label: 'Shards', icon: IconGridDots },
-  { to: 'storage', label: 'Storage', icon: IconDatabase },
+  { to: 'sync', label: 'Sync', icon: IconRefresh },
+  { to: 'add', label: 'Add a server', icon: IconPlus, adminOnly: true },
+  { to: 'shards', label: 'Shards', icon: IconGridDots, group: 'Advanced' },
+  { to: 'storage', label: 'Storage', icon: IconDatabase, group: 'Advanced' },
+  { to: 'settings', label: 'Settings', icon: IconAdjustments, group: 'Advanced', adminOnly: true },
 ]
 
 const Scroll = ({ children }: { children: ReactNode }) => <div className="kx-page-scroll">{children}</div>
@@ -119,6 +125,10 @@ export default function App() {
           <Route path="nodes" element={<ClusterNodes />} />
           <Route path="shards" element={<ClusterShards />} />
           <Route path="storage" element={<ClusterStorage />} />
+          <Route path="sync" element={<ClusterSync />} />
+          <Route path="settings" element={<ClusterSettings />} />
+          <Route path="add" element={<AddServerPage />} />
+          <Route path="join" element={<JoinClusterPage />} />
         </Route>
         <Route path="monitor" element={<Scroll><Monitor /></Scroll>} />
         <Route path="security" element={<SectionLayout title="Security" base="/security" items={SECURITY} />}>

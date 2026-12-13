@@ -480,8 +480,13 @@ async fn main() -> ExitCode {
         c.start();
     }
     tracing::info!(data_dir = %cfg.node.data_dir.display(), "ready");
+    let restart = api.clone();
     tokio::spawn(async move {
-        shutdown_signal().await;
+        tokio::select! {
+            _ = shutdown_signal() => {}
+            // Joined a cluster from the web UI: start again with the new settings.
+            _ = restart.restart_wanted() => tracing::info!("restarting with the new settings"),
+        }
         // Leave first, so the others move this node's shards at once.
         if let Some(c) = &cluster {
             c.leave().await;
@@ -507,7 +512,26 @@ async fn main() -> ExitCode {
             Err(e) => tracing::warn!("write-ahead log not fully drained, kept for the next start: {e}"),
         }
     }
+    if ok && api.restart_requested() {
+        restart_process();
+    }
     if ok { ExitCode::SUCCESS } else { ExitCode::FAILURE }
+}
+
+/// Start this program again in this process, with the same arguments, so a
+/// supervisor (systemd, Docker, a script) sees the same process. Only
+/// returns when that fails; the caller then exits and the supervisor restarts it.
+fn restart_process() {
+    let Ok(exe) = std::env::current_exe() else { return };
+    let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        let e = std::process::Command::new(&exe).args(&args).exec();
+        tracing::error!("restart failed: {e}; exiting so the service manager starts KairoX again");
+    }
+    #[cfg(not(unix))]
+    let _ = (exe, args);
 }
 
 /// Put the Kafka tier in front of the store (ADR 0015). Consumers write into

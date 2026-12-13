@@ -78,18 +78,13 @@ impl Peers {
         r
     }
 
-    pub async fn gossip(
-        &self,
-        addr: &str,
-        cluster_id: &str,
-        members: Vec<MemberState>,
-    ) -> Result<Vec<MemberState>, String> {
+    pub async fn gossip(&self, addr: &str, cluster_id: &str, members: Vec<MemberState>) -> Result<GossipReply, String> {
         let mut c = self.client(addr)?;
         let r = c
             .gossip(self.request(GossipRequest { cluster_id: cluster_id.to_string(), members }))
             .await
             .map_err(|s| status_text(&s))?;
-        Ok(r.into_inner().members)
+        Ok(r.into_inner())
     }
 
     pub async fn forward(&self, addr: &str, from: &str, batches: &[WriteBatch]) -> Result<u64, String> {
@@ -134,7 +129,8 @@ impl ClusterApi for Service {
             )));
         }
         self.cluster.merge(r.members);
-        Ok(Response::new(GossipReply { members: self.cluster.snapshot() }))
+        let members = self.cluster.snapshot();
+        Ok(Response::new(GossipReply { members, now_ms: crate::membership::now_ms(), id: self.cluster.id.clone() }))
     }
 
     async fn forward(&self, req: Request<ForwardRequest>) -> Result<Response<ForwardReply>, Status> {
