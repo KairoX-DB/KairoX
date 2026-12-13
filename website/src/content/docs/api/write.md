@@ -45,8 +45,54 @@ The body is an array of metric objects, or a single metric object.
 | timestamps | Milliseconds since the Unix epoch (a JSON integer) |
 | values | Integers are stored as longs, other numbers as doubles. NaN and infinities are rejected. `true` and `false` are booleans; other strings are text (see below) |
 
-A series is the metric name plus its full set of tags. Writing the same
-series and timestamp again overwrites the value.
+## Series identity and duplicates
+
+A **series** is the metric name plus its **full set of tags**. Two writes
+belong to the same series only when the name and every tag name and value
+are equal; the order of the tags in the JSON does not matter. A point is
+stored under its series and timestamp, so:
+
+| You write | What KairoX stores |
+|---|---|
+| The same series and timestamp again, with a new value | One point: the later write **replaces** the value. No history is kept (use [corrections](#corrections-that-keep-originals) to keep the original) |
+| The same metric and timestamp with a **different tag set** (3 tags, then only 1 of them) | **Two** points in two series. Neither replaces the other |
+| The same series and timestamp twice in **one** request | One point; which of the two values is kept is not defined. Send each timestamp once per series |
+| A metric with no tags | Refused with `400` (`tags count must be greater than or equal to 1`), as in KairosDB 1.x |
+
+KairosDB 1.3 behaves the same way in all four cases; its documentation just
+does not say so.
+
+### Example
+
+These two writes both go to `flow` at the same timestamp:
+
+```json
+[{ "name": "flow", "tags": { "site": "p1", "line": "a", "unit": "m3" }, "datapoints": [[1767312000000, 5]] }]
+```
+
+```json
+[{ "name": "flow", "tags": { "site": "p1" }, "datapoints": [[1767312000000, 7]] }]
+```
+
+They are two series, `{site=p1, line=a, unit=m3}` and `{site=p1}`, so both
+values are kept. A query without tag filters merges every series of the
+metric into one result, so it returns **both** points at the same
+timestamp, and aggregators work on both:
+
+| Query | Result at 1767312000000 |
+|---|---|
+| `{"name": "flow"}` | `[1767312000000, 5], [1767312000000, 7]` (and the result's `tags` list every value seen: `site=p1`, `line=a`, `unit=m3`) |
+| `{"name": "flow", "tags": {"line": ["a"]}}` | `[1767312000000, 5]` only |
+| `{"name": "flow", "aggregators": [{"name": "sum", "sampling": {"value": 1, "unit": "seconds"}}]}` | `[1767312000000, 12.0]` |
+| `{"name": "flow", "group_by": [{"name": "tag", "tags": ["line", "unit"]}]}` | Two results: 5 in group `{line: a, unit: m3}`, 7 in the group of series without those tags |
+
+So when a device sometimes sends fewer tags, its points land in a second
+series and are added into sums and averages. Keep the tag set of a source
+fixed, or filter by a tag that every write carries.
+
+The group of series that lack a `group_by` tag is reported as `"group": {}`
+in KairoX; KairosDB reports the missing tags as empty strings
+(`{"line": "", "unit": ""}`).
 
 ## Source and server timestamps
 
@@ -128,7 +174,7 @@ Queries return each value with its type. Numeric aggregators count
 booleans as 0 and 1 (so `avg` of a boolean is the fraction of points that
 were true) and skip text; `count`, `first`, `last`, `gaps`, `trim`,
 `save_as`, `at_time` and `duration_in_state` take text as it is. See
-[historian aggregates](/reference/aggregators/#historian-aggregates-kairox)
+[historian aggregates](../../reference/aggregators/historian/)
 for time spent in a state. The Explorer plots booleans as 0 and 1 and
 states as steps.
 

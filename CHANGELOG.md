@@ -17,6 +17,10 @@ All notable changes to KairoX are recorded here. The format follows
 
 ### Added
 
+- Docs: the aggregator reference has a worked example for every aggregator
+  (query, sample input and the result from a real server, checked against
+  KairosDB 1.3.0), and Writing data explains series identity and duplicate
+  points.
 - One-step Linux install: each release has `kairox-<version>-linux-<arch>.zip`
   with the KairoX image, a Compose file and `install.sh`, which installs
   Docker when missing, starts KairoX with Cassandra 5.0, waits until both are
