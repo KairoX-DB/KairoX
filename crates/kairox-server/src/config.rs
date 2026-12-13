@@ -206,6 +206,9 @@ pub struct WalSettings {
     pub sync: SyncMode,
     /// Cap on points/s replayed into Cassandra (0 = no cap).
     pub replay_points_per_sec: u64,
+    /// Unflushed points kept in memory so queries see them (0 = none).
+    /// Default 1,000,000.
+    pub tail_max_points: u64,
 }
 
 impl Default for WalSettings {
@@ -216,6 +219,7 @@ impl Default for WalSettings {
             segment_bytes: 64 << 20,
             sync: SyncMode::Fsync,
             replay_points_per_sec: 0,
+            tail_max_points: kairox_storage::buffered::DEFAULT_TAIL_POINTS as u64,
         }
     }
 }
@@ -705,6 +709,13 @@ pub fn registry() -> Registry {
                 .default(0)
                 .unit("points/s")
                 .help("Limit on how fast saved data is sent to Cassandra after an outage, to spare a recovering cluster. 0 means no limit."),
+        )
+        .add(
+            Setting::int("wal.tail_max_points", "Unsaved points in queries", 0, 100_000_000)
+                .default(kairox_storage::buffered::DEFAULT_TAIL_POINTS as i64)
+                .advanced()
+                .unit("points")
+                .help("Points not yet in Cassandra are kept in memory (about 100 bytes each) so queries show them at once. Beyond this many, the oldest show up once Cassandra has them. 0 turns this off."),
         )
         .add(Setting::int("wal.segment_bytes", "Segment size", 1 << 20, 1 << 30).default(64_i64 << 20).advanced().unit("bytes").help("Size of each log file."))
         .add(Setting::path("wal.dir", "Log folder").optional().advanced().default_text("<data folder>/wal").help("Where the log is kept. Must be a local disk."));

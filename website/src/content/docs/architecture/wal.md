@@ -28,6 +28,17 @@ loss.
 A background flusher tails the WAL and writes to the backend in batches of up
 to 20,000 points.
 
+## Queries see unflushed points
+
+Records not yet in Cassandra stay decoded in memory (up to
+`tail_max_points`, 1,000,000 by default, about 100 bytes each). Every query
+merges them with what Cassandra returns, the log winning for the same series
+and timestamp, so a point is visible as soon as its write is acknowledged,
+also while Cassandra is behind or its write datacenter is down. Past the
+limit the oldest records leave memory first and appear once flushed
+(`kairox_wal_tail_complete` is 0 meanwhile). In a cluster only the answering
+server's own log is merged.
+
 ## When Cassandra is down
 
 1. Writes fail, and a **circuit breaker** backs off (up to 10 seconds between

@@ -15,10 +15,12 @@
 //! Each file holds the raw log records (`u32` length + payload, the WAL
 //! codec), for inspection or replay.
 //!
-//! Reads go straight to the backend, so points still in the log are not
-//! visible yet (normally a few milliseconds; longer while the backend is
-//! down). Deletes first wait until the log is flushed so a buffered write
-//! cannot bring deleted data back.
+//! Reads merge the backend's answer with the records still in the log
+//! (the unflushed tail, kept decoded in memory up to
+//! [`BufferConfig::tail_max_points`]), so a point is visible as soon as its
+//! write is acknowledged, also while the backend is behind. Deletes first
+//! wait until the log is flushed so a buffered write cannot bring deleted
+//! data back.
 //!
 //! With [`BufferedStore::start_replication`] a second task tails the log
 //! and copies every record to one other node ([`ReplicaSink`], ADR 0018).
@@ -41,6 +43,116 @@ use tokio::task::JoinHandle;
 /// healthy, before a batch is moved to the dead-letter directory.
 pub const POISON_ATTEMPTS: u32 = 5;
 
+/// Default of [`BufferConfig::tail_max_points`].
+pub const DEFAULT_TAIL_POINTS: usize = 1_000_000;
+
+/// The log is read into memory at start only up to this size; a bigger
+/// backlog shows up in queries as it is flushed.
+const TAIL_LOAD_MAX_BYTES: u64 = 256 << 20;
+
+/// Unflushed records, decoded, for queries.
+#[derive(Default)]
+struct Tail {
+    records: std::collections::BTreeMap<u64, Arc<Vec<WriteBatch>>>,
+    points: usize,
+    /// Some unflushed records are not in memory (over the limit, or not
+    /// loaded at start) until the flusher passes this LSN.
+    missing_until: u64,
+}
+
+impl Tail {
+    fn insert(&mut self, lsn: u64, batches: Arc<Vec<WriteBatch>>, max: usize) {
+        if max == 0 {
+            self.missing_until = self.missing_until.max(lsn);
+            return;
+        }
+        self.points += batches.iter().map(|b| b.points.len()).sum::<usize>();
+        self.records.insert(lsn, batches);
+        while self.points > max {
+            let Some((l, b)) = self.records.pop_first() else { break };
+            self.points -= b.iter().map(|b| b.points.len()).sum::<usize>();
+            self.missing_until = self.missing_until.max(l);
+        }
+    }
+
+    /// Everything up to `lsn` is in the backend now.
+    fn flushed(&mut self, lsn: u64) {
+        while let Some(e) = self.records.first_entry() {
+            if *e.key() > lsn {
+                break;
+            }
+            let b = e.remove();
+            self.points -= b.iter().map(|b| b.points.len()).sum::<usize>();
+        }
+    }
+
+    fn snapshot(&self) -> Vec<Arc<Vec<WriteBatch>>> {
+        self.records.values().cloned().collect()
+    }
+}
+
+/// Points of `metric` in the tail, per series, in time order; a later
+/// record wins for the same timestamp.
+fn tail_series(
+    tail: &[Arc<Vec<WriteBatch>>],
+    metric: &str,
+    start: Timestamp,
+    end: Timestamp,
+    filter: &TagFilter,
+) -> std::collections::BTreeMap<Tags, std::collections::BTreeMap<Timestamp, kairox_core::Point>> {
+    let mut out: std::collections::BTreeMap<Tags, std::collections::BTreeMap<Timestamp, kairox_core::Point>> =
+        Default::default();
+    for rec in tail {
+        for b in rec.iter().filter(|b| b.name == metric && filter.matches(&b.tags)) {
+            for p in b.points.iter().filter(|p| p.ts >= start && p.ts <= end) {
+                out.entry(b.tags.clone()).or_default().insert(p.ts, p.clone());
+            }
+        }
+    }
+    out.retain(|_, v| !v.is_empty());
+    out
+}
+
+/// Merge tail points into a backend answer; the tail wins for the same
+/// series and timestamp. The result is sorted by tags, points by time.
+fn merge_tail(
+    mut out: Vec<SeriesData>,
+    tail: std::collections::BTreeMap<Tags, std::collections::BTreeMap<Timestamp, kairox_core::Point>>,
+) -> Vec<SeriesData> {
+    if tail.is_empty() {
+        return out;
+    }
+    let mut by_tags: std::collections::HashMap<Tags, usize> =
+        out.iter().enumerate().map(|(i, s)| (s.tags.clone(), i)).collect();
+    for (tags, points) in tail {
+        match by_tags.get(&tags) {
+            Some(&i) => {
+                let old = std::mem::take(&mut out[i].points);
+                let mut merged = Vec::with_capacity(old.len() + points.len());
+                let mut t = points.into_values().peekable();
+                for p in old {
+                    while t.peek().is_some_and(|q| q.ts < p.ts) {
+                        merged.push(t.next().expect("peeked"));
+                    }
+                    if t.peek().is_some_and(|q| q.ts == p.ts) {
+                        merged.push(t.next().expect("peeked"));
+                    } else {
+                        merged.push(p);
+                    }
+                }
+                merged.extend(t);
+                out[i].points = merged;
+            }
+            None => {
+                by_tags.insert(tags.clone(), out.len());
+                out.push(SeriesData { tags, points: points.into_values().collect() });
+            }
+        }
+    }
+    out.sort_by(|a, b| a.tags.cmp(&b.tags));
+    out
+}
+
 #[derive(Debug, Clone)]
 pub struct BufferConfig {
     pub wal: WalConfig,
@@ -50,11 +162,20 @@ pub struct BufferConfig {
     pub replay_points_per_sec: u64,
     /// How long a delete waits for the log to drain. Default 30 s.
     pub drain_timeout: Duration,
+    /// Unflushed points kept in memory for queries (0: none). Beyond it the
+    /// oldest leave memory first and show up once flushed. Default 1,000,000.
+    pub tail_max_points: usize,
 }
 
 impl BufferConfig {
     pub fn new(wal: WalConfig) -> Self {
-        BufferConfig { wal, max_batch_points: 20_000, replay_points_per_sec: 0, drain_timeout: Duration::from_secs(30) }
+        BufferConfig {
+            wal,
+            max_batch_points: 20_000,
+            replay_points_per_sec: 0,
+            drain_timeout: Duration::from_secs(30),
+            tail_max_points: DEFAULT_TAIL_POINTS,
+        }
     }
 }
 
@@ -199,6 +320,7 @@ pub struct BufferedStore<S: Storage + 'static> {
     inner: Arc<S>,
     wal: Arc<Wal>,
     state: Arc<State>,
+    tail: Arc<Mutex<Tail>>,
     cfg: BufferConfig,
     task: JoinHandle<()>,
     replication: OnceLock<Arc<Replication>>,
@@ -221,8 +343,9 @@ impl<S: Storage + 'static> BufferedStore<S> {
             dead_letter_records: AtomicU64::new(0),
             flushed,
         });
-        let task = tokio::spawn(flusher(inner.clone(), wal.clone(), state.clone(), cfg.clone()));
-        Ok(BufferedStore { inner, wal, state, cfg, task, replication: OnceLock::new() })
+        let tail = Arc::new(Mutex::new(load_tail(&wal, cfg.tail_max_points)));
+        let task = tokio::spawn(flusher(inner.clone(), wal.clone(), state.clone(), tail.clone(), cfg.clone()));
+        Ok(BufferedStore { inner, wal, state, tail, cfg, task, replication: OnceLock::new() })
     }
 
     /// Copy every log record to the peer `sink` names (ADR 0018). Records
@@ -246,6 +369,17 @@ impl<S: Storage + 'static> BufferedStore<S> {
         }
         let t = tokio::spawn(replicator(self.wal.clone(), r.clone(), sink));
         *r.task.lock().unwrap_or_else(|e| e.into_inner()) = Some(t);
+    }
+
+    fn tail_snapshot(&self) -> Vec<Arc<Vec<WriteBatch>>> {
+        self.tail.lock().unwrap_or_else(|e| e.into_inner()).snapshot()
+    }
+
+    /// Unflushed points held in memory for queries, and whether every
+    /// unflushed record is among them.
+    pub fn tail_stats(&self) -> (usize, bool) {
+        let t = self.tail.lock().unwrap_or_else(|e| e.into_inner());
+        (t.points, t.missing_until <= *self.state.flushed.borrow())
     }
 
     /// Replication figures, when replication is on.
@@ -412,7 +546,44 @@ async fn replicator(wal: Arc<Wal>, rep: Arc<Replication>, sink: Arc<dyn ReplicaS
     }
 }
 
-async fn flusher<S: Storage + 'static>(inner: Arc<S>, wal: Arc<Wal>, state: Arc<State>, cfg: BufferConfig) {
+/// The unflushed records of a log just opened, if the backlog is small
+/// enough to read at start.
+fn load_tail(wal: &Wal, max: usize) -> Tail {
+    let mut tail = Tail::default();
+    if wal.head() <= wal.acked() {
+        return tail;
+    }
+    if max == 0 || wal.bytes() > TAIL_LOAD_MAX_BYTES {
+        tail.missing_until = wal.head();
+        return tail;
+    }
+    let mut r = wal.reader(wal.acked() + 1);
+    loop {
+        match r.read(16 << 20) {
+            Ok(recs) if !recs.is_empty() => {
+                for (lsn, rec) in recs {
+                    if let Ok(b) = codec::decode(&rec) {
+                        tail.insert(lsn, Arc::new(b), max);
+                    }
+                }
+            }
+            Ok(_) => return tail,
+            Err(e) => {
+                tracing::warn!(error = %e, "wal: could not read the unflushed tail for queries");
+                tail.missing_until = wal.head();
+                return tail;
+            }
+        }
+    }
+}
+
+async fn flusher<S: Storage + 'static>(
+    inner: Arc<S>,
+    wal: Arc<Wal>,
+    state: Arc<State>,
+    tail: Arc<Mutex<Tail>>,
+    cfg: BufferConfig,
+) {
     let mut head = wal.subscribe();
     let mut reader: Option<WalReader> = Some(wal.reader(wal.acked() + 1));
     let max_bytes = cfg.max_batch_points.saturating_mul(24).max(1 << 16);
@@ -464,7 +635,13 @@ async fn flusher<S: Storage + 'static>(inner: Arc<S>, wal: Arc<Wal>, state: Arc<
             tracing::error!(error = %e, "wal: ack failed");
         }
         state.flushed_points.fetch_add(points, Ordering::Relaxed);
-        state.flushed.send_replace(last);
+        {
+            // Under the tail lock, so a write never adds a record to the
+            // tail after it was flushed.
+            let mut t = tail.lock().unwrap_or_else(|e| e.into_inner());
+            state.flushed.send_replace(last);
+            t.flushed(last);
+        }
     }
 }
 
@@ -558,19 +735,46 @@ fn wal_error(e: std::io::Error) -> Error {
     }
 }
 
+/// `names` plus the names `f` finds in the tail, sorted, without duplicates.
+fn with_tail_names(
+    mut names: Vec<String>,
+    tail: &[Arc<Vec<WriteBatch>>],
+    f: impl Fn(&WriteBatch) -> Vec<&str>,
+) -> Vec<String> {
+    if tail.is_empty() {
+        return names;
+    }
+    let extra: std::collections::BTreeSet<&str> = tail.iter().flat_map(|r| r.iter()).flat_map(f).collect();
+    names.extend(extra.into_iter().map(str::to_string));
+    names.sort();
+    names.dedup();
+    names
+}
+
 #[async_trait]
 impl<S: Storage + 'static> SeriesIndex for BufferedStore<S> {
     async fn metric_names(&self) -> Result<Vec<String>> {
-        self.inner.metric_names().await
+        let tail = self.tail_snapshot();
+        Ok(with_tail_names(self.inner.metric_names().await?, &tail, |b| vec![b.name.as_str()]))
     }
     async fn tag_names(&self) -> Result<Vec<String>> {
-        self.inner.tag_names().await
+        let tail = self.tail_snapshot();
+        Ok(with_tail_names(self.inner.tag_names().await?, &tail, |b| b.tags.keys().map(String::as_str).collect()))
     }
     async fn tag_values(&self) -> Result<Vec<String>> {
-        self.inner.tag_values().await
+        let tail = self.tail_snapshot();
+        Ok(with_tail_names(self.inner.tag_values().await?, &tail, |b| b.tags.values().map(String::as_str).collect()))
     }
     async fn series(&self, metric: &str, filter: &TagFilter, start: Timestamp, end: Timestamp) -> Result<Vec<Tags>> {
-        self.inner.series(metric, filter, start, end).await
+        let tail = self.tail_snapshot();
+        let mut out = self.inner.series(metric, filter, start, end).await?;
+        if tail.is_empty() {
+            return Ok(out);
+        }
+        out.extend(tail_series(&tail, metric, start, end, filter).into_keys());
+        out.sort();
+        out.dedup();
+        Ok(out)
     }
 }
 
@@ -581,6 +785,12 @@ impl<S: Storage + 'static> PointStore for BufferedStore<S> {
             return Ok(());
         }
         let lsn = self.wal.append(codec::encode(&batches)).await.map_err(wal_error)?;
+        {
+            let mut t = self.tail.lock().unwrap_or_else(|e| e.into_inner());
+            if lsn > *self.state.flushed.borrow() {
+                t.insert(lsn, Arc::new(batches), self.cfg.tail_max_points);
+            }
+        }
         if let Some(r) = self.replication.get() {
             r.wait(&self.wal, lsn).await;
         }
@@ -594,7 +804,7 @@ impl<S: Storage + 'static> PointStore for BufferedStore<S> {
         end: Timestamp,
         filter: &TagFilter,
     ) -> Result<Vec<SeriesData>> {
-        self.inner.scan(metric, start, end, filter).await
+        self.scan_with(metric, start, end, filter, ScanOptions::default()).await
     }
 
     async fn scan_with(
@@ -605,7 +815,14 @@ impl<S: Storage + 'static> PointStore for BufferedStore<S> {
         filter: &TagFilter,
         opts: ScanOptions,
     ) -> Result<Vec<SeriesData>> {
-        self.inner.scan_with(metric, start, end, filter, opts).await
+        // The tail first: a record flushed while the backend is read is
+        // then in one of the two answers (or both), never in neither.
+        let tail = self.tail_snapshot();
+        let out = self.inner.scan_with(metric, start, end, filter, opts).await?;
+        if tail.is_empty() {
+            return Ok(out);
+        }
+        Ok(merge_tail(out, tail_series(&tail, metric, start, end, filter)))
     }
 
     async fn delete_range(&self, metric: &str, start: Timestamp, end: Timestamp, filter: &TagFilter) -> Result<()> {
@@ -705,6 +922,16 @@ impl<S: Storage + 'static> MetaStore for BufferedStore<S> {
                 "WAL records moved to the dead-letter directory",
                 true,
                 s.dead_letter_records,
+            ),
+        ]);
+        let (tail_points, tail_complete) = self.tail_stats();
+        v.extend([
+            m("kairox_wal_tail_points", "Unflushed points held in memory for queries", false, tail_points as u64),
+            m(
+                "kairox_wal_tail_complete",
+                "1 when queries see every unflushed point (the tail fits in memory)",
+                false,
+                u64::from(tail_complete),
             ),
         ]);
         if let Some(r) = self.replication_stats() {
@@ -901,7 +1128,8 @@ mod tests {
         }
         tokio::time::sleep(Duration::from_millis(300)).await;
         assert!(!store.stats().backend_ok);
-        assert_eq!(count(&store).await, 1, "nothing reached the backend");
+        assert_eq!(count(&backend.inner).await, 1, "nothing reached the backend");
+        assert_eq!(count(&store).await, 100, "queries see the unflushed tail");
 
         backend.up.store(true, Ordering::SeqCst);
         store.flush(Duration::from_secs(30)).await.unwrap();
@@ -1010,6 +1238,89 @@ mod tests {
         let on_c = peer.got.lock().unwrap().keys().filter(|(p, _)| p == "c").count();
         assert_eq!(on_c, 25);
         assert!(store.metrics().iter().any(|m| m.name == "kairox_wal_replication_lag_records" && m.value == 0.0));
+    }
+
+    fn pt(ts: i64, v: i64, host: &str) -> WriteBatch {
+        WriteBatch {
+            name: "m".into(),
+            tags: [("h".to_string(), host.to_string())].into(),
+            points: vec![kairox_core::Point::new(ts, Value::Long(v))],
+        }
+    }
+
+    async fn values(s: &impl Storage, filter: &TagFilter, start: i64, end: i64) -> Vec<(String, i64, i64)> {
+        let mut out = vec![];
+        for sd in s.scan("m", start, end, filter).await.unwrap() {
+            let mut last = i64::MIN;
+            for p in sd.points {
+                assert!(p.ts > last, "sorted, no duplicates");
+                last = p.ts;
+                let Value::Long(v) = p.value else { panic!() };
+                out.push((sd.tags["h"].clone(), p.ts, v));
+            }
+        }
+        out
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn queries_merge_the_unflushed_tail() {
+        let dir = tempfile::tempdir().unwrap();
+        let backend = Arc::new(Flaky { inner: MemoryStore::new(), up: AtomicBool::new(true), poison_ts: None });
+        let store = BufferedStore::open(backend.clone(), BufferConfig::new(WalConfig::new(dir.path()))).unwrap();
+        store.write(vec![pt(1, 10, "a"), pt(2, 20, "a"), pt(5, 50, "a")]).await.unwrap();
+        store.flush(Duration::from_secs(5)).await.unwrap();
+        assert_eq!(store.tail_stats(), (0, true), "flushed records leave the tail");
+
+        // Cassandra behind: new points and an overwrite wait in the log.
+        backend.up.store(false, Ordering::SeqCst);
+        store.write(vec![pt(2, 21, "a"), pt(3, 30, "a"), pt(4, 40, "b")]).await.unwrap();
+        store.write(vec![pt(3, 31, "a")]).await.unwrap();
+        store.write(vec![WriteBatch { name: "other".into(), ..pt(9, 9, "c") }]).await.unwrap();
+        let all = TagFilter::all();
+        let want = vec![
+            ("a".to_string(), 1, 10),
+            ("a".to_string(), 2, 21),
+            ("a".to_string(), 3, 31),
+            ("a".to_string(), 5, 50),
+            ("b".to_string(), 4, 40),
+        ];
+        assert_eq!(values(&store, &all, 0, 100).await, want);
+        assert_eq!(values(&store, &all.clone().with("h", &["b"]), 0, 100).await, vec![("b".into(), 4, 40)]);
+        assert_eq!(values(&store, &all, 3, 4).await, vec![("a".into(), 3, 31), ("b".into(), 4, 40)]);
+        assert_eq!(store.metric_names().await.unwrap(), vec!["m", "other"]);
+        assert!(store.tag_values().await.unwrap().contains(&"c".to_string()));
+        assert_eq!(store.series("m", &all, 4, 4).await.unwrap().len(), 1, "b, from the tail");
+        assert_eq!(store.series("m", &all, 0, 100).await.unwrap().len(), 2);
+        assert_eq!(store.tail_stats(), (5, true));
+
+        // Flushed: the same answer, each point once.
+        backend.up.store(true, Ordering::SeqCst);
+        store.flush(Duration::from_secs(30)).await.unwrap();
+        assert_eq!(store.tail_stats().0, 0);
+        assert_eq!(values(&store, &all, 0, 100).await, want);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn tail_limit_and_reopen() {
+        let dir = tempfile::tempdir().unwrap();
+        let backend = Arc::new(Flaky { inner: MemoryStore::new(), up: AtomicBool::new(false), poison_ts: None });
+        let cfg = BufferConfig { tail_max_points: 3, ..BufferConfig::new(WalConfig::new(dir.path())) };
+        {
+            let store = BufferedStore::open(backend.clone(), cfg.clone()).unwrap();
+            for ts in 1..=5 {
+                store.write(vec![pt(ts, ts, "a")]).await.unwrap();
+            }
+            assert_eq!(store.tail_stats(), (3, false), "the oldest left memory");
+            assert_eq!(values(&store, &TagFilter::all(), 0, 10).await.len(), 3);
+        }
+        // After a restart the unflushed records are read back into the tail.
+        let store = BufferedStore::open(backend.clone(), BufferConfig { tail_max_points: 100, ..cfg }).unwrap();
+        assert_eq!(store.tail_stats(), (5, true));
+        assert_eq!(values(&store, &TagFilter::all(), 0, 10).await.len(), 5);
+        backend.up.store(true, Ordering::SeqCst);
+        store.flush(Duration::from_secs(30)).await.unwrap();
+        assert_eq!(values(&store, &TagFilter::all(), 0, 10).await.len(), 5);
+        assert_eq!(store.tail_stats(), (0, true));
     }
 
     #[tokio::test(flavor = "multi_thread")]

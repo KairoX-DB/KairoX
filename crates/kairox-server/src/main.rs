@@ -277,6 +277,7 @@ async fn main() -> ExitCode {
             };
             let mut bcfg = BufferConfig::new(wal);
             bcfg.replay_points_per_sec = cfg.wal.replay_points_per_sec;
+            bcfg.tail_max_points = cfg.wal.tail_max_points.min(usize::MAX as u64) as usize;
             match BufferedStore::open(cassandra, bcfg) {
                 Ok(s) => {
                     let s = Arc::new(s);
