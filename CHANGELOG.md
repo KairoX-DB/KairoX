@@ -21,6 +21,12 @@ All notable changes to KairoX are recorded here. The format follows
 - A write for a series whose owner vanished from the network waits at most
   2 s (was 10 s); the owner is then skipped until it is marked down or back.
 - Queries while Cassandra is unreachable answer 503 "retry" instead of 500.
+- A write the write-ahead log cannot take (disk full, a failed write)
+  answers 503 "retry" instead of 500.
+- An overloaded Cassandra no longer sends batches to the dead-letter
+  directory. Timeouts and "overloaded" only delay a batch; only a batch
+  Cassandra rejects is set aside (found by the 280,000 points/s gate, which
+  set aside 28,714 of 504,000,000 points).
 
 ### Added
 

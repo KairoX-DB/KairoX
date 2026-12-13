@@ -120,4 +120,4 @@ Historical Access server, Modbus TCP.
 | Job files in S3 (and MinIO, Ceph, R2), Azure Blob, GCS or a mounted directory (`[jobs] storage`), with a connection test | 2 | ✅ |
 | Cassandra snapshot backup and restore from the UI | 3 | ⏳ |
 | Helm chart (`deploy/helm/kairox`): `all` StatefulSet or ingest StatefulSet + query Deployment + coordinator StatefulSet, headless cluster Service, PDBs, probes, non-root read-only pods | 3 | ✅ (cluster keys forward-looking) |
-| Load generator (`tools/loadgen`) with exact stored-count check, 1 billion points/hour test ([benchmarks](benchmarks.md#load-test-1-billion-points-per-hour)) | 3 | 🚧 (cluster run at 150k points/s; 280k needs a bigger Cassandra) |
+| Load generator (`tools/loadgen`) with exact stored-count check, 1 billion points/hour test ([benchmarks](benchmarks.md#load-test-1-billion-points-per-hour)) | 3 | ✅ (280k points/s for 30 min on 3 servers with one killed, all 504M points stored) |
