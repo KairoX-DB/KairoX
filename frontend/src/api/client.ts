@@ -80,6 +80,7 @@ export type Permission = Schemas['Permission']
 export type Principal = Schemas['Principal']
 export type AuthStatus = Schemas['AuthStatus']
 export type ApiKey = Schemas['ApiKey']
+export type KeyRule = Schemas['KeyRule']
 export type User = Schemas['User']
 export type NewUser = Schemas['NewUser']
 export type UserUpdate = Schemas['UserUpdate']
@@ -161,11 +162,18 @@ export class ApiError extends Error {
   }
 }
 
+/**
+ * Marks requests as the web UI's own: a refused one then gets a plain 401
+ * without `WWW-Authenticate: Basic`, so the browser never opens its own
+ * sign-in box (whose credentials it would then send with every request).
+ */
+export const UI_HEADERS = { 'X-Requested-With': 'KairoX-UI' }
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, {
     ...init,
     credentials: 'same-origin',
-    headers: { 'Content-Type': 'application/json', ...init?.headers },
+    headers: { 'Content-Type': 'application/json', ...UI_HEADERS, ...init?.headers },
   })
   if (!res.ok) {
     let errors: string[] = []
@@ -190,7 +198,7 @@ export const api = {
   clusterStorage: () => request<StorageView>('/api/v1/cluster/storage'),
   /** The server's Prometheus counters and gauges, by name (labels dropped). */
   serverMetrics: async () => {
-    const res = await fetch('/metrics', { credentials: 'same-origin' })
+    const res = await fetch('/metrics', { credentials: 'same-origin', headers: UI_HEADERS })
     if (!res.ok) throw new ApiError(res.status, [])
     const out: Record<string, number> = {}
     for (const line of (await res.text()).split('\n')) {
@@ -225,6 +233,9 @@ export const api = {
   /** `metrics`: patterns the key is limited to; empty for every metric. */
   createApiKey: (name: string, permission: Permission, metrics: string[] = []) =>
     request<{ key: ApiKey; secret: string }>('/api/v1/apikeys', post({ name, permission, metrics })),
+  /** A key with several rules: `metric1` read, `metric2` write. */
+  createApiKeyRules: (name: string, rules: KeyRule[]) =>
+    request<{ key: ApiKey; secret: string }>('/api/v1/apikeys', post({ name, rules })),
 
   users: () => request<{ users: User[] }>('/api/v1/users').then((r) => r.users),
   createUser: (u: NewUser) => request<User>('/api/v1/users', post(u)),

@@ -15,6 +15,7 @@ import { api, type ImportFormat, type Job, type NewSchedule, type RestoreReport 
 import { useNavigate } from 'react-router'
 import { SubPageHeader } from '../components/SectionLayout.tsx'
 import { bytes, describeJob, fileBase64, parseMetrics, parseTags, percent } from '../jobs/util.ts'
+import { Select } from '../components/Select.tsx'
 
 const STATUS_BG: Record<Job['status'], string> = {
   queued: 'secondary-lt',
@@ -234,15 +235,15 @@ function ExportForm() {
           <Row className="g-2 mb-3">
             <Col sm={6}>
               <Form.Label>Format</Form.Label>
-              <Form.Select value={format} onChange={(e) => setFormat(e.target.value as typeof format)}>
+              <Select value={format} onChange={(e) => setFormat(e.target.value as typeof format)}>
                 <option value="jsonl">JSON lines (KairosDB compatible)</option>
                 <option value="csv">CSV</option>
                 <option value="parquet">Parquet</option>
-              </Form.Select>
+              </Select>
             </Col>
             <Col sm={6}>
               <Form.Label>Compression</Form.Label>
-              <Form.Select
+              <Select
                 value={format === 'parquet' ? 'zstd' : compression}
                 disabled={format === 'parquet'}
                 onChange={(e) => setCompression(e.target.value as typeof compression)}
@@ -250,7 +251,7 @@ function ExportForm() {
                 <option value="zstd">zstd</option>
                 <option value="gzip">gzip</option>
                 <option value="none">none</option>
-              </Form.Select>
+              </Select>
             </Col>
           </Row>
           <Form.Check
@@ -336,13 +337,13 @@ function ImportForm() {
           </Form.Group>
           <Row className="g-2 mb-2 align-items-center">
             <Col sm={6}>
-              <Form.Select value={format} onChange={(e) => setFormat(e.target.value as ImportFormat)}>
+              <Select value={format} onChange={(e) => setFormat(e.target.value as ImportFormat)}>
                 <option value="auto">Detect the format</option>
                 <option value="jsonl">JSON lines</option>
                 <option value="json">KairosDB write body (JSON)</option>
                 <option value="csv">CSV</option>
                 <option value="parquet">Parquet</option>
-              </Form.Select>
+              </Select>
             </Col>
             <Col sm={6}>
               <Form.Check
@@ -725,19 +726,19 @@ function Schedules() {
               <Form.Control value={name} onChange={(e) => setName(e.target.value)} placeholder="Name, e.g. nightly backup" required />
             </Col>
             <Col md={4}>
-              <Form.Select value={kind} onChange={(e) => setKind(e.target.value as typeof kind)}>
+              <Select value={kind} onChange={(e) => setKind(e.target.value as typeof kind)}>
                 <option value="config_backup">Configuration backup</option>
                 <option value="export">Export</option>
-              </Form.Select>
+              </Select>
             </Col>
             <Col md={4}>
-              <Form.Select value={every} onChange={(e) => setEvery(Number(e.target.value))}>
+              <Select value={every} onChange={(e) => setEvery(Number(e.target.value))}>
                 {EVERY.map(([v, l]) => (
                   <option key={v} value={v}>
                     {l}
                   </option>
                 ))}
-              </Form.Select>
+              </Select>
             </Col>
           </Row>
           {kind === 'export' ? (
@@ -746,11 +747,11 @@ function Schedules() {
                 <Form.Control value={metrics} onChange={(e) => setMetrics(e.target.value)} placeholder="Metrics: boiler.temp, line1.*" required />
               </Col>
               <Col md={4}>
-                <Form.Select value={format} onChange={(e) => setFormat(e.target.value as typeof format)}>
+                <Select value={format} onChange={(e) => setFormat(e.target.value as typeof format)}>
                   <option value="jsonl">JSON lines</option>
                   <option value="csv">CSV</option>
                   <option value="parquet">Parquet</option>
-                </Form.Select>
+                </Select>
               </Col>
             </Row>
           ) : (

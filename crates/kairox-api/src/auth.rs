@@ -33,7 +33,7 @@ use axum::{
     routing::{delete, get, post},
 };
 use kairox_auth::acl::check_pattern;
-use kairox_auth::{AuditEvent, AuthError, Need, Outcome, Permission, Principal, Security};
+use kairox_auth::{AuditEvent, AuthError, KeyRule, Need, Outcome, Permission, Principal, Security};
 use serde::Deserialize;
 use serde_json::json;
 use std::collections::HashMap;
@@ -286,7 +286,21 @@ fn error_text(r: &Response) -> String {
 
 /// Identify the caller, check it may do what the route needs, store the
 /// [`Principal`] and [`Access`] in the request, and audit the outcome.
-pub async fn middleware(State(st): State<AuthState>, mut req: Request, next: Next) -> Response {
+pub async fn middleware(State(st): State<AuthState>, req: Request, next: Next) -> Response {
+    // The web UI marks its calls with `X-Requested-With` (and downloads carry
+    // its session cookie, perhaps expired); a 401 to them must
+    // not carry `WWW-Authenticate: Basic`, or the browser opens its own
+    // sign-in box and then sends those credentials with every request
+    // (which also defeats signing out). API clients still get the header.
+    let from_ui = req.headers().contains_key("x-requested-with") || cookie(req.headers(), SESSION_COOKIE).is_some();
+    let mut res = authenticated(st, req, next).await;
+    if from_ui {
+        res.headers_mut().remove(header::WWW_AUTHENTICATE);
+    }
+    res
+}
+
+async fn authenticated(st: AuthState, mut req: Request, next: Next) -> Response {
     st.security.reload_if_stale().await;
     let method = req.method().clone();
     let path = req.uri().path().to_string();
@@ -379,8 +393,9 @@ async fn status(State(st): State<AuthState>, req: Request) -> Response {
             let groups = st.security.get_user(&name).map(|u| u.groups).unwrap_or_default();
             json!({ "kind": "user", "name": name, "admin": admin, "groups": groups })
         }
-        Principal::ApiKey { id, permission, metrics } => {
-            json!({ "kind": "api_key", "id": id, "permission": permission, "metrics": metrics })
+        Principal::ApiKey { id, rules } => {
+            let (permission, metrics) = kairox_auth::security::summarize_rules(&rules);
+            json!({ "kind": "api_key", "id": id, "permission": permission, "metrics": metrics, "rules": rules })
         }
     };
     Json(json!({
@@ -506,10 +521,17 @@ async fn list_keys(State(st): State<AuthState>) -> Response {
 #[derive(Deserialize)]
 struct CreateKeyBody {
     name: String,
-    permission: Permission,
+    /// With `metrics`: one permission for every pattern. Not needed with
+    /// `rules`.
+    #[serde(default)]
+    permission: Option<Permission>,
     /// Metric patterns the key is limited to; empty or absent: every metric.
     #[serde(default)]
     metrics: Vec<String>,
+    /// Pattern and permission pairs (`metric1` read, `metric2` write);
+    /// replaces `permission` and `metrics`.
+    #[serde(default)]
+    rules: Vec<KeyRule>,
 }
 
 async fn create_key(State(st): State<AuthState>, body: Bytes) -> Response {
@@ -521,18 +543,33 @@ async fn create_key(State(st): State<AuthState>, body: Bytes) -> Response {
     if name.is_empty() || name.len() > 100 {
         return bad_request("name must be 1 to 100 characters".into());
     }
-    let mut metrics: Vec<String> = b.metrics.iter().map(|m| m.trim().to_string()).filter(|m| !m.is_empty()).collect();
-    metrics.dedup();
-    if metrics.len() > 100 {
-        return bad_request("a key may name at most 100 metric patterns".into());
+    let mut rules: Vec<KeyRule> = if b.rules.is_empty() {
+        let Some(permission) = b.permission else {
+            return bad_request("give rules, or a permission (and optionally metrics)".into());
+        };
+        let metrics: Vec<String> = b.metrics.iter().map(|m| m.trim().to_string()).filter(|m| !m.is_empty()).collect();
+        if metrics.is_empty() {
+            vec![KeyRule { pattern: "*".into(), permission }]
+        } else {
+            metrics.into_iter().map(|pattern| KeyRule { pattern, permission }).collect()
+        }
+    } else {
+        b.rules
+            .into_iter()
+            .map(|r| KeyRule { pattern: r.pattern.trim().to_string(), permission: r.permission })
+            .collect()
+    };
+    let mut seen = std::collections::HashSet::new();
+    rules.retain(|r| seen.insert((r.pattern.clone(), r.permission)));
+    if rules.len() > 100 {
+        return bad_request("a key may have at most 100 rules".into());
     }
-    if let Some(e) = metrics.iter().find_map(|m| check_pattern(m).err()) {
+    if let Some(e) = rules.iter().find_map(|r| check_pattern(&r.pattern).err()) {
         return bad_request(e);
     }
-    match st.security.create_key(name, b.permission, metrics).await {
+    match st.security.create_key_with_rules(name, rules).await {
         Ok((key, secret)) => {
-            let scope = if key.metrics.is_empty() { "all metrics".to_string() } else { key.metrics.join(", ") };
-            let detail = format!("name '{}', {}, {scope}", key.name, format!("{:?}", key.permission).to_lowercase());
+            let detail = format!("name '{}', {}", key.name, kairox_auth::security::key_rules_text(&key.rules));
             let id = key.id.clone();
             noted(
                 (StatusCode::CREATED, Json(json!({ "key": key, "secret": secret }))).into_response(),
@@ -555,6 +592,29 @@ async fn revoke_key(State(st): State<AuthState>, Path(id): Path<String>) -> Resp
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn no_basic_challenge_for_the_ui() {
+        use tower::ServiceExt;
+        let security = Arc::new(Security::in_memory(kairox_auth::AccessMode::Authenticated));
+        let st = AuthState::new(security, false);
+        let app = Router::new()
+            .route("/api/v1/datapoints/query", post(|| async { "ok" }))
+            .layer(axum::middleware::from_fn_with_state(st.clone(), middleware));
+        let call = |ui: bool| {
+            let mut b = Request::builder().method("POST").uri("/api/v1/datapoints/query");
+            if ui {
+                b = b.header("X-Requested-With", "KairoX-UI");
+            }
+            app.clone().oneshot(b.body(axum::body::Body::empty()).unwrap())
+        };
+        let api = call(false).await.unwrap();
+        assert_eq!(api.status(), StatusCode::UNAUTHORIZED);
+        assert!(api.headers().contains_key(header::WWW_AUTHENTICATE), "API clients get the Basic challenge");
+        let ui = call(true).await.unwrap();
+        assert_eq!(ui.status(), StatusCode::UNAUTHORIZED);
+        assert!(!ui.headers().contains_key(header::WWW_AUTHENTICATE), "the UI must not trigger the browser's box");
+    }
 
     #[test]
     fn route_needs() {

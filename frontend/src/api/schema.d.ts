@@ -1355,9 +1355,15 @@ export interface components {
         ApiKey: {
             id: string;
             name: string;
+            /** @description Summary of `rules` for older clients: the widest permission. */
             permission: components["schemas"]["Permission"];
-            /** @description Metric patterns the key is limited to; empty means every metric. */
+            /**
+             * @description Summary of `rules` for older clients: every pattern; empty when a
+             *     rule covers every metric.
+             */
             metrics: string[];
+            /** @description What the key may do on which metrics; it may do what any rule allows. */
+            rules: components["schemas"]["KeyRule"][];
             /**
              * Format: int64
              * @description Milliseconds since the epoch.
@@ -1872,6 +1878,14 @@ export interface components {
         KeyList: {
             keys: components["schemas"]["ApiKey"][];
         };
+        /**
+         * @description One rule of an API key: `permission` on the metrics matching `pattern`
+         *     (`*` is every metric).
+         */
+        KeyRule: {
+            pattern: string;
+            permission: components["schemas"]["Permission"];
+        };
         KeyspaceReplication: {
             name: string;
             strategy: string;
@@ -2123,12 +2137,17 @@ export interface components {
         };
         NewKey: {
             name: string;
-            permission: components["schemas"]["Permission"];
+            permission?: components["schemas"]["Permission"] | null;
             /**
              * @description Limit the key to metrics matching these patterns (`plant1.*`); leave
              *     out for every metric.
              */
             metrics?: string[] | null;
+            /**
+             * @description Several pattern and permission pairs (`metric1` read, `metric2`
+             *     write); replaces `permission` and `metrics`.
+             */
+            rules?: components["schemas"]["KeyRule"][] | null;
         };
         NewRule: {
             subject: components["schemas"]["Subject"];
@@ -2221,6 +2240,7 @@ export interface components {
             id: string;
             permission: components["schemas"]["Permission"];
             metrics: string[];
+            rules: components["schemas"]["KeyRule"][];
             /** @enum {string} */
             kind: "api_key";
         };

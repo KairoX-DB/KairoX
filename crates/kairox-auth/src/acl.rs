@@ -5,7 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Permission {
     Read,
@@ -17,6 +17,15 @@ impl Permission {
     pub fn allows(self, wanted: Permission) -> bool {
         self == Permission::ReadWrite || self == wanted
     }
+}
+
+/// One rule of an API key: what it may do on the metrics matching
+/// `pattern`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeyRule {
+    /// Exact name, `prefix.*` or a glob with `*`; `*` is every metric.
+    pub pattern: String,
+    pub permission: Permission,
 }
 
 /// `cpu.load` (exact), `app.payments.*` (prefix) or `*.latency` (glob, `*`

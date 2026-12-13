@@ -1,3 +1,4 @@
+import { UI_HEADERS } from '../api/client.ts'
 import type { ActionResult, SettingsErrors, SettingsView } from './types.ts'
 
 /** A refused settings change, with a message per setting key. */
@@ -17,7 +18,7 @@ async function call<T = SettingsView>(method: string, path: string, body?: unkno
   const res = await fetch(path, {
     method,
     credentials: 'same-origin',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...UI_HEADERS },
     body: body === undefined ? undefined : JSON.stringify(body),
   })
   if (!res.ok) {

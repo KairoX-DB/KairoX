@@ -43,6 +43,7 @@ import {
   type Raw,
 } from '../settings/form.ts'
 import type { ActionResult, SettingAction, SettingEntry, SettingsView } from '../settings/types.ts'
+import { Select } from '../components/Select.tsx'
 
 /** Side menu icons by section id; unknown sections get a generic icon. */
 const ICONS: Record<string, Icon> = {
@@ -317,7 +318,7 @@ export function SettingsGroup() {
                 ))
             : shown.map((e) => <SettingRow key={e.key} e={e} />)}
           {hidden > 0 && (
-            <button type="button" className="kx-add mt-2" onClick={() => setAdvanced(true)}>
+            <button type="button" className="btn btn-link btn-sm px-0 mt-2" onClick={() => setAdvanced(true)}>
               Show {hidden} advanced {hidden === 1 ? 'setting' : 'settings'}
             </button>
           )}
@@ -594,13 +595,13 @@ function Control({
             ))}
           </div>
         ) : (
-          <Form.Select id={id} value={text} disabled={disabled} onChange={(ev) => onChange(ev.target.value)}>
+          <Select id={id} value={text} disabled={disabled} onChange={(ev) => onChange(ev.target.value)}>
             {e.options.map((o) => (
               <option key={o.value} value={o.value}>
                 {o.label}
               </option>
             ))}
-          </Form.Select>
+          </Select>
         )}
         {current?.help && <div className="kx-set-note">{current.help}</div>}
       </>

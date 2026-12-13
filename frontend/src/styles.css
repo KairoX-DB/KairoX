@@ -615,6 +615,101 @@ pre {
   color: var(--kx-muted);
   font-size: 12px;
 }
+/* ---- themed select (components/Select.tsx), in place of the browser's <select> ---- */
+.kx-select {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-width: 0;
+  height: 38px;
+  padding: 0 2rem 0 0.75rem;
+  background: var(--kx-field);
+  border: 1px solid var(--kx-line);
+  border-radius: 12px;
+  color: var(--kx-text);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+.kx-select:hover:not(:disabled) {
+  border-color: color-mix(in srgb, #ff6b8b 45%, var(--kx-line));
+}
+.kx-select:focus-visible,
+.kx-select.open {
+  outline: none;
+  border-color: #ff6b8b;
+  box-shadow: 0 0 0 4px rgba(255, 92, 138, 0.22);
+}
+.kx-select:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.kx-select-sm {
+  height: 32px;
+  font-size: 13px;
+  border-radius: 10px;
+}
+.kx-select-lg {
+  height: 44px;
+  font-size: 15px;
+}
+.kx-select-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.kx-select-caret {
+  position: absolute;
+  right: 0.65rem;
+  color: var(--kx-muted);
+  transition: transform 0.15s;
+}
+.kx-select.open .kx-select-caret {
+  transform: rotate(180deg);
+}
+.kx-select-menu {
+  position: fixed;
+  right: auto;
+  top: auto;
+  z-index: 2000;
+}
+.kx-keyrules {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.kx-keyrule {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.kx-keyrule .form-control {
+  min-width: 0;
+  flex: 1;
+}
+.kx-keyrule-del {
+  flex: none;
+  padding: 0 4px;
+  color: var(--kx-muted);
+}
+.kx-select-group {
+  padding: 0.55rem 0.6rem 0.2rem;
+  color: var(--kx-muted);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.kx-combo-item.disabled {
+  opacity: 0.45;
+  cursor: default;
+}
 .kx-combo-empty {
   padding: 0.5rem 0.6rem;
   color: var(--kx-muted);
