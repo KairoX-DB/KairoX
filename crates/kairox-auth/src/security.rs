@@ -715,7 +715,9 @@ impl Security {
             (Principal::User { admin, .. }, Need::Admin) => *admin,
             (Principal::User { .. }, _) => true,
             (Principal::ApiKey { .. }, Need::Admin) => false,
-            (Principal::ApiKey { rules, .. }, Need::Read) => rules.iter().any(|r| r.permission.allows(Permission::Read)),
+            (Principal::ApiKey { rules, .. }, Need::Read) => {
+                rules.iter().any(|r| r.permission.allows(Permission::Read))
+            }
             (Principal::ApiKey { rules, .. }, Need::Write) => {
                 rules.iter().any(|r| r.permission.allows(Permission::Write))
             }
@@ -834,17 +836,19 @@ impl Security {
             Principal::Admin => "the built-in admin may do everything".to_string(),
             Principal::User { admin: true, .. } => "administrators may do everything".to_string(),
             Principal::ApiKey { rules, .. } => {
-                let pick = |perm| {
-                    rules.iter().find(|r| r.permission.allows(perm) && pattern_matches(&r.pattern, metric))
-                };
+                let pick =
+                    |perm| rules.iter().find(|r| r.permission.allows(perm) && pattern_matches(&r.pattern, metric));
                 match (pick(Permission::Read), pick(Permission::Write)) {
                     (None, None) => format!("no rule of the key matches; it has {}", key_rules_text(rules)),
                     (Some(r), Some(w)) if r == w => format!("granted by the key's rule {}", key_rule_text(r)),
-                    (r, w) => [r.map(|r| format!("read granted by the key's rule {}", key_rule_text(r))), w.map(|w| format!("write granted by the key's rule {}", key_rule_text(w)))]
-                        .into_iter()
-                        .flatten()
-                        .collect::<Vec<_>>()
-                        .join("; "),
+                    (r, w) => [
+                        r.map(|r| format!("read granted by the key's rule {}", key_rule_text(r))),
+                        w.map(|w| format!("write granted by the key's rule {}", key_rule_text(w))),
+                    ]
+                    .into_iter()
+                    .flatten()
+                    .collect::<Vec<_>>()
+                    .join("; "),
                 }
             }
             Principal::Anonymous => open,

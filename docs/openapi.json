@@ -4283,6 +4283,7 @@
           "name",
           "permission",
           "metrics",
+          "rules",
           "created"
         ],
         "properties": {
@@ -4293,14 +4294,22 @@
             "type": "string"
           },
           "permission": {
-            "$ref": "#/components/schemas/Permission"
+            "$ref": "#/components/schemas/Permission",
+            "description": "Summary of `rules` for older clients: the widest permission."
           },
           "metrics": {
             "type": "array",
             "items": {
               "type": "string"
             },
-            "description": "Metric patterns the key is limited to; empty means every metric."
+            "description": "Summary of `rules` for older clients: every pattern; empty when a\nrule covers every metric."
+          },
+          "rules": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/KeyRule"
+            },
+            "description": "What the key may do on which metrics; it may do what any rule allows."
           },
           "created": {
             "type": "integer",
@@ -5682,6 +5691,22 @@
           }
         }
       },
+      "KeyRule": {
+        "type": "object",
+        "description": "One rule of an API key: `permission` on the metrics matching `pattern`\n(`*` is every metric).",
+        "required": [
+          "pattern",
+          "permission"
+        ],
+        "properties": {
+          "pattern": {
+            "type": "string"
+          },
+          "permission": {
+            "$ref": "#/components/schemas/Permission"
+          }
+        }
+      },
       "KeyspaceReplication": {
         "type": "object",
         "required": [
@@ -6372,15 +6397,22 @@
       "NewKey": {
         "type": "object",
         "required": [
-          "name",
-          "permission"
+          "name"
         ],
         "properties": {
           "name": {
             "type": "string"
           },
           "permission": {
-            "$ref": "#/components/schemas/Permission"
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Permission",
+                "description": "One permission for every pattern of `metrics`. Leave out when\ngiving `rules`."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "metrics": {
             "type": [
@@ -6391,6 +6423,16 @@
               "type": "string"
             },
             "description": "Limit the key to metrics matching these patterns (`plant1.*`); leave\nout for every metric."
+          },
+          "rules": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/KeyRule"
+            },
+            "description": "Several pattern and permission pairs (`metric1` read, `metric2`\nwrite); replaces `permission` and `metrics`."
           }
         }
       },
@@ -6637,11 +6679,12 @@
           },
           {
             "type": "object",
-            "description": "`metrics`: patterns the key is limited to; empty means every metric.",
+            "description": "`rules`: what the key may do on which metrics. `permission` and\n`metrics` summarise them for older clients.",
             "required": [
               "id",
               "permission",
               "metrics",
+              "rules",
               "kind"
             ],
             "properties": {
@@ -6655,6 +6698,12 @@
                 "type": "array",
                 "items": {
                   "type": "string"
+                }
+              },
+              "rules": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/KeyRule"
                 }
               },
               "kind": {

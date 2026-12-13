@@ -292,8 +292,7 @@ pub async fn middleware(State(st): State<AuthState>, req: Request, next: Next) -
     // not carry `WWW-Authenticate: Basic`, or the browser opens its own
     // sign-in box and then sends those credentials with every request
     // (which also defeats signing out). API clients still get the header.
-    let from_ui =
-        req.headers().contains_key("x-requested-with") || cookie(req.headers(), SESSION_COOKIE).is_some();
+    let from_ui = req.headers().contains_key("x-requested-with") || cookie(req.headers(), SESSION_COOKIE).is_some();
     let mut res = authenticated(st, req, next).await;
     if from_ui {
         res.headers_mut().remove(header::WWW_AUTHENTICATE);
@@ -548,15 +547,17 @@ async fn create_key(State(st): State<AuthState>, body: Bytes) -> Response {
         let Some(permission) = b.permission else {
             return bad_request("give rules, or a permission (and optionally metrics)".into());
         };
-        let metrics: Vec<String> =
-            b.metrics.iter().map(|m| m.trim().to_string()).filter(|m| !m.is_empty()).collect();
+        let metrics: Vec<String> = b.metrics.iter().map(|m| m.trim().to_string()).filter(|m| !m.is_empty()).collect();
         if metrics.is_empty() {
             vec![KeyRule { pattern: "*".into(), permission }]
         } else {
             metrics.into_iter().map(|pattern| KeyRule { pattern, permission }).collect()
         }
     } else {
-        b.rules.into_iter().map(|r| KeyRule { pattern: r.pattern.trim().to_string(), permission: r.permission }).collect()
+        b.rules
+            .into_iter()
+            .map(|r| KeyRule { pattern: r.pattern.trim().to_string(), permission: r.permission })
+            .collect()
     };
     let mut seen = std::collections::HashSet::new();
     rules.retain(|r| seen.insert((r.pattern.clone(), r.permission)));
