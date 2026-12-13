@@ -78,6 +78,11 @@ pub fn attach(api: &Arc<Api>, cluster: Arc<kairox_cluster::Cluster>) {
     cluster.set_writer(Arc::downgrade(&w));
     let weak = Arc::downgrade(api);
     cluster.set_stats_source(move || weak.upgrade().map(|a| node_stats(&a)).unwrap_or_default());
+    let weak = Arc::downgrade(api);
+    cluster.set_command_handler(move |kind, role| match weak.upgrade() {
+        Some(a) => crate::join::run_command(&a, kind, role),
+        None => Err("shutting down".into()),
+    });
     let _ = api.cluster.set(cluster);
 }
 

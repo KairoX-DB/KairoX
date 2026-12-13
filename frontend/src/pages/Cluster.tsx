@@ -7,14 +7,15 @@
 //   /cluster/storage  (Advanced) the Cassandra cluster: snitch, datacenters, racks, copies, and advice
 //   /cluster/settings (Advanced) the [cluster] settings, moved here from Settings
 
-import { useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { type ReactNode, useMemo, useState } from 'react'
-import { Alert, Badge, Card, Table } from 'react-bootstrap'
+import { Alert, Badge, Button, Card, Modal, Table } from 'react-bootstrap'
 import { Link } from 'react-router'
 import { ApiError, type ClusterMember, type ClusterView, type StorageView, api } from '../api/client.ts'
 import { useAuth } from '../auth.tsx'
 import { SubPageHeader } from '../components/SectionLayout.tsx'
 import { SettingsPanel } from './Settings.tsx'
+import { Select } from '../components/Select.tsx'
 import { bytes } from '../jobs/util.ts'
 import { palette, useThemeName } from '../theme.ts'
 
@@ -211,10 +212,107 @@ export function ClusterNodes() {
   )
 }
 
+/** Role names in the words the Add a server stepper uses. */
+const ROLE_PLAIN: Record<string, string> = {
+  all: 'Full',
+  ingest: 'Write-only',
+  query: 'Read-only',
+  coordinator: 'Coordinator',
+}
+
+type Change = { kind: 'role' | 'remove'; m: ClusterMember }
+
+/** Remove a server or change its role, after a confirmation. */
+function ChangeDialog({ change, onClose }: { change: Change | null; onClose: () => void }) {
+  const qc = useQueryClient()
+  const [role, setRole] = useState('all')
+  const [done, setDone] = useState<string | null>(null)
+  const run = useMutation({
+    mutationFn: () =>
+      change!.kind === 'remove' ? api.removeServer(change!.m.id) : api.changeRole(change!.m.id, role),
+    onSuccess: (r) => {
+      setDone(r.message)
+      void qc.invalidateQueries({ queryKey: ['cluster'] })
+    },
+  })
+  const close = () => {
+    setDone(null)
+    run.reset()
+    onClose()
+  }
+  if (!change) return null
+  const m = change.m
+  return (
+    <Modal show onHide={close} centered onEnter={() => setRole(m.role === 'all' ? 'ingest' : 'all')}>
+      <Modal.Header closeButton>
+        <Modal.Title>{change.kind === 'remove' ? `Remove ${m.id}` : `Change the role of ${m.id}`}</Modal.Title>
+      </Modal.Header>
+      <Modal.Body>
+        {done ? (
+          <Alert variant="success" className="mb-0">
+            {done}
+          </Alert>
+        ) : change.kind === 'remove' ? (
+          m.alive ? (
+            <p className="mb-0">
+              {m.id} writes what it still holds to storage, leaves the cluster and works alone again. Its share of the
+              writes moves to the other servers within seconds. Data already stored stays where it is.
+            </p>
+          ) : (
+            <p className="mb-0">
+              {m.id} is down. It is taken off the list of servers. If it is started again later, it comes back by
+              itself.
+            </p>
+          )
+        ) : (
+          <>
+            <p>
+              Now <strong>{ROLE_PLAIN[m.role] ?? m.role}</strong>. {m.id} restarts with the new role; its writes go to
+              the other servers for those few seconds.
+            </p>
+            <Select value={role} onChange={(e) => setRole(e.target.value)} aria-label="New role">
+              <option value="all">Full: stores data, takes writes and answers queries</option>
+              <option value="ingest">Write-only: takes writes, no queries</option>
+              <option value="query">Read-only: answers queries, no writes</option>
+            </Select>
+          </>
+        )}
+        {!!run.error && (
+          <Alert variant="danger" className="mt-3 mb-0">
+            {errorText(run.error)}
+          </Alert>
+        )}
+      </Modal.Body>
+      <Modal.Footer>
+        {done ? (
+          <Button onClick={close}>Done</Button>
+        ) : (
+          <>
+            <Button variant="secondary" onClick={close} disabled={run.isPending}>
+              Cancel
+            </Button>
+            <Button
+              variant={change.kind === 'remove' ? 'danger' : 'primary'}
+              onClick={() => run.mutate()}
+              disabled={run.isPending || (change.kind === 'role' && role === m.role)}
+            >
+              {run.isPending ? 'Working…' : change.kind === 'remove' ? `Remove ${m.id}` : 'Change role'}
+            </Button>
+          </>
+        )}
+      </Modal.Footer>
+    </Modal>
+  )
+}
+
 function NodesBody({ v }: { v: ClusterView }) {
   const colors = useOwnerColors(v)
+  const auth = useAuth()
+  const [change, setChange] = useState<Change | null>(null)
+  const manage = auth.isAdmin && v.enabled
   return (
     <Card>
+      <ChangeDialog change={change} onClose={() => setChange(null)} />
       <div className="table-responsive">
         <Table hover className="card-table mb-0 kx-num">
           <thead>
@@ -230,6 +328,7 @@ function NodesBody({ v }: { v: ClusterView }) {
               <th className="text-end">Disk</th>
               <th>Version</th>
               <th>Last heard</th>
+              {manage && <th className="kx-sticky-end" />}
             </tr>
           </thead>
           <tbody>
@@ -249,7 +348,7 @@ function NodesBody({ v }: { v: ClusterView }) {
                 <td>
                   <State m={m} />
                 </td>
-                <td>{ROLE_TEXT[m.role] ?? m.role}</td>
+                <td>{ROLE_PLAIN[m.role] ?? ROLE_TEXT[m.role] ?? m.role}</td>
                 <td className="text-end">{count(m.shards)}</td>
                 <td className="text-end">{rate(m.stats.points_per_sec)}</td>
                 <td className="text-end">{rate(m.stats.queries_per_sec)}</td>
@@ -260,6 +359,20 @@ function NodesBody({ v }: { v: ClusterView }) {
                 </td>
                 <td>{m.version}</td>
                 <td>{m.id === v.node_id ? 'now' : ago(m.last_seen_ms)}</td>
+                {manage && (
+                  <td className="text-end text-nowrap kx-sticky-end">
+                    {m.alive && (
+                      <Button size="sm" variant="secondary" className="me-1" onClick={() => setChange({ kind: 'role', m })}>
+                        Role
+                      </Button>
+                    )}
+                    {m.id !== v.node_id && (
+                      <Button size="sm" variant="outline-danger" onClick={() => setChange({ kind: 'remove', m })}>
+                        Remove
+                      </Button>
+                    )}
+                  </td>
+                )}
               </tr>
             ))}
           </tbody>

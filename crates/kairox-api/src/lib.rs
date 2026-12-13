@@ -406,6 +406,8 @@ fn data_routes(api: Ctx) -> Router {
         .route("/api/v1/cluster/joining", get(join::joining).post(join::wait).delete(join::stop_waiting))
         .route("/api/v1/cluster/joining/hello", post(join::hello))
         .route("/api/v1/cluster/joining/accept", post(join::accept))
+        .route("/api/v1/cluster/members/{id}/remove", post(join::remove_member))
+        .route("/api/v1/cluster/members/{id}/role", post(join::change_role))
         .route("/api/v1/queries", get(running::list))
         .route("/api/v1/queries/{id}", delete(running::kill))
         .route("/metrics", get(prometheus))

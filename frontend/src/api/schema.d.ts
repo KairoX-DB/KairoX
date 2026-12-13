@@ -430,6 +430,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/cluster/members/{id}/remove": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["remove_member"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/cluster/members/{id}/role": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["change_role"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/cluster/start": {
         parameters: {
             query?: never;
@@ -2124,6 +2156,10 @@ export interface components {
              */
             clock_offset_ms?: number | null;
         };
+        MemberChange: {
+            /** @description What happened, in plain words. */
+            message: string;
+        };
         /**
          * @description One metric in a write. Give `datapoints`, or `timestamp` and `value`, or both.
          * @example {
@@ -2516,6 +2552,10 @@ export interface components {
         };
         Results: {
             results: string[];
+        };
+        RoleBody: {
+            /** @description `all` (Full), `ingest` (Write-only), `query` (Read-only) or `coordinator`. */
+            role: string;
         };
         Rollup: {
             /** @description Metric the result is written to. */
@@ -3850,6 +3890,84 @@ export interface operations {
             };
             /** @description Not waiting to join */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    remove_member: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Server name */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemberChange"];
+                };
+            };
+            /** @description This server, the last one, or not in a cluster */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The server could not be told to leave */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    change_role: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Server name */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RoleBody"];
+            };
+        };
+        responses: {
+            /** @description The server takes the role and restarts */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemberChange"];
+                };
+            };
+            /** @description Not in a cluster, or the server is down */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The server could not be told */
+            502: {
                 headers: {
                     [name: string]: unknown;
                 };

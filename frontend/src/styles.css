@@ -2363,3 +2363,11 @@ pre {
     transform: rotate(360deg);
   }
 }
+
+/* Row actions stay in view when a wide table scrolls sideways. */
+.kx-sticky-end {
+  position: sticky;
+  right: 0;
+  background: var(--kx-popover) !important;
+  box-shadow: -8px 0 8px -8px rgba(0, 0, 0, 0.35);
+}

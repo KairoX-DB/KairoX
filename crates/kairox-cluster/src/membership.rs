@@ -33,6 +33,8 @@ pub trait LocalWriter: Send + Sync {
 }
 
 type StatsSource = Box<dyn Fn() -> NodeStats + Send + Sync>;
+/// Runs an administrator's command on this node: kind (`leave`, `role`) and role.
+type CommandHandler = Box<dyn Fn(&str, &str) -> std::result::Result<String, String> + Send + Sync>;
 
 struct Entry {
     state: MemberState,
@@ -83,6 +85,10 @@ pub struct Cluster {
     pub(crate) peers: Peers,
     writer: OnceLock<Weak<dyn LocalWriter>>,
     stats_source: OnceLock<StatsSource>,
+    commands: OnceLock<CommandHandler>,
+    /// Members removed by an administrator, with the generation removed:
+    /// gossip about that generation is ignored; a restart (newer generation) brings it back.
+    forgotten: Mutex<HashMap<String, (i64, Instant)>>,
     /// Addresses found by mDNS, used as extra seeds.
     pub(crate) found: Mutex<HashSet<String>>,
     /// Clock offset of peers, measured on each direct gossip exchange.
@@ -134,6 +140,8 @@ impl Cluster {
             peers,
             writer: OnceLock::new(),
             stats_source: OnceLock::new(),
+            commands: OnceLock::new(),
+            forgotten: Mutex::new(HashMap::new()),
             found: Mutex::new(HashSet::new()),
             clocks: Mutex::new(HashMap::new()),
             counters: ClusterCounters::default(),
@@ -168,6 +176,71 @@ impl Cluster {
     /// Figures gossiped about this node, read every round.
     pub fn set_stats_source(&self, f: impl Fn() -> NodeStats + Send + Sync + 'static) {
         let _ = self.stats_source.set(Box::new(f));
+    }
+
+    /// What runs an administrator's `leave` or `role` command on this node.
+    pub fn set_command_handler(
+        &self,
+        f: impl Fn(&str, &str) -> std::result::Result<String, String> + Send + Sync + 'static,
+    ) {
+        let _ = self.commands.set(Box::new(f));
+    }
+
+    pub(crate) fn run_command(&self, kind: &str, role: &str) -> std::result::Result<String, String> {
+        match self.commands.get() {
+            Some(f) => f(kind, role),
+            None => Err("this node cannot change its settings remotely".into()),
+        }
+    }
+
+    /// Drop a member from the list (an administrator removed it). Gossip
+    /// about the same run of that node is ignored from now on.
+    pub fn forget(&self, id: &str) {
+        if id == self.id {
+            return;
+        }
+        let generation = {
+            let mut t = self.table.lock().unwrap_or_else(|e| e.into_inner());
+            t.remove(id).map_or(i64::MAX, |e| e.state.generation)
+        };
+        let mut f = self.forgotten.lock().unwrap_or_else(|e| e.into_inner());
+        f.retain(|_, (_, at)| at.elapsed() < FORGET_AFTER);
+        f.insert(id.to_string(), (generation, Instant::now()));
+        drop(f);
+        self.clocks.lock().unwrap_or_else(|e| e.into_inner()).remove(id);
+        self.recompute();
+    }
+
+    /// Send an administrator's command to member `id`.
+    pub async fn command(&self, id: &str, kind: &str, role: &str) -> std::result::Result<String, String> {
+        let rpc = {
+            let t = self.table.lock().unwrap_or_else(|e| e.into_inner());
+            t.get(id).map(|e| e.state.rpc.clone()).ok_or_else(|| format!("no member {id}"))?
+        };
+        let req = crate::proto::CommandRequest {
+            kind: kind.into(),
+            role: role.into(),
+            target: id.into(),
+            from: self.id.clone(),
+        };
+        tokio::time::timeout(Duration::from_secs(10), self.peers.command(&rpc, req))
+            .await
+            .map_err(|_| format!("{id} did not answer within 10 seconds"))?
+    }
+
+    /// Ask every live member (and this node) to forget member `id`.
+    pub async fn forget_everywhere(&self, id: &str) -> usize {
+        self.forget(id);
+        let req = crate::proto::CommandRequest {
+            kind: "forget".into(),
+            role: String::new(),
+            target: id.into(),
+            from: self.id.clone(),
+        };
+        let peers: Vec<(String, String)> = self.alive_peers().into_iter().filter(|(p, _)| p != id).collect();
+        let calls = peers.iter().map(|(_, rpc)| self.peers.command(rpc, req.clone()));
+        let done = tokio::time::timeout(Duration::from_secs(5), futures::future::join_all(calls)).await;
+        1 + done.map_or(0, |r| r.iter().filter(|r| r.is_ok()).count())
     }
 
     /// Start gossiping (and mDNS, when that is the discovery method).
@@ -232,6 +305,15 @@ impl Cluster {
             let mut t = self.table.lock().unwrap_or_else(|e| e.into_inner());
             for s in states {
                 if s.id.is_empty() || s.id.len() > 128 {
+                    continue;
+                }
+                if self
+                    .forgotten
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .get(&s.id)
+                    .is_some_and(|(g, at)| s.generation <= *g && at.elapsed() < FORGET_AFTER)
+                {
                     continue;
                 }
                 if s.id == self.id {

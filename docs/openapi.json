@@ -1325,6 +1325,90 @@
         }
       }
     },
+    "/api/v1/cluster/members/{id}/remove": {
+      "post": {
+        "tags": [
+          "cluster"
+        ],
+        "operationId": "remove_member",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Server name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Removed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemberChange"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "This server, the last one, or not in a cluster"
+          },
+          "502": {
+            "description": "The server could not be told to leave"
+          }
+        }
+      }
+    },
+    "/api/v1/cluster/members/{id}/role": {
+      "post": {
+        "tags": [
+          "cluster"
+        ],
+        "operationId": "change_role",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Server name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RoleBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The server takes the role and restarts",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemberChange"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Not in a cluster, or the server is down"
+          },
+          "502": {
+            "description": "The server could not be told"
+          }
+        }
+      }
+    },
     "/api/v1/cluster/start": {
       "post": {
         "tags": [
@@ -6306,6 +6390,18 @@
           }
         }
       },
+      "MemberChange": {
+        "type": "object",
+        "required": [
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "type": "string",
+            "description": "What happened, in plain words."
+          }
+        }
+      },
       "Metric": {
         "type": "object",
         "description": "One metric in a write. Give `datapoints`, or `timestamp` and `value`, or both.",
@@ -7399,6 +7495,18 @@
             "items": {
               "type": "string"
             }
+          }
+        }
+      },
+      "RoleBody": {
+        "type": "object",
+        "required": [
+          "role"
+        ],
+        "properties": {
+          "role": {
+            "type": "string",
+            "description": "`all` (Full), `ingest` (Write-only), `query` (Read-only) or `coordinator`."
           }
         }
       },

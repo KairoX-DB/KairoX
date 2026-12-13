@@ -13,6 +13,22 @@ service Cluster {
   // Write points for series this node owns, sent by the node that
   // received them. Answered once they are in this node's write-ahead log.
   rpc Forward(ForwardRequest) returns (ForwardReply);
+  // An administrator's change, sent by the node where it was made:
+  // "leave" (leave the cluster and work alone), "role" (take `role`), or
+  // "forget" (drop member `target` from the member list).
+  rpc Command(CommandRequest) returns (CommandReply);
+}
+
+message CommandRequest {
+  string kind = 1;
+  string role = 2;
+  string target = 3;
+  // Node that sends the command.
+  string from = 4;
+}
+
+message CommandReply {
+  string message = 1;
 }
 
 message MemberState {

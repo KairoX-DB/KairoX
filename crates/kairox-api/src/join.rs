@@ -16,6 +16,8 @@
 //! | `DELETE /api/v1/cluster/joining`         | new server        | admin  | stop waiting |
 //! | `POST   /api/v1/cluster/joining/hello`   | new server        | anyone | who is waiting, with proof of the key |
 //! | `POST   /api/v1/cluster/joining/accept`  | new server        | anyone | the cluster's settings, sealed with the key |
+//! | `POST   /api/v1/cluster/members/{id}/remove` | cluster member | admin | the server leaves (works alone again), or a down one is forgotten |
+//! | `POST   /api/v1/cluster/members/{id}/role`   | cluster member | admin | the server takes another role and restarts |
 //!
 //! The key never travels. Both sides derive keys from it with Argon2id and a
 //! fresh random salt per exchange, so a recorded exchange cannot be used to
@@ -680,6 +682,128 @@ fn restart_soon(api: &Ctx) {
         tokio::time::sleep(Duration::from_millis(800)).await;
         a.request_restart();
     });
+}
+
+// ------------------------------------------------------------------ remove a server, change its role
+
+const ROLES: [&str; 4] = ["all", "ingest", "query", "coordinator"];
+
+/// Run an administrator's command sent by another member (see
+/// [`kairox_cluster::Cluster::set_command_handler`]).
+pub fn run_command(api: &Arc<Api>, kind: &str, role: &str) -> Result<String, String> {
+    let settings = api.settings.get().cloned().ok_or("this server's settings cannot be changed remotely")?;
+    let mut v = BTreeMap::new();
+    let msg = match kind {
+        "leave" => {
+            v.insert("cluster.enabled".to_string(), Value::Bool(false));
+            "leaving the cluster; restarting to work alone"
+        }
+        "role" if ROLES.contains(&role) => {
+            v.insert("node.role".to_string(), Value::String(role.into()));
+            "taking the new role; restarting"
+        }
+        "role" => return Err(format!("unknown role {role}")),
+        _ => return Err(format!("unknown command {kind}")),
+    };
+    settings.update(v).map_err(|r| r.errors.join("; "))?;
+    tracing::info!(kind, role, "cluster: {msg}");
+    restart_soon(api);
+    Ok(msg.into())
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct RoleBody {
+    /// `all` (Full), `ingest` (Write-only), `query` (Read-only) or `coordinator`.
+    pub role: String,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct MemberChange {
+    /// What happened, in plain words.
+    pub message: String,
+}
+
+fn member_change(msg: impl Into<String>) -> Response {
+    Json(MemberChange { message: msg.into() }).into_response()
+}
+
+#[utoipa::path(post, path = "/api/v1/cluster/members/{id}/remove", tag = "cluster",
+    params(("id" = String, Path, description = "Server name")),
+    responses((status = 200, description = "Removed", body = MemberChange),
+        (status = 409, description = "This server, the last one, or not in a cluster"),
+        (status = 502, description = "The server could not be told to leave")))]
+pub async fn remove_member(State(api): State<Ctx>, axum::extract::Path(id): axum::extract::Path<String>) -> Response {
+    let Some(c) = api.cluster().cloned() else {
+        return bad(StatusCode::CONFLICT, "This server is not in a cluster.");
+    };
+    let members = c.members();
+    let Some(m) = members.iter().find(|m| m.id == id) else {
+        return bad(StatusCode::NOT_FOUND, format!("No server {id} in this cluster."));
+    };
+    if m.id == members[0].id {
+        return bad(StatusCode::CONFLICT, "Remove this server from another server of the cluster.");
+    }
+    if m.alive {
+        if members.iter().filter(|m| m.alive).count() < 2 {
+            return bad(StatusCode::CONFLICT, "The cluster needs at least one server.");
+        }
+        // It drains its write-ahead log to storage while it shuts down.
+        if let Err(e) = c.command(&id, "leave", "").await {
+            return bad(StatusCode::BAD_GATEWAY, format!("Could not tell {id} to leave: {e}"));
+        }
+    }
+    let told = c.forget_everywhere(&id).await;
+    let msg = if m.alive {
+        format!("{id} left the cluster and now works alone; {told} servers dropped it from their lists.")
+    } else {
+        format!(
+            "{id} was down and is removed; {told} servers dropped it from their lists. If it is started again, it comes back by itself."
+        )
+    };
+    crate::auth::noted(member_change(msg), Some(id), if m.alive { "left" } else { "forgotten while down" })
+}
+
+#[utoipa::path(post, path = "/api/v1/cluster/members/{id}/role", tag = "cluster", request_body = RoleBody,
+    params(("id" = String, Path, description = "Server name")),
+    responses((status = 200, description = "The server takes the role and restarts", body = MemberChange),
+        (status = 409, description = "Not in a cluster, or the server is down"),
+        (status = 502, description = "The server could not be told")))]
+pub async fn change_role(
+    State(api): State<Ctx>,
+    axum::extract::Path(id): axum::extract::Path<String>,
+    Json(b): Json<RoleBody>,
+) -> Response {
+    if !ROLES.contains(&b.role.as_str()) {
+        return bad(StatusCode::BAD_REQUEST, "role must be all, ingest, query or coordinator");
+    }
+    let Some(c) = api.cluster().cloned() else {
+        return bad(StatusCode::CONFLICT, "This server is not in a cluster.");
+    };
+    let members = c.members();
+    let Some(m) = members.iter().find(|m| m.id == id) else {
+        return bad(StatusCode::NOT_FOUND, format!("No server {id} in this cluster."));
+    };
+    if !m.alive {
+        return bad(StatusCode::CONFLICT, format!("{id} is down; start it first."));
+    }
+    let owners_after = members
+        .iter()
+        .filter(|x| x.alive)
+        .filter(|x| if x.id == id { b.role != "query" } else { x.role.owns_shards() })
+        .count();
+    if owners_after == 0 {
+        return bad(StatusCode::CONFLICT, "At least one server must take writes (Full or Write-only).");
+    }
+    let r =
+        if m.id == members[0].id { run_command(&api, "role", &b.role) } else { c.command(&id, "role", &b.role).await };
+    match r {
+        Ok(_) => crate::auth::noted(
+            member_change(format!("{id} takes the new role and restarts; it is back in a few seconds.")),
+            Some(id),
+            format!("role {}", b.role),
+        ),
+        Err(e) => bad(StatusCode::BAD_GATEWAY, format!("Could not change the role of {id}: {e}")),
+    }
 }
 
 // ------------------------------------------------------------------ new server side

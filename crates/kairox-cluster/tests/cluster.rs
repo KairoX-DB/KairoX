@@ -266,3 +266,30 @@ async fn unreachable_owner_falls_back() {
     assert_eq!(c.forward_errors.load(std::sync::atomic::Ordering::Relaxed), 1);
     assert_eq!(n1.store.points(), 100);
 }
+
+#[tokio::test]
+async fn commands_and_forgetting() {
+    let (l1, a1) = listener().await;
+    let (l2, a2) = listener().await;
+    let n1 = start(config("n1", &a1, vec![], None, SECRET), l1, NodeRole::All).await;
+    let n2 = start(config("n2", &a2, vec![a1.clone()], None, SECRET), l2, NodeRole::All).await;
+    until("both see both", || n1.cluster.members().iter().filter(|m| m.alive).count() == 2).await;
+
+    // Without a handler a node refuses; with one it runs the command.
+    assert!(n1.cluster.command("n2", "role", "query").await.is_err());
+    let seen = Arc::new(Mutex::new(vec![]));
+    let s = seen.clone();
+    n2.cluster.set_command_handler(move |kind, role| {
+        s.lock().unwrap().push(format!("{kind}:{role}"));
+        Ok("ok".into())
+    });
+    assert_eq!(n1.cluster.command("n2", "role", "query").await.unwrap(), "ok");
+    assert_eq!(*seen.lock().unwrap(), ["role:query"]);
+
+    // Forgotten everywhere: gossip from the same run does not bring it back.
+    // (n2 is still running and gossiping: the case of a down server that comes back is a new run.)
+    assert_eq!(n1.cluster.forget_everywhere("n2").await, 1);
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    assert!(n1.cluster.members().iter().all(|m| m.id != "n2"));
+    assert_eq!(n1.cluster.routing().map.nodes(), ["n1"]);
+}

@@ -208,6 +208,11 @@ export const api = {
   findServers: (address?: string) => request<FindResult>('/api/v1/cluster/find', post({ address: address || null })),
   addServer: (address: string, role: string) =>
     request<{ node_id: string }>('/api/v1/cluster/add', post({ address, role })),
+  /** The server leaves the cluster (works alone again), or a down one is forgotten. */
+  removeServer: (id: string) =>
+    request<{ message: string }>(`/api/v1/cluster/members/${encodeURIComponent(id)}/remove`, post({})),
+  changeRole: (id: string, role: string) =>
+    request<{ message: string }>(`/api/v1/cluster/members/${encodeURIComponent(id)}/role`, post({ role })),
   joining: () => request<JoiningView>('/api/v1/cluster/joining'),
   waitToJoin: (key: string) => request<JoiningView>('/api/v1/cluster/joining', post({ key })),
   stopWaiting: () => request<JoiningView>('/api/v1/cluster/joining', { method: 'DELETE' }),
