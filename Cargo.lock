@@ -1686,6 +1686,7 @@ dependencies = [
  "async-trait",
  "futures",
  "kairox-core",
+ "kairox-storage",
  "kairox-wal",
  "mdns-sd",
  "prost",

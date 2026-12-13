@@ -224,6 +224,8 @@ function NodesBody({ v }: { v: ClusterView }) {
               <th className="text-end">Queries</th>
               <th className="text-end">Log backlog</th>
               <th className="text-end">Log size</th>
+              <th title="The server that keeps a copy of this server's unsaved writes, and records not yet copied">Log copy on</th>
+              <th className="text-end" title="Copies of other servers' unsaved writes kept here">Copies held</th>
               <th className="text-end">Disk</th>
               <th>Version</th>
               <th>Last heard</th>
@@ -252,6 +254,19 @@ function NodesBody({ v }: { v: ClusterView }) {
                 <td className="text-end">{rate(m.stats.queries_per_sec)}</td>
                 <td className="text-end">{count(m.stats.wal_backlog)}</td>
                 <td className="text-end">{bytes(m.stats.wal_bytes)}</td>
+                <td>
+                  {m.stats.wal_peer ? (
+                    <>
+                      {m.stats.wal_peer}
+                      {(m.stats.wal_replication_lag ?? 0) > 0 && (
+                        <span className="text-secondary small"> ({count(m.stats.wal_replication_lag ?? 0)} behind)</span>
+                      )}
+                    </>
+                  ) : (
+                    <span className="text-secondary">none</span>
+                  )}
+                </td>
+                <td className="text-end">{bytes(m.stats.wal_copies_bytes ?? 0)}</td>
                 <td className="text-end">
                   <DiskUse used={m.stats.disk_used ?? 0} total={m.stats.disk_total ?? 0} />
                 </td>

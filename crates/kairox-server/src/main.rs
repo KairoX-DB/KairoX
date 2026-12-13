@@ -360,6 +360,25 @@ async fn main() -> ExitCode {
             }
         };
         kairox_api::cluster::attach(&api, c.clone());
+        // Keep copies of the others' write-ahead logs, and copy this
+        // node's to one of them (ADR 0018).
+        if let Some(w) = &wal_store {
+            let dir = cfg.node.data_dir.join("wal-replicas");
+            if let Err(e) = c.enable_replicas(&dir) {
+                tracing::error!("{e}");
+                return ExitCode::FAILURE;
+            }
+            if cfg.cluster.replicate_wal {
+                let rcfg = kairox_storage::buffered::ReplicationConfig {
+                    ack: cfg.cluster.replication_ack,
+                    ..Default::default()
+                };
+                tracing::info!(ack = ?rcfg.ack, "wal replication on");
+                w.start_replication(c.clone(), rcfg);
+            } else {
+                tracing::warn!("wal replication is off: writes not yet in Cassandra are lost if this server's disk is");
+            }
+        }
         // Only coordinator and all nodes compete for the lease; on the
         // others roll-ups and schedules never run.
         if cfg.node.role.coordinates() {

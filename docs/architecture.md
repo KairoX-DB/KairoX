@@ -123,6 +123,9 @@ Phase 1 as built:
 Discovery by seed list, DNS, Kubernetes or mDNS, with a Cassandra registry
 table as fallback. Membership by gossip (`chitchat`). Series hash into 4,096
 virtual shards spread over ingest nodes. See [ADR 0007](adr/0007-gossip-wal-split-clusters.md).
+Each node copies its WAL to one peer (`kairox_storage::buffered` sender,
+`kairox_cluster::replica` receiver), which replays the copy into storage when
+the node dies; see [ADR 0018](adr/0018-wal-peer-replication.md).
 
 ## Deployment (Linux-first)
 

@@ -13,6 +13,10 @@ service Cluster {
   // Write points for series this node owns, sent by the node that
   // received them. Answered once they are in this node's write-ahead log.
   rpc Forward(ForwardRequest) returns (ForwardReply);
+  // Keep a copy of write-ahead log records of the sending node (ADR 0018).
+  // Answered once the copy is on this node's disk. The receiver writes
+  // the copy into storage if the sender dies before flushing it.
+  rpc Replicate(ReplicateRequest) returns (ReplicateReply);
 }
 
 message MemberState {
@@ -52,4 +56,24 @@ message ForwardRequest {
 
 message ForwardReply {
   uint64 points = 1;
+}
+
+message WalRecord {
+  uint64 lsn = 1;
+  // The record as in the sender's log (kairox-wal codec).
+  bytes payload = 2;
+}
+
+message ReplicateRequest {
+  // Node whose log this is.
+  string from = 1;
+  int64 generation = 2;
+  // Last LSN the sender has written to storage: copies up to it can go.
+  uint64 flushed = 3;
+  repeated WalRecord records = 4;
+}
+
+message ReplicateReply {
+  // Highest LSN of the sender this node holds a copy of.
+  uint64 held_lsn = 1;
 }

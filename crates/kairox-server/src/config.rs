@@ -1073,6 +1073,23 @@ pub fn registry() -> Registry {
             .help("How often a server tells others what it knows."),
     )
     .add(
+        Setting::bool("cluster.replicate_wal", "Copy unsaved writes to another server")
+            .default(true)
+            .help("Each server keeps a copy of its write-ahead log on one other server. If a server dies before its writes reach Cassandra, the other server stores them. Costs network traffic about equal to the incoming data. Recommended on."),
+    )
+    .add(
+        Setting::choice(
+            "cluster.replication_ack",
+            "Confirm writes",
+            vec![
+                Choice::new("peer", "After the copy (safest)", "A write is confirmed once it is on this server's disk and on the other server's. Adds about one network round trip."),
+                Choice::new("local", "After the local save (faster)", "A write is confirmed once it is on this server's disk; the copy follows a moment later. A server lost at that moment can lose its last writes."),
+            ],
+        )
+        .default("peer")
+        .help("When the sender is told a write worked, with the copy above on. If the other server does not answer within 2 seconds, writes are confirmed with the local save only until it does."),
+    )
+    .add(
         Setting::int("cluster.dead_after_ms", "Declare a server gone after", 150, 3_600_000)
             .default(d.dead_after_ms as i64)
             .unit("ms")

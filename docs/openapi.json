@@ -6590,6 +6590,25 @@
             "type": "integer",
             "format": "int64",
             "minimum": 0
+          },
+          "wal_peer": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The node holding the copy of this node's write-ahead log (ADR 0018)."
+          },
+          "wal_replication_lag": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Log records not yet copied to `wal_peer`.",
+            "minimum": 0
+          },
+          "wal_copies_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Bytes of other nodes' log copies kept on this node.",
+            "minimum": 0
           }
         }
       },

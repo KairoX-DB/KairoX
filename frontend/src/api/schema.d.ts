@@ -2217,6 +2217,18 @@ export interface components {
             disk_used?: number;
             /** Format: int64 */
             disk_total?: number;
+            /** @description The node holding the copy of this node's write-ahead log (ADR 0018). */
+            wal_peer?: string | null;
+            /**
+             * Format: int64
+             * @description Log records not yet copied to `wal_peer`.
+             */
+            wal_replication_lag?: number;
+            /**
+             * Format: int64
+             * @description Bytes of other nodes' log copies kept on this node.
+             */
+            wal_copies_bytes?: number;
         };
         PasswordChange: {
             current: string;

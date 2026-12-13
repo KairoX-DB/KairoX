@@ -19,13 +19,20 @@
 //! visible yet (normally a few milliseconds; longer while the backend is
 //! down). Deletes first wait until the log is flushed so a buffered write
 //! cannot bring deleted data back.
+//!
+//! With [`BufferedStore::start_replication`] a second task tails the log
+//! and copies every record to one other node ([`ReplicaSink`], ADR 0018).
+//! In [`ReplicationAck::Peer`] mode a write is acknowledged only once the
+//! copy is on the peer too (or after [`ReplicationConfig::timeout`], when
+//! the peer is slow or gone: then writes go on with the local copy only
+//! until the peer answers again).
 
 use crate::{MetaStore, PointStore, ScanOptions, SeriesData, SeriesIndex, Storage, TagFilter};
 use async_trait::async_trait;
 use kairox_core::{Error, Result, Tags, Timestamp, WriteBatch};
 use kairox_wal::{Wal, WalConfig, WalReader, codec};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
@@ -73,12 +80,128 @@ pub struct BufferStats {
     pub last_error: Option<String>,
 }
 
+/// When a replicated write is acknowledged (ADR 0018).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ReplicationAck {
+    /// Once the write is on this node's disk; the copy follows a moment later.
+    Local,
+    /// Once the write is on this node's disk and on the peer's (default).
+    #[default]
+    Peer,
+}
+
+/// How the log is copied to a peer.
+#[derive(Debug, Clone)]
+pub struct ReplicationConfig {
+    pub ack: ReplicationAck,
+    /// Longest wait for the peer's copy before a write is acknowledged
+    /// anyway (and later writes stop waiting until the peer answers again).
+    pub timeout: Duration,
+    /// Most record bytes sent in one call. Default 4 MiB.
+    pub max_batch_bytes: usize,
+}
+
+impl Default for ReplicationConfig {
+    fn default() -> Self {
+        ReplicationConfig { ack: ReplicationAck::Peer, timeout: Duration::from_secs(2), max_batch_bytes: 4 << 20 }
+    }
+}
+
+/// Where the log is copied to: another node (`kairox-cluster`).
+#[async_trait]
+pub trait ReplicaSink: Send + Sync {
+    /// The node that should hold the copy now, or `None` when there is no
+    /// other node.
+    fn peer(&self) -> Option<String>;
+
+    /// Store `records` (`(lsn, payload)`, in LSN order, possibly empty)
+    /// durably on `peer`. `flushed` is the last LSN this node has written
+    /// to the backend: the peer may drop its copies up to there.
+    async fn send(&self, peer: &str, records: &[(u64, Vec<u8>)], flushed: u64) -> Result<()>;
+}
+
+/// Replication figures, for the status page and metrics.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ReplicationStats {
+    pub peer: Option<String>,
+    /// The last copy worked.
+    pub peer_ok: bool,
+    /// Last LSN the peer holds (or that no longer needs a copy).
+    pub replicated_lsn: u64,
+    pub sent_bytes: u64,
+    pub sent_records: u64,
+    pub errors: u64,
+    /// Writes acknowledged without the peer's copy because it took too long.
+    pub timeouts: u64,
+    pub last_error: Option<String>,
+}
+
+struct Replication {
+    cfg: ReplicationConfig,
+    /// Last LSN that is on the peer, or flushed.
+    replicated: watch::Sender<u64>,
+    peer: Mutex<Option<String>>,
+    peer_ok: AtomicBool,
+    sent_bytes: AtomicU64,
+    sent_records: AtomicU64,
+    errors: AtomicU64,
+    timeouts: AtomicU64,
+    last_error: Mutex<Option<String>>,
+    task: Mutex<Option<JoinHandle<()>>>,
+}
+
+impl Replication {
+    fn stats(&self) -> ReplicationStats {
+        ReplicationStats {
+            peer: self.peer.lock().unwrap_or_else(|e| e.into_inner()).clone(),
+            peer_ok: self.peer_ok.load(Ordering::Relaxed),
+            replicated_lsn: *self.replicated.borrow(),
+            sent_bytes: self.sent_bytes.load(Ordering::Relaxed),
+            sent_records: self.sent_records.load(Ordering::Relaxed),
+            errors: self.errors.load(Ordering::Relaxed),
+            timeouts: self.timeouts.load(Ordering::Relaxed),
+            last_error: self.last_error.lock().unwrap_or_else(|e| e.into_inner()).clone(),
+        }
+    }
+
+    /// In peer mode, wait until `lsn` is on the peer (or flushed).
+    async fn wait(&self, wal: &Wal, lsn: u64) {
+        if self.cfg.ack != ReplicationAck::Peer
+            || !self.peer_ok.load(Ordering::Relaxed)
+            || self.peer.lock().unwrap_or_else(|e| e.into_inner()).is_none()
+            || wal.acked() >= lsn
+        {
+            return;
+        }
+        let mut rx = self.replicated.subscribe();
+        if tokio::time::timeout(self.cfg.timeout, rx.wait_for(|&r| r >= lsn)).await.is_err() {
+            self.timeouts.fetch_add(1, Ordering::Relaxed);
+            if self.peer_ok.swap(false, Ordering::Relaxed) {
+                tracing::warn!(
+                    timeout = ?self.cfg.timeout,
+                    "wal replication: the peer is too slow; acknowledging writes with the local copy only until it catches up"
+                );
+            }
+        }
+    }
+
+    fn fail(&self, e: impl std::fmt::Display) {
+        self.errors.fetch_add(1, Ordering::Relaxed);
+        *self.last_error.lock().unwrap_or_else(|e| e.into_inner()) = Some(e.to_string());
+        if self.peer_ok.swap(false, Ordering::Relaxed) {
+            tracing::warn!(error = %e, "wal replication: copying to the peer failed; retrying");
+        }
+    }
+}
+
 pub struct BufferedStore<S: Storage + 'static> {
     inner: Arc<S>,
     wal: Arc<Wal>,
     state: Arc<State>,
     cfg: BufferConfig,
     task: JoinHandle<()>,
+    replication: OnceLock<Arc<Replication>>,
 }
 
 impl<S: Storage + 'static> BufferedStore<S> {
@@ -99,7 +222,40 @@ impl<S: Storage + 'static> BufferedStore<S> {
             flushed,
         });
         let task = tokio::spawn(flusher(inner.clone(), wal.clone(), state.clone(), cfg.clone()));
-        Ok(BufferedStore { inner, wal, state, cfg, task })
+        Ok(BufferedStore { inner, wal, state, cfg, task, replication: OnceLock::new() })
+    }
+
+    /// Copy every log record to the peer `sink` names (ADR 0018). Records
+    /// already in the log and not yet flushed are copied first. Call once.
+    pub fn start_replication(&self, sink: Arc<dyn ReplicaSink>, cfg: ReplicationConfig) {
+        let (replicated, _) = watch::channel(self.wal.acked());
+        let r = Arc::new(Replication {
+            cfg,
+            replicated,
+            peer: Mutex::new(None),
+            peer_ok: AtomicBool::new(false),
+            sent_bytes: AtomicU64::new(0),
+            sent_records: AtomicU64::new(0),
+            errors: AtomicU64::new(0),
+            timeouts: AtomicU64::new(0),
+            last_error: Mutex::new(None),
+            task: Mutex::new(None),
+        });
+        if self.replication.set(r.clone()).is_err() {
+            return;
+        }
+        let t = tokio::spawn(replicator(self.wal.clone(), r.clone(), sink));
+        *r.task.lock().unwrap_or_else(|e| e.into_inner()) = Some(t);
+    }
+
+    /// Replication figures, when replication is on.
+    pub fn replication_stats(&self) -> Option<ReplicationStats> {
+        self.replication.get().map(|r| r.stats())
+    }
+
+    /// The write-ahead log.
+    pub fn wal(&self) -> &Arc<Wal> {
+        &self.wal
     }
 
     pub fn stats(&self) -> BufferStats {
@@ -137,6 +293,122 @@ impl<S: Storage + 'static> BufferedStore<S> {
 impl<S: Storage + 'static> Drop for BufferedStore<S> {
     fn drop(&mut self) {
         self.task.abort();
+        if let Some(r) = self.replication.get()
+            && let Some(t) = r.task.lock().unwrap_or_else(|e| e.into_inner()).take()
+        {
+            t.abort();
+        }
+    }
+}
+
+/// Tail the log and copy records to the peer, in LSN order. Starts over
+/// from the first unflushed record whenever the peer changes, so a new
+/// peer gets everything it may be asked to replay.
+async fn replicator(wal: Arc<Wal>, rep: Arc<Replication>, sink: Arc<dyn ReplicaSink>) {
+    let mut head = wal.subscribe();
+    let mut peer: Option<String> = None;
+    let mut reader: Option<WalReader> = None;
+    let mut sent_flushed = 0u64;
+    let mut delay = Duration::from_millis(100);
+    loop {
+        let want = sink.peer();
+        if want != peer {
+            match &want {
+                Some(p) => tracing::info!(peer = %p, "wal replication: copying the write-ahead log to {p}"),
+                None => tracing::warn!("wal replication: no other node to copy the write-ahead log to"),
+            }
+            peer = want;
+            reader = None;
+            sent_flushed = 0;
+            *rep.peer.lock().unwrap_or_else(|e| e.into_inner()) = peer.clone();
+            rep.replicated.send_replace(wal.acked());
+            // A new peer is trusted once it has answered.
+            rep.peer_ok.store(false, Ordering::Relaxed);
+        }
+        let Some(p) = peer.clone() else {
+            let _ = tokio::time::timeout(Duration::from_millis(500), head.changed()).await;
+            continue;
+        };
+        let acked = wal.acked();
+        if reader.as_ref().is_none_or(|r| r.position() <= acked) {
+            reader = Some(wal.reader(acked + 1));
+            rep.replicated.send_if_modified(|r| {
+                let m = (*r).max(acked);
+                std::mem::replace(r, m) != m
+            });
+        }
+        let mut r = reader.take().expect("reader present");
+        let max = rep.cfg.max_batch_bytes;
+        let (r, recs) = match tokio::task::spawn_blocking(move || {
+            let out = r.read(max);
+            (r, out)
+        })
+        .await
+        {
+            Ok(v) => v,
+            Err(e) => {
+                tracing::error!(error = %e, "wal replication: reader task failed");
+                return;
+            }
+        };
+        let recs = match recs {
+            Ok(v) => {
+                reader = Some(r);
+                v
+            }
+            Err(e) => {
+                // A segment flushed and deleted under the reader: start again
+                // after the flushed records.
+                tracing::debug!(error = %e, "wal replication: read failed; reopening");
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                continue;
+            }
+        };
+        if recs.is_empty() {
+            // Caught up. Tell the peer how far this node has flushed now
+            // and then, so it can drop its copies; and check a new or
+            // failed peer answers, so writes wait for it again.
+            if acked > sent_flushed || !rep.peer_ok.load(Ordering::Relaxed) {
+                match tokio::time::timeout(rep.cfg.timeout, sink.send(&p, &[], acked)).await {
+                    Ok(Ok(())) => {
+                        sent_flushed = acked;
+                        rep.peer_ok.store(true, Ordering::Relaxed);
+                    }
+                    Ok(Err(e)) => rep.fail(e),
+                    Err(_) => rep.fail("timed out"),
+                }
+            }
+            let _ = tokio::time::timeout(Duration::from_secs(1), head.changed()).await;
+            continue;
+        }
+        let first = recs[0].0;
+        let last = recs.last().map_or(first, |r| r.0);
+        let bytes: usize = recs.iter().map(|r| r.1.len()).sum();
+        match tokio::time::timeout(rep.cfg.timeout.max(Duration::from_secs(5)), sink.send(&p, &recs, acked)).await {
+            Ok(Ok(())) => {
+                rep.sent_bytes.fetch_add(bytes as u64, Ordering::Relaxed);
+                rep.sent_records.fetch_add(recs.len() as u64, Ordering::Relaxed);
+                rep.replicated.send_if_modified(|r| {
+                    let m = (*r).max(last);
+                    std::mem::replace(r, m) != m
+                });
+                sent_flushed = acked;
+                if !rep.peer_ok.swap(true, Ordering::Relaxed) {
+                    tracing::info!(peer = %p, "wal replication: the peer has the copy");
+                }
+                delay = Duration::from_millis(100);
+            }
+            res => {
+                match res {
+                    Ok(Err(e)) => rep.fail(e),
+                    _ => rep.fail("timed out"),
+                }
+                // Send the same records again.
+                reader = Some(wal.reader(first));
+                tokio::time::sleep(delay).await;
+                delay = (delay * 2).min(Duration::from_secs(5));
+            }
+        }
     }
 }
 
@@ -308,7 +580,10 @@ impl<S: Storage + 'static> PointStore for BufferedStore<S> {
         if batches.is_empty() {
             return Ok(());
         }
-        self.wal.append(codec::encode(&batches)).await.map_err(wal_error)?;
+        let lsn = self.wal.append(codec::encode(&batches)).await.map_err(wal_error)?;
+        if let Some(r) = self.replication.get() {
+            r.wait(&self.wal, lsn).await;
+        }
         Ok(())
     }
 
@@ -386,6 +661,19 @@ impl<S: Storage + 'static> MetaStore for BufferedStore<S> {
 
     async fn status(&self) -> Vec<String> {
         let mut v = self.inner.status().await;
+        if let Some(r) = self.replication_stats() {
+            v.push(match (&r.peer, r.peer_ok) {
+                (None, _) => "WAL replication: no peer (no other node)".to_string(),
+                (Some(p), true) => format!(
+                    "WAL replication: OK (peer {p}, lag {} records)",
+                    self.wal.head().saturating_sub(r.replicated_lsn)
+                ),
+                (Some(p), false) => format!(
+                    "WAL replication: FAILING (peer {p}{})",
+                    r.last_error.map(|e| format!(", last error: {e}")).unwrap_or_default()
+                ),
+            });
+        }
         let s = self.stats();
         v.push(format!(
             "WAL: {} (backlog {} records, {} bytes on disk, {} dead-letter records{})",
@@ -419,6 +707,26 @@ impl<S: Storage + 'static> MetaStore for BufferedStore<S> {
                 s.dead_letter_records,
             ),
         ]);
+        if let Some(r) = self.replication_stats() {
+            v.extend([
+                m(
+                    "kairox_wal_replication_lag_records",
+                    "WAL records not yet copied to the peer node",
+                    false,
+                    s.head_lsn.saturating_sub(r.replicated_lsn.max(s.flushed_lsn)),
+                ),
+                m("kairox_wal_replication_up", "1 when the peer node holds the WAL copy", false, u64::from(r.peer_ok)),
+                m("kairox_wal_replicated_bytes_total", "WAL bytes copied to the peer node", true, r.sent_bytes),
+                m("kairox_wal_replicated_records_total", "WAL records copied to the peer node", true, r.sent_records),
+                m("kairox_wal_replication_errors_total", "Failed copies to the peer node", true, r.errors),
+                m(
+                    "kairox_wal_replication_timeouts_total",
+                    "Writes acknowledged without the peer's copy because it was too slow",
+                    true,
+                    r.timeouts,
+                ),
+            ]);
+        }
         v
     }
 }
@@ -633,6 +941,75 @@ mod tests {
             }
         }
         assert!(matches!(err, Some(Error::Unavailable(_))), "{err:?}");
+    }
+
+    /// A peer in memory: keeps every record it is sent, can be switched off.
+    #[derive(Default)]
+    struct FakePeer {
+        peer: Mutex<Option<String>>,
+        up: AtomicBool,
+        got: Mutex<std::collections::BTreeMap<(String, u64), Vec<u8>>>,
+        flushed: AtomicU64,
+    }
+
+    #[async_trait]
+    impl ReplicaSink for FakePeer {
+        fn peer(&self) -> Option<String> {
+            self.peer.lock().unwrap().clone()
+        }
+        async fn send(&self, peer: &str, records: &[(u64, Vec<u8>)], flushed: u64) -> Result<()> {
+            if !self.up.load(Ordering::SeqCst) {
+                return Err(Error::Unavailable("peer down".into()));
+            }
+            let mut g = self.got.lock().unwrap();
+            for (lsn, r) in records {
+                g.insert((peer.to_string(), *lsn), r.clone());
+            }
+            self.flushed.fetch_max(flushed, Ordering::SeqCst);
+            Ok(())
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn replication_copies_before_ack_and_resends_to_a_new_peer() {
+        let dir = tempfile::tempdir().unwrap();
+        // Cassandra down: nothing is flushed, so every record must be copied.
+        let backend = Arc::new(Flaky { inner: MemoryStore::new(), up: AtomicBool::new(false), poison_ts: None });
+        let store = BufferedStore::open(backend, BufferConfig::new(WalConfig::new(dir.path()))).unwrap();
+        let peer = Arc::new(FakePeer { up: AtomicBool::new(true), ..Default::default() });
+        *peer.peer.lock().unwrap() = Some("b".into());
+        store.start_replication(peer.clone(), ReplicationConfig::default());
+        // The first write may go before the peer has answered once.
+        store.write(vec![wb(1)]).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        for ts in 2..=20 {
+            store.write(vec![wb(ts)]).await.unwrap();
+            // Acknowledged: the peer has it already.
+            let lsn = store.wal().head();
+            assert!(peer.got.lock().unwrap().contains_key(&("b".to_string(), lsn)), "lsn {lsn} not on the peer");
+        }
+        // A new peer gets every unflushed record, old ones included.
+        *peer.peer.lock().unwrap() = Some("c".into());
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        let on_c = peer.got.lock().unwrap().keys().filter(|(p, _)| p == "c").count();
+        assert_eq!(on_c, 20);
+        let st = store.replication_stats().unwrap();
+        assert!(st.peer_ok && st.peer.as_deref() == Some("c"), "{st:?}");
+
+        // Peer gone: writes wait once (the timeout), then go on locally.
+        peer.up.store(false, Ordering::SeqCst);
+        let t = Instant::now();
+        for ts in 21..=25 {
+            store.write(vec![wb(ts)]).await.unwrap();
+        }
+        assert!(t.elapsed() < Duration::from_secs(4), "{:?}", t.elapsed());
+        assert!(!store.replication_stats().unwrap().peer_ok);
+        // It comes back and catches up.
+        peer.up.store(true, Ordering::SeqCst);
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        let on_c = peer.got.lock().unwrap().keys().filter(|(p, _)| p == "c").count();
+        assert_eq!(on_c, 25);
+        assert!(store.metrics().iter().any(|m| m.name == "kairox_wal_replication_lag_records" && m.value == 0.0));
     }
 
     #[tokio::test(flavor = "multi_thread")]

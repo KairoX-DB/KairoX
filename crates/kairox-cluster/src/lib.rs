@@ -12,6 +12,7 @@
 
 pub mod discovery;
 pub mod membership;
+pub mod replica;
 pub mod rpc;
 pub mod shard;
 
@@ -214,6 +215,13 @@ pub struct ClusterConfig {
     /// A member whose heartbeat has not risen for this long is dead and its
     /// shards move. Default 10,000.
     pub dead_after_ms: u64,
+    /// Copy this node's write-ahead log to one other node, which writes the
+    /// copy into storage if this node dies first (ADR 0018). Default true.
+    pub replicate_wal: bool,
+    /// When a write is confirmed with replication on: `peer` (default),
+    /// once the copy is on the other node too; `local`, once it is on this
+    /// node's disk (the copy follows a moment later).
+    pub replication_ack: kairox_storage::buffered::ReplicationAck,
 }
 
 impl Default for ClusterConfig {
@@ -231,6 +239,8 @@ impl Default for ClusterConfig {
             forward_writes: true,
             gossip_interval_ms: 1_000,
             dead_after_ms: 10_000,
+            replicate_wal: true,
+            replication_ack: kairox_storage::buffered::ReplicationAck::Peer,
         }
     }
 }
@@ -287,6 +297,15 @@ pub struct NodeStats {
     pub disk_used: u64,
     #[serde(default)]
     pub disk_total: u64,
+    /// The node holding the copy of this node's write-ahead log (ADR 0018).
+    #[serde(default)]
+    pub wal_peer: Option<String>,
+    /// Log records not yet copied to `wal_peer`.
+    #[serde(default)]
+    pub wal_replication_lag: u64,
+    /// Bytes of other nodes' log copies kept on this node.
+    #[serde(default)]
+    pub wal_copies_bytes: u64,
 }
 
 /// One node as this node sees it.
