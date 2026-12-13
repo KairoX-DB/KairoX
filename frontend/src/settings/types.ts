@@ -23,6 +23,8 @@ export interface SettingAction {
 /** What an action returns; connection tests give at least ok and message. */
 export interface ActionResult {
   ok?: boolean
+  /** Shown instead of Works / Failed (e.g. "Automatic certificate"). */
+  title?: string
   message?: string
   millis?: number
   [k: string]: unknown

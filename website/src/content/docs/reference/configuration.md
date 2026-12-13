@@ -29,6 +29,8 @@ In phase 2 every setting will also be editable in the web UI.
 | `query_cache_points` | `2000000` | Points the query cache (`cache_time`) holds in all, about 50 MB; oldest entries go first. `0` turns the cache off |
 | `stamp_server_time` | `false` | Give every value written over HTTP without a server timestamp the time KairoX received it. Costs 8 bytes per stored value |
 | `max_clock_drift_secs` | `300` | Points further ahead of the server clock are counted (`kairox_future_points_total`) and logged once a minute |
+| `self_signed_tls` | `false` | HTTPS with a certificate KairoX makes, keeps in `<data_dir>/tls/` and renews itself, when `[http.tls]` is not set. Env `KAIROX_SELF_SIGNED_TLS` |
+| `tls_names` | `[]` | More host names or addresses for that certificate; localhost, the host name and the machine's IPv4 addresses are always listed |
 
 ### `[http.tls]`
 

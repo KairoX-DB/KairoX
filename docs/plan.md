@@ -126,6 +126,7 @@ WAL peer replication, ACL tag conditions, client certs, query limits, Postgres b
 - [ ] WAL replication to a peer node
 - [ ] Tag conditions in ACL rules
 - [ ] Client-certificate login
+- [x] Automatic self-signed HTTPS certificate (one switch, renewed by KairoX, fingerprint in the UI)
 - [ ] Per-user query limits
 - [ ] Postgres backend
 - [ ] Electronic signatures and validation package
