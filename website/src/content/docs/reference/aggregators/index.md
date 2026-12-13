@@ -1,6 +1,6 @@
 ---
-title: Aggregators
-description: What each KairoX aggregator does, its parameters, and how chains work.
+title: "Aggregators"
+description: "What each KairoX aggregator does, its parameters, and how chains work."
 ---
 
 Aggregators turn raw points into the numbers you want: averages per 15 minutes, daily totals, rates of change. A metric's `aggregators` array is a **chain**: each aggregator runs on the output of the one before it.

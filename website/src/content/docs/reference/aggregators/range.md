@@ -1,6 +1,6 @@
 ---
-title: Range aggregators
-description: avg, sum, count, min, max, first, last, dev, percentile and least_squares, with worked examples.
+title: "Range aggregators"
+description: "avg, sum, count, min, max, first, last, dev, percentile and least_squares, with worked examples."
 ---
 
 Range aggregators cut a series into buckets of width `sampling` and reduce each bucket to one value (two for `least_squares`). Empty buckets give no output.

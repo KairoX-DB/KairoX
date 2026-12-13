@@ -1,6 +1,6 @@
 ---
-title: Point aggregators
-description: diff, rate, sampler, div, scale, filter, score, sma and trim, with worked examples.
+title: "Point aggregators"
+description: "diff, rate, sampler, div, scale, filter, score, sma and trim, with worked examples."
 ---
 
 Point aggregators transform each point, or each pair of consecutive points. They ignore buckets, so `sampling` is not needed (except as a unit for `rate` and `sampler`).

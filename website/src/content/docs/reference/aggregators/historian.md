@@ -1,6 +1,6 @@
 ---
-title: Historian aggregates
-description: twa, interpolate, at_time and duration_in_state: time-weighted aggregates for process data (KairoX only).
+title: "Historian aggregates"
+description: "twa, interpolate, at_time and duration_in_state: time-weighted aggregates for process data (KairoX only)."
 ---
 
 For process data, the time a value was held matters more than how many samples were taken: a sensor that reports every second while a pump runs and every minute while it is idle makes `avg` lean toward the running value. These four weigh by time instead. KairosDB has none of them.
