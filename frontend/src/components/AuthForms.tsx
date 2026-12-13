@@ -148,6 +148,7 @@ export function LoginScreen() {
             onChange={(e) => setUsername(e.target.value)}
             autoComplete="username"
             placeholder="admin or your user name"
+            autoFocus
             required
           />
         </Field>
@@ -161,7 +162,6 @@ export function LoginScreen() {
             onChange={(e) => setPassword(e.target.value)}
             placeholder="Your password"
             autoComplete="current-password"
-            autoFocus
             required
           />
           <button type="button" className="kx-auth-show" onClick={() => setShow((v) => !v)}>
