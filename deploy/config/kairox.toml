@@ -1,7 +1,8 @@
 # KairoX node configuration. Installed as /etc/kairox/kairox.toml.
 # Environment variables override: KAIROX_LISTEN, KAIROX_ADMIN_LISTEN,
 # KAIROX_DATA_DIR, KAIROX_CASSANDRA (comma-separated contact points; selects
-# the cassandra backend), KAIROX_ACCESS_MODE, KAIROX_UI_DIR, KAIROX_JOBS_STORAGE.
+# the cassandra backend), KAIROX_CASSANDRA_PASSWORD, KAIROX_ACCESS_MODE, KAIROX_UI_DIR,
+# KAIROX_JOBS_STORAGE, KAIROX_KAFKA_BROKERS, KAIROX_KAFKA_CONSUMER_INDEX.
 # Changes made on the web UI's Settings page are saved in <data_dir>/settings.json
 # and win over this file; environment variables win over both.
 
@@ -44,6 +45,7 @@ backend = "memory"
 # keyspace = "kairox"
 # write_datacenter = "dc_write"
 # read_datacenter = "dc_read"         # default: same as write_datacenter
+# read_consistency = "local_quorum"  # or local_one: faster reads in the read datacenter, may lag the newest writes
 # replication = { dc_write = 3 }      # used when KairoX creates the keyspace; default 1
 # create_schema = true
 # username = "kairox"
@@ -106,3 +108,50 @@ enabled = false
 listen = "127.0.0.1:8090"             # this host only; 0.0.0.0:8090 for connectors elsewhere
 # tls = { cert_file = "/etc/kairox/tls/server.pem", key_file = "/etc/kairox/tls/server.key" }
 max_batch_points = 50000              # most points in one write batch
+
+# Several servers as one (docs: Cluster). Needs Cassandra storage. Each
+# series belongs to one ingest server; writes sent to any server reach it.
+[cluster]
+enabled = false
+# node_id = "kairox-1"                # unique and stable; default the host name ($KAIROX_NODE_ID)
+cluster_id = "kairox"
+# secret = "at least 16 characters, the same on every server"   # $KAIROX_CLUSTER_SECRET
+rpc_listen = "0.0.0.0:8091"           # cluster port: membership and forwarded writes
+# rpc_advertise = "10.0.0.5:8091"     # when others must dial another address
+# http_advertise = "10.0.0.5:8080"
+forward_writes = true
+gossip_interval_ms = 1000
+dead_after_ms = 10000
+# How servers find each other: seeds, dns, kubernetes or mdns.
+discovery = { method = "seeds", seeds = [] }
+# On Kubernetes: discovery = { method = "kubernetes", service = "kairox-cluster", namespace = "default", port = 8091 }
+# Mutual TLS between servers (recommended on any shared network).
+# tls = { ca_file = "/etc/kairox/tls/cluster-ca.pem", cert_file = "/etc/kairox/tls/cluster.pem", key_file = "/etc/kairox/tls/cluster.key", server_name = "kairox-node" }
+
+# Deadband and swinging-door compression of incoming values. The rules per
+# metric are set in the web UI (Assets > Compression) or /api/v1/compression.
+[compression]
+enabled = true
+hold_secs = 300                       # longest a swinging-door value waits in memory
+max_series = 1000000                  # series compressed at once; more are stored as they come
+
+# Optional Kafka / Redpanda tier (ADR 0015). Off by default. Ingest servers
+# produce: a write is acknowledged only after the brokers have it. Servers
+# that consume store the topic's batches into the database and save their
+# read position (in the database) only after the points are stored.
+# [kafka]
+# enabled = false
+# brokers = ["kafka-1:9092", "kafka-2:9092", "kafka-3:9092"]   # KAIROX_KAFKA_BROKERS
+# topic = "kairox-points"
+# mode = "produce"                    # produce | consume | both
+# consumer_group = "kairox"           # name the read positions are saved under
+# consumer_count = 1                  # servers consuming the topic
+# consumer_index = 0                  # this one, 0..consumer_count (KAIROX_KAFKA_CONSUMER_INDEX, e.g. a pod name)
+# create_topic = true                 # create it if missing, with:
+# partitions = 12
+# replication_factor = 3
+# compression = "snappy"              # none | snappy | gzip
+# max_record_bytes = 900000           # larger writes are split; keep below the brokers' limit
+# fetch_max_bytes = 8388608
+# fetch_max_wait_ms = 500
+# request_timeout_ms = 10000          # unacknowledged writes get 503 after this

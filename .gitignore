@@ -24,3 +24,4 @@ Thumbs.db
 .env.*
 !.env.example
 .claude/settings.local.json
+__pycache__/

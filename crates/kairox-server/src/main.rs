@@ -7,6 +7,7 @@
 //! `KAIROX_CONNECTORS_LISTEN` (enables the connector gRPC listener),
 //! `KAIROX_DATA_DIR`, `KAIROX_CASSANDRA` (comma-separated contact points;
 //! selects the Cassandra backend), `KAIROX_ACCESS_MODE`, `KAIROX_UI_DIR`,
+//! `KAIROX_CASSANDRA_PASSWORD`, `KAIROX_KAFKA_BROKERS`, `KAIROX_KAFKA_CONSUMER_INDEX`,
 //! `RUST_LOG`.
 //!
 //! Signals: SIGTERM / Ctrl-C shut down gracefully; SIGHUP reloads TLS
@@ -213,15 +214,33 @@ async fn main() -> ExitCode {
         }
     };
     tracing::info!(config = ?path, role = ?cfg.node.role, access_mode = ?cfg.security.access_mode, "starting kairox");
+    if cfg.cluster.enabled {
+        if let Err(e) = cfg.cluster.check() {
+            tracing::error!("{e}");
+            return ExitCode::FAILURE;
+        }
+        if cfg.storage.backend != Backend::Cassandra {
+            tracing::error!("[cluster] needs storage every node shares: set [storage] backend = \"cassandra\"");
+            return ExitCode::FAILURE;
+        }
+    }
     kairox_api::tls::install_default_provider();
 
     let mut secrets: Arc<dyn SecretStore> = Arc::new(FileStore::new(cfg.node.data_dir.join("security.json")));
     let mut job_records: Arc<dyn SecretStore> = Arc::new(FileStore::new(cfg.node.data_dir.join("jobs.json")));
     let mut audit: Arc<dyn AuditStore> =
         Arc::new(FileAuditStore::new(cfg.node.data_dir.join("audit.jsonl"), cfg.security.audit_file_mb.max(1) << 20));
+    // `backend` is the database itself; `store` may add the WAL in front.
+    let backend: kairox_api::AppState;
+    // The write-ahead log, drained into Cassandra on a clean stop.
+    let mut wal_store = None;
     let store: kairox_api::AppState = match cfg.storage.backend {
         Backend::Memory => match MemoryStore::open(&cfg.node.data_dir) {
-            Ok(s) => Arc::new(s),
+            Ok(s) => {
+                let s: kairox_api::AppState = Arc::new(s);
+                backend = s.clone();
+                s
+            }
             Err(e) => {
                 tracing::error!(data_dir = %cfg.node.data_dir.display(), "open memory store: {e}");
                 return ExitCode::FAILURE;
@@ -239,6 +258,7 @@ async fn main() -> ExitCode {
                 return ExitCode::FAILURE;
             }
             let cassandra = Arc::new(CassandraStore::new(ccfg));
+            backend = cassandra.clone();
             secrets = Arc::new(CassandraSecrets(cassandra.clone()));
             job_records = Arc::new(CassandraJobs(cassandra.clone()));
             let ttl = cfg.security.audit_retention_days.saturating_mul(86_400).min(i32::MAX as u64) as i32;
@@ -258,7 +278,11 @@ async fn main() -> ExitCode {
             let mut bcfg = BufferConfig::new(wal);
             bcfg.replay_points_per_sec = cfg.wal.replay_points_per_sec;
             match BufferedStore::open(cassandra, bcfg) {
-                Ok(s) => Arc::new(s),
+                Ok(s) => {
+                    let s = Arc::new(s);
+                    wal_store = Some(s.clone());
+                    s
+                }
                 Err(e) => {
                     tracing::error!(wal_dir = %wal_dir.display(), "open write-ahead log: {e}");
                     return ExitCode::FAILURE;
@@ -266,6 +290,8 @@ async fn main() -> ExitCode {
             }
         }
     };
+
+    let store = if cfg.kafka.enabled { with_kafka(&cfg, store, backend) } else { store };
 
     let security = Arc::new(Security::open(cfg.security.access_mode, secrets.clone()).await.with_audit(audit));
 
@@ -307,16 +333,60 @@ async fn main() -> ExitCode {
         max_clock_drift: Duration::from_secs(cfg.http.max_clock_drift_secs),
         query_cache_points: cfg.http.query_cache_points,
         stamp_server_time: cfg.http.stamp_server_time,
+        compression_enabled: cfg.compression.enabled,
+        compression_hold: Duration::from_secs(cfg.compression.hold_secs.max(1)),
+        compression_max_series: cfg.compression.max_series.max(1),
     };
     tracing::info!(max_concurrent_queries = limits.max_concurrent_queries, "query limits");
-    if cfg.jobs.run_rollups {
-        kairox_api::rollups::spawn_scheduler(store.clone());
-    }
     let access_mode = cfg.security.access_mode;
+    let lease_store = store.clone();
+    let rollup_store = store.clone();
     let api = kairox_api::Api::new(store, limits);
+
+    // In a cluster: join, serve the node-to-node API, and run roll-ups and
+    // schedules only on the node holding the coordinator lease.
+    let mut cluster = None;
+    if cfg.cluster.enabled {
+        let c = match kairox_cluster::Cluster::new(
+            cfg.cluster.clone(),
+            cfg.node.role,
+            &cfg.http.listen,
+            env!("CARGO_PKG_VERSION"),
+        ) {
+            Ok(c) => c,
+            Err(e) => {
+                tracing::error!("{e}");
+                return ExitCode::FAILURE;
+            }
+        };
+        kairox_api::cluster::attach(&api, c.clone());
+        // Only coordinator and all nodes compete for the lease; on the
+        // others roll-ups and schedules never run.
+        if cfg.node.role.coordinates() {
+            let ttl = Duration::from_secs(15);
+            c.campaign(ttl, move |holder, ttl| {
+                let s = lease_store.clone();
+                async move { s.try_lease("coordinator", &holder, ttl).await }
+            });
+        }
+        tracing::info!(node_id = c.id(), role = ?cfg.node.role, rpc = c.rpc_addr(), "cluster: joining {}", cfg.cluster.cluster_id);
+        cluster = Some(c);
+    }
+    let leader: Option<Arc<dyn Fn() -> bool + Send + Sync>> = cluster.clone().map(|c| {
+        let f: Arc<dyn Fn() -> bool + Send + Sync> = Arc::new(move || c.is_leader());
+        f
+    });
+    if let Some(is_leader) = leader.clone() {
+        jobs.set_leader(move || is_leader());
+    }
+    let coordinates = cluster.is_none() || cfg.node.role.coordinates();
+    if cfg.jobs.run_rollups && coordinates {
+        kairox_api::rollups::spawn_scheduler(rollup_store, leader.clone());
+    }
     wire_live_settings(&api, &settings);
     api.set_settings(Arc::new(settings));
     kairox_api::stats::spawn_sampler(api.clone(), cfg.node.data_dir.clone());
+    kairox_api::compression::spawn(api.clone());
     if let Some(dir) = &cfg.http.ui_dir {
         tracing::info!(ui_dir = %dir.display(), "serving the web ui");
     }
@@ -390,9 +460,32 @@ async fn main() -> ExitCode {
             let _ = stop.wait_for(|s| *s).await;
         }));
     }
+    if let Some(c) = &cluster {
+        let listener = match tokio::net::TcpListener::bind(&cfg.cluster.rpc_listen).await {
+            Ok(l) => l,
+            Err(e) => {
+                tracing::error!(listen = %cfg.cluster.rpc_listen, "cluster grpc bind: {e}");
+                return ExitCode::FAILURE;
+            }
+        };
+        let loopback = listener.local_addr().is_ok_and(|a| a.ip().is_loopback());
+        if cfg.cluster.tls.is_none() && !loopback {
+            tracing::warn!(listen = %cfg.cluster.rpc_listen, "cluster port without [cluster.tls]: the secret and forwarded points travel in clear text; use mutual TLS on any shared network");
+        }
+        tracing::info!(listen = %cfg.cluster.rpc_listen, tls = cfg.cluster.tls.is_some(), "cluster grpc listening");
+        let mut stop = stop_rx.clone();
+        servers.spawn(kairox_cluster::rpc::serve(c.clone(), listener, async move {
+            let _ = stop.wait_for(|s| *s).await;
+        }));
+        c.start();
+    }
     tracing::info!(data_dir = %cfg.node.data_dir.display(), "ready");
     tokio::spawn(async move {
         shutdown_signal().await;
+        // Leave first, so the others move this node's shards at once.
+        if let Some(c) = &cluster {
+            c.leave().await;
+        }
         let _ = stop_tx.send(true);
     });
     let mut ok = true;
@@ -402,7 +495,34 @@ async fn main() -> ExitCode {
             ok = false;
         }
     }
+    // Values the swinging door still holds are stored before exit.
+    api.flush_compression().await;
+    // Store what the write-ahead log still holds, so a stopped node's points
+    // are visible without waiting for its restart. What does not make it in
+    // time stays in the log and is replayed on the next start.
+    if let Some(w) = wal_store {
+        let t0 = std::time::Instant::now();
+        match w.flush(Duration::from_secs(30)).await {
+            Ok(()) => tracing::info!(secs = t0.elapsed().as_secs_f32(), "write-ahead log drained"),
+            Err(e) => tracing::warn!("write-ahead log not fully drained, kept for the next start: {e}"),
+        }
+    }
     if ok { ExitCode::SUCCESS } else { ExitCode::FAILURE }
+}
+
+/// Put the Kafka tier in front of the store (ADR 0015). Consumers write into
+/// the backend directly: the topic, not the local WAL, is their buffer, and
+/// an offset is committed only once the backend has the points.
+fn with_kafka(cfg: &Config, store: kairox_api::AppState, backend: kairox_api::AppState) -> kairox_api::AppState {
+    let k = &cfg.kafka;
+    tracing::info!(brokers = ?k.brokers, topic = %k.topic, mode = ?k.mode, consumer = k.consumer_index, consumers = k.consumer_count, "kafka tier on");
+    let kafka = kairox_kafka::Kafka::new(k.clone());
+    let mut s = kairox_kafka::KafkaStore::new(store, kafka.clone());
+    if k.mode.consumes() {
+        let opts = kairox_kafka::ConsumerOptions { dead_letter_dir: Some(cfg.node.data_dir.join("kafka-dead-letter")) };
+        s = s.with_consumer(kairox_kafka::spawn_consumer(kafka, backend, opts));
+    }
+    Arc::new(s)
 }
 
 /// Settings the Settings page may change without a restart.
@@ -429,6 +549,18 @@ fn wire_live_settings(api: &Arc<kairox_api::Api>, settings: &kairox_api::setting
         let cfg = kairox_jobs::storage::StorageConfig { location: location.to_string(), options };
         let r = kairox_jobs::storage::test_connection(&cfg).await;
         serde_json::to_value(r).unwrap_or_default()
+    });
+    let a = api.clone();
+    settings.on_change("compression.hold_secs", move |v| {
+        a.set_compression_hold(secs(v)?);
+        Ok(())
+    });
+    let a = api.clone();
+    settings.on_change("compression.enabled", move |v| {
+        let on = v.as_bool().ok_or_else(|| "not true or false".to_string())?;
+        let a = a.clone();
+        tokio::spawn(async move { a.set_compression_enabled(on).await });
+        Ok(())
     });
     let a = api.clone();
     settings.on_change("http.max_concurrent_queries", move |v| {

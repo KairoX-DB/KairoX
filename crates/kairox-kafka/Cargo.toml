@@ -1,0 +1,29 @@
+[package]
+name = "kairox-kafka"
+description = "Optional Kafka / Redpanda tier: ingest nodes append write batches to a topic, consumer nodes store them (ADR 0015)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+async-trait.workspace = true
+futures.workspace = true
+kairox-core.workspace = true
+kairox-storage.workspace = true
+kairox-wal.workspace = true
+# Pure-Rust Kafka protocol client: no librdkafka or C toolchain. Snappy and
+# gzip are pure Rust too.
+rskafka = { version = "0.6.0", default-features = false, features = ["compression-snappy", "compression-gzip"] }
+serde.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+twox-hash.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

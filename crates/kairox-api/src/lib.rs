@@ -15,6 +15,8 @@
 //! | `GET    /api/v1/health/status`         | JSON list of status lines                      |
 //! | `GET    /api/v1/stats`                 | load history for the UI ([`stats`]); sign-in   |
 //! | `GET    /api/v1/settings`              | server settings, admin only ([`settings`])     |
+//! | `/api/v1/assets...`                    | ISA-95 asset hierarchy ([`assets`])            |
+//! | `/api/v1/compression...`               | deadband / swinging door rules ([`compression`]) |
 //! | `GET    /metrics`                      | Prometheus text format                         |
 //!
 //! Security endpoints and the access rules are in [`auth`]. Anything
@@ -28,7 +30,10 @@
 
 pub mod accounts;
 pub mod annotations;
+pub mod assets;
 pub mod auth;
+pub mod cluster;
+pub mod compression;
 pub mod connector;
 pub mod corrections;
 pub mod features;
@@ -87,6 +92,12 @@ pub struct Limits {
     pub query_cache_points: usize,
     /// Give written values without a server timestamp the receive time.
     pub stamp_server_time: bool,
+    /// Apply compression rules at ingest ([`compression`]).
+    pub compression_enabled: bool,
+    /// Longest time a swinging-door value is held before it is stored.
+    pub compression_hold: Duration,
+    /// Series with compression state; further series are not compressed.
+    pub compression_max_series: usize,
 }
 
 impl Default for Limits {
@@ -98,6 +109,9 @@ impl Default for Limits {
             max_clock_drift: Duration::from_secs(300),
             query_cache_points: DEFAULT_QUERY_CACHE_POINTS,
             stamp_server_time: false,
+            compression_enabled: true,
+            compression_hold: Duration::from_secs(compression::DEFAULT_HOLD_SECS),
+            compression_max_series: compression::DEFAULT_MAX_SERIES,
         }
     }
 }
@@ -121,6 +135,14 @@ pub struct Api {
     cache: kairox_query::cache::QueryCache,
     running: running::Running,
     connectors: connector::Registry,
+    /// Cluster membership and routing, when `[cluster]` is on.
+    cluster: std::sync::OnceLock<Arc<kairox_cluster::Cluster>>,
+    compressor: kairox_ingest::compression::Compressor,
+    compression_hold_ms: AtomicU64,
+    /// The rules in force, to apply a change only when there is one.
+    compression_rules: tokio::sync::Mutex<Vec<kairox_ingest::compression::Rule>>,
+    /// Asset changes on this node, one at a time.
+    asset_lock: tokio::sync::Mutex<()>,
 }
 
 impl Api {
@@ -139,6 +161,15 @@ impl Api {
             last_drift_log: Default::default(),
             running: Default::default(),
             connectors: Default::default(),
+            cluster: Default::default(),
+            compressor: {
+                let c = kairox_ingest::compression::Compressor::new(limits.compression_max_series);
+                c.set_enabled(limits.compression_enabled);
+                c
+            },
+            compression_hold_ms: AtomicU64::new(limits.compression_hold.as_millis() as u64),
+            compression_rules: Default::default(),
+            asset_lock: Default::default(),
         })
     }
 
@@ -150,6 +181,8 @@ impl Api {
     /// Store parsed batches: the write path shared by REST and connectors.
     /// Counts points, warns on clock drift; returns the points stored.
     /// `Error::Unavailable` means the WAL is full or storage is down: retry.
+    /// In a cluster, series another node owns go to that node
+    /// ([`kairox_cluster::Cluster::route`]).
     pub async fn ingest(&self, mut batches: Vec<kairox_core::WriteBatch>) -> kairox_core::Result<usize> {
         if self.stamp_server_time {
             let now = now_ms();
@@ -157,8 +190,27 @@ impl Api {
                 p.server_ts.get_or_insert(now);
             }
         }
+        match self.cluster.get() {
+            Some(c) => c.route(batches).await,
+            None => self.ingest_local(batches).await,
+        }
+    }
+
+    /// The cluster this node is part of.
+    pub fn cluster(&self) -> Option<&Arc<kairox_cluster::Cluster>> {
+        self.cluster.get()
+    }
+
+    /// Store batches on this node, without routing.
+    pub(crate) async fn ingest_local(&self, mut batches: Vec<kairox_core::WriteBatch>) -> kairox_core::Result<usize> {
         let points: usize = batches.iter().map(|b| b.points.len()).sum();
         check_clock_drift(self, &batches);
+        // Deadband / swinging door: may drop points, or add held ones.
+        self.compressor.apply(&mut batches, now_ms());
+        if batches.is_empty() {
+            self.metrics.points_received.fetch_add(points as u64, Relaxed);
+            return Ok(points);
+        }
         match self.store.write(batches).await {
             Ok(()) => {
                 self.metrics.points_received.fetch_add(points as u64, Relaxed);
@@ -320,6 +372,15 @@ fn data_routes(api: Ctx) -> Router {
         .route("/api/v1/rollups/status/{id}", get(rollups::status))
         .route("/api/v1/rollups/{id}", get(rollups::get_one).put(rollups::update).delete(rollups::remove))
         .route("/api/v1/rollups/{id}/run", post(rollups::run_now))
+        .route("/api/v1/assets", get(assets::list).post(assets::create))
+        .route("/api/v1/assets/levels", get(assets::levels))
+        .route("/api/v1/assets/{id}", get(assets::get_one).put(assets::update).delete(assets::remove))
+        .route("/api/v1/assets/{id}/values", get(assets::values))
+        .route("/api/v1/compression", get(compression::list))
+        .route("/api/v1/compression/rules", post(compression::put))
+        .route("/api/v1/compression/rules/{metric}", delete(compression::remove))
+        .route("/api/v1/compression/stats", get(compression::stats))
+        .route("/api/v1/compression/preview", post(compression::preview))
         .route("/api/v1/features", get(features::all))
         .route("/api/v1/features/{name}", get(features::one))
         .route("/api/v1/version", get(version))
@@ -327,6 +388,8 @@ fn data_routes(api: Ctx) -> Router {
         .route("/api/v1/health/check", get(health))
         .route("/api/v1/health/status", get(status))
         .route("/api/v1/stats", get(stats::get))
+        .route("/api/v1/cluster", get(cluster::get))
+        .route("/api/v1/cluster/storage", get(cluster::storage))
         .route("/api/v1/queries", get(running::list))
         .route("/api/v1/queries/{id}", delete(running::kill))
         .route("/metrics", get(prometheus))
@@ -350,7 +413,7 @@ fn parse_query(body: &Bytes) -> Result<kairox_query::QueryRequest, Response> {
     serde_json::from_value(body).map_err(|e| errors(StatusCode::BAD_REQUEST, vec![format!("Invalid query: {e}")]))
 }
 
-fn storage_error(e: kairox_core::Error) -> Response {
+pub(crate) fn storage_error(e: kairox_core::Error) -> Response {
     let code = match e {
         // Backpressure: tell clients to retry instead of dropping data.
         kairox_core::Error::Unavailable(_) => StatusCode::SERVICE_UNAVAILABLE,
@@ -693,6 +756,27 @@ async fn prometheus(State(api): State<Ctx>) -> Response {
     ] {
         metrics::sample(&mut body, name, help, counter, v);
     }
+    let z = api.compressor.stats();
+    for (name, help, counter, v) in [
+        (
+            "kairox_compression_received_total",
+            "Values received by metrics with a compression rule",
+            true,
+            z.received as f64,
+        ),
+        ("kairox_compression_stored_total", "Values stored by compression rules", true, z.stored as f64),
+        ("kairox_compression_held", "Values held in memory by the swinging door", false, z.held as f64),
+        ("kairox_compression_series", "Series with compression state", false, z.series as f64),
+        (
+            "kairox_compression_untracked_total",
+            "Values not compressed because the series limit was reached",
+            true,
+            z.untracked as f64,
+        ),
+    ] {
+        metrics::sample(&mut body, name, help, counter, v);
+    }
     api.connectors.render(&mut body);
+    cluster::render(&api, &mut body);
     ([(axum::http::header::CONTENT_TYPE, "text/plain; version=0.0.4")], body).into_response()
 }

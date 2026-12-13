@@ -25,6 +25,7 @@
 //! are never stored.
 
 pub mod backup;
+pub mod compress;
 pub mod crypt;
 pub mod export;
 pub mod import;
@@ -85,6 +86,8 @@ pub enum JobSpec {
     Import(import::ImportSpec),
     ImportKairosdb(kairosdb::KairosDbImportSpec),
     ConfigBackup(backup::BackupSpec),
+    /// Apply a compression rule to stored data.
+    Compress(compress::CompressSpec),
 }
 
 impl JobSpec {
@@ -94,7 +97,7 @@ impl JobSpec {
             JobSpec::ConfigBackup(_) => true,
             JobSpec::Export(e) => e.encrypted,
             JobSpec::Import(i) => i.encrypted,
-            JobSpec::ImportKairosdb(_) => false,
+            JobSpec::ImportKairosdb(_) | JobSpec::Compress(_) => false,
         }
     }
 
@@ -104,6 +107,7 @@ impl JobSpec {
             JobSpec::Import(_) => "import",
             JobSpec::ImportKairosdb(_) => "import_kairosdb",
             JobSpec::ConfigBackup(_) => "config_backup",
+            JobSpec::Compress(_) => "compress",
         }
     }
 }
@@ -339,6 +343,8 @@ pub(crate) struct Inner {
     slots: Semaphore,
     /// Reads KairosDB keyspaces; set when the backend is Cassandra.
     kairosdb: std::sync::OnceLock<Arc<dyn kairosdb::KairosDbConnect>>,
+    /// In a cluster: true while this node is the leader that runs schedules.
+    leader: std::sync::OnceLock<Box<dyn Fn() -> bool + Send + Sync>>,
 }
 
 impl Inner {
@@ -402,6 +408,7 @@ impl Jobs {
                 remote,
                 schedules: Mutex::default(),
                 kairosdb: Default::default(),
+                leader: Default::default(),
             }),
         };
         let mut restart = Vec::new();
@@ -456,7 +463,7 @@ impl Jobs {
                 tokio::time::sleep(Duration::from_secs(30)).await;
                 let Some(inner) = weak.upgrade() else { break };
                 let jobs = Jobs { inner };
-                if jobs.inner.cfg.run_schedules {
+                if jobs.inner.cfg.run_schedules && jobs.inner.leader.get().is_none_or(|is_leader| is_leader()) {
                     jobs.run_due(now_ms()).await;
                 }
                 ticks += 1;
@@ -469,6 +476,12 @@ impl Jobs {
     }
 
     /// Enable `import_kairosdb` jobs.
+    /// Run schedules only while `is_leader()` is true (the cluster's
+    /// coordinator lease), so each scheduled job starts on one node.
+    pub fn set_leader(&self, is_leader: impl Fn() -> bool + Send + Sync + 'static) {
+        let _ = self.inner.leader.set(Box::new(is_leader));
+    }
+
     pub fn set_kairosdb(&self, c: Arc<dyn kairosdb::KairosDbConnect>) {
         let _ = self.inner.kairosdb.set(c);
     }
@@ -522,6 +535,7 @@ impl Jobs {
                     return Err(SubmitError::Invalid(kairosdb::not_available().to_string()));
                 }
             }
+            JobSpec::Compress(c) => c.validate().map_err(SubmitError::Invalid)?,
             JobSpec::ConfigBackup(b) => {
                 backup::check_passphrase(&b.passphrase).map_err(SubmitError::Invalid)?;
                 secret = Some(std::mem::take(&mut b.passphrase));
@@ -718,6 +732,7 @@ impl Jobs {
                     Some(c) => kairosdb::run(&ctx, s, c.as_ref()).await,
                     None => Err(kairosdb::not_available()),
                 },
+                JobSpec::Compress(s) => compress::run(&ctx, s).await,
                 JobSpec::ConfigBackup(_) => match secret {
                     Some(p) => backup::run(&ctx, &p).await,
                     None => Err(Error::Storage("the passphrase is gone; start the backup again".into())),

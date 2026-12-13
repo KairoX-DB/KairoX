@@ -666,3 +666,85 @@ async fn bad_storage_location_is_refused_at_open() {
     .unwrap();
     assert!(e.to_string().contains("job storage: unknown storage type"), "{e}");
 }
+
+/// Compressing stored data leaves exactly what the rule would have stored
+/// on ingest, series by series (a series with more tags is its own series),
+/// across day windows; a dry run deletes nothing.
+#[tokio::test]
+async fn compress_existing_data() {
+    use crate::compress::CompressSpec;
+    use kairox_ingest::compression::{Compressor, Mode, Rule};
+    let store: Arc<dyn Storage> = Arc::new(MemoryStore::new());
+    let series = [tags(&[("site", "p1")]), tags(&[("site", "p1"), ("line", "2")]), tags(&[("site", "p9")])];
+    let mut original = vec![];
+    for (i, t) in series.iter().enumerate() {
+        // Three days, a point a minute: flat stretches, steps and a ramp.
+        let points: Vec<Point> = (0..3 * 24 * 60)
+            .map(|m: i64| {
+                let v = match (m / 90 + i as i64) % 4 {
+                    0 => 10.0,
+                    1 => 10.2 + (m % 3) as f64 * 0.1,
+                    2 => 20.0 + (m % 90) as f64,
+                    _ => 5.0,
+                };
+                Point::new(T0 + m * 60_000, Value::Double(v))
+            })
+            .collect();
+        original.push(points.clone());
+        store.write(vec![WriteBatch { name: "line.speed".into(), tags: t.clone(), points }]).await.unwrap();
+    }
+    let rule =
+        Rule { metric: "*".into(), mode: Mode::Deadband, deviation: 0.5, max_interval_ms: 0, note: String::new() };
+    let expected = |pts: &[Point], t: &Tags| -> Vec<i64> {
+        let c = Compressor::new(usize::MAX);
+        c.set_rules(std::slice::from_ref(&rule));
+        let mut b = vec![WriteBatch { name: "line.speed".into(), tags: t.clone(), points: pts.to_vec() }];
+        c.apply(&mut b, 0);
+        let mut ts: Vec<i64> = b.into_iter().chain(c.flush_all()).flat_map(|b| b.points).map(|p| p.ts).collect();
+        ts.sort_unstable();
+        // Points after the last kept one stay: newer data may follow.
+        let last = *ts.last().unwrap();
+        ts.extend(pts.iter().map(|p| p.ts).filter(|&t| t > last));
+        ts
+    };
+    let stored = |s: Arc<dyn Storage>, t: Tags| async move {
+        let f = TagFilter { tags: t.iter().map(|(k, v)| (k.clone(), vec![v.clone()])).collect() };
+        s.scan("line.speed", 0, i64::MAX, &f)
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|x| x.tags == t)
+            .unwrap()
+            .points
+            .into_iter()
+            .map(|p| p.ts)
+            .collect::<Vec<_>>()
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let jobs = jobs_on(store.clone(), dir.path()).await;
+    let spec = |dry_run| CompressSpec {
+        metrics: vec!["line.*".into()],
+        tags: [("site".to_string(), vec!["p1".to_string()])].into(),
+        start: T0,
+        end: Some(T0 + 3 * DAY),
+        rule: rule.clone(),
+        dry_run,
+    };
+    let job = jobs.submit(JobSpec::Compress(spec(true)), "admin").await.unwrap();
+    let j = finish(&jobs, &job.id).await;
+    assert_eq!(j.status, Status::Succeeded, "{j:?}");
+    assert_eq!(stored(store.clone(), series[0].clone()).await.len(), original[0].len(), "a dry run deletes nothing");
+    let would = j.summary.as_ref().unwrap()["deleted"].as_u64().unwrap();
+    assert!(would > 0);
+
+    let job = jobs.submit(JobSpec::Compress(spec(false)), "admin").await.unwrap();
+    let j = finish(&jobs, &job.id).await;
+    assert_eq!(j.status, Status::Succeeded, "{j:?}");
+    assert_eq!(j.summary.as_ref().unwrap()["deleted"].as_u64().unwrap(), would);
+    for i in 0..2 {
+        let want = expected(&original[i], &series[i]);
+        assert!(want.len() < original[i].len() / 2, "the rule compresses");
+        assert_eq!(stored(store.clone(), series[i].clone()).await, want, "series {i}");
+    }
+    assert_eq!(stored(store.clone(), series[2].clone()).await.len(), original[2].len(), "other tags untouched");
+}

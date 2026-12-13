@@ -52,7 +52,7 @@ level), 🚧 in progress, ⏳ planned.
 | Jobs page: export, import, backup, progress, downloads | 2 | ✅ |
 | Settings page: every server setting, generated from the schema (search, help, defaults, reset, validation, restart banner, test connection) | 2 | ✅ |
 | Connectors page | 2 | ⏳ |
-| Cluster page (nodes, shards, buffers) | 3 | ⏳ |
+| Cluster pages: overview, servers, shard map | 3 | ✅ |
 
 ## Security
 
@@ -65,17 +65,23 @@ level), 🚧 in progress, ⏳ planned.
 | Users, groups, per-metric ACL (exact, prefix, glob), with a test-access check | 2 | ✅ |
 | API keys limited to metric patterns | 2 | ✅ |
 | Audit log (Cassandra or file, filters and CSV download in the UI) | 2 | ✅ |
-| Node-to-node mTLS, client-certificate login | 3–4 | ⏳ |
+| Node-to-node mTLS (cluster port, with a shared cluster secret) | 3 | ✅ |
+| Client-certificate login | 4 | ⏳ |
 
 ## Cluster
 
 | Feature | Phase | Status |
 |---|---|---|
-| Node roles: ingest, query, coordinator, all | 3 | 🚧 (config only) |
-| Discovery: seeds, DNS, Kubernetes, mDNS, Cassandra registry | 3 | ⏳ |
-| Gossip membership (`chitchat`) | 3 | ⏳ |
-| 4,096 virtual shards, rendezvous hashing, gRPC forwarding | 3 | ⏳ |
-| Optional Kafka / Redpanda tier | 3 | ⏳ |
+| Node roles: ingest, query, coordinator, all | 3 | ✅ |
+| Discovery: seeds, DNS, Kubernetes (headless Service), mDNS | 3 | ✅ |
+| Gossip membership over the authenticated gRPC cluster port (ADR 0016) | 3 | ✅ |
+| 4,096 virtual shards, rendezvous hashing, gRPC forwarding, local fallback | 3 | ✅ |
+| Leader election (Cassandra lease) for roll-ups and schedules | 3 | ✅ |
+| Separate read datacenter with its own consistency | 3 | ✅ |
+| Cassandra topology and scaling advice: snitch, datacenters, racks, replication, disk use per server (`/api/v1/cluster/storage`, Cluster > Storage) | 3 | ✅ |
+| Multi-server and failure tests on real servers ([report](https://bisudw.github.io/KairoX/project/test-report/)) | 3 | ✅ |
+| Query nodes reading unflushed WAL tails | 4 | ⏳ |
+| Optional Kafka / Redpanda tier (`[kafka]`: produce, consume or both; pure-Rust client; ack after the brokers, offsets committed after the store write; `kairox_kafka_*` metrics; [ADR 0015](adr/0015-kafka-tier.md)) | 3 | ✅ (no broker TLS/SASL, static partition assignment) |
 | WAL replication to a peer | 4 | ⏳ |
 
 ## Industrial historian
@@ -89,8 +95,9 @@ level), 🚧 in progress, ⏳ planned.
 | Historian aggregates: `twa`, `interpolate`, `at_time`, `duration_in_state` | 2 | ✅ |
 | String, boolean and state values | 2 | ✅ |
 | Connector gRPC interface (`kairox.connector.v1`: handshake, health, streaming write with acks and backpressure) and `kairox-connector-sdk` client with retries and reconnect ([docs/connectors.md](connectors.md)) | 2 | ✅ (store-and-forward on disk and the Connectors page to come) |
-| Deadband and swinging-door compression | 3 | ⏳ |
-| ISA-95 asset hierarchy | 3 | ⏳ |
+| Deadband and swinging-door compression per metric or prefix, at ingest, with stats and a preview on stored data (`/api/v1/compression`, Assets > Compression) | 3 | ✅ |
+| ISA-95 asset hierarchy with metric bindings and live values (`/api/v1/assets`, Assets > Asset tree) | 3 | ✅ |
+| Compressing stored data with a deadband or swinging-door rule (job `compress`, Assets > Compression), with a dry run | 3 | ✅ |
 | Clock drift warnings (`max_clock_drift_secs`, `kairox_future_points_total`) | 1 | ✅ |
 
 ## Connectors (separate releases)
@@ -112,4 +119,5 @@ Historical Access server, Modbus TCP.
 | Scheduled exports and backups | 2 | ✅ |
 | Job files in S3 (and MinIO, Ceph, R2), Azure Blob, GCS or a mounted directory (`[jobs] storage`), with a connection test | 2 | ✅ |
 | Cassandra snapshot backup and restore from the UI | 3 | ⏳ |
-| Helm chart | 3 | ⏳ |
+| Helm chart (`deploy/helm/kairox`): `all` StatefulSet or ingest StatefulSet + query Deployment + coordinator StatefulSet, headless cluster Service, PDBs, probes, non-root read-only pods | 3 | ✅ (cluster keys forward-looking) |
+| Load generator (`tools/loadgen`) with exact stored-count check, 1 billion points/hour test ([benchmarks](benchmarks.md#load-test-1-billion-points-per-hour)) | 3 | 🚧 (cluster run at 150k points/s; 280k needs a bigger Cassandra) |

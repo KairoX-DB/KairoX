@@ -1,7 +1,16 @@
 import type { ReactNode } from 'react'
 import { Route, Routes } from 'react-router'
 import {
+  IconAdjustmentsHorizontal,
+  IconBinaryTree2,
   IconCalendarRepeat,
+  IconGridDots,
+  IconLayoutDashboard,
+  IconServer2,
+  IconFlask,
+  IconLink,
+  IconStairs,
+  IconDatabase,
   IconDatabaseExport,
   IconDatabaseImport,
   IconFileText,
@@ -18,8 +27,9 @@ import {
   IconTransferIn,
 } from '@tabler/icons-react'
 import Layout from './components/Layout.tsx'
+import { AssetTreePage, BindingsPage, CompressionPage, LevelsPage, PreviewPage } from './pages/Assets.tsx'
 import SectionLayout, { type SectionItem } from './components/SectionLayout.tsx'
-import Cluster from './pages/Cluster.tsx'
+import { ClusterNodes, ClusterOverview, ClusterShards, ClusterStorage } from './pages/Cluster.tsx'
 import { BackupPage, ExportPage, ImportPage, JobsPage, KairosDbPage, SchedulesPage } from './pages/Jobs.tsx'
 import Monitor from './pages/Monitor.tsx'
 import NotFound from './pages/NotFound.tsx'
@@ -52,6 +62,14 @@ const ROLLUPS: SectionItem[] = [
   { to: 'new', label: 'New roll-up', icon: IconPlus, adminOnly: true },
 ]
 
+const ASSETS: SectionItem[] = [
+  { to: '', label: 'Asset tree', icon: IconBinaryTree2 },
+  { to: 'bindings', label: 'Bound series', icon: IconLink },
+  { to: 'compression', label: 'Compression', icon: IconAdjustmentsHorizontal },
+  { to: 'preview', label: 'Try a rule', icon: IconFlask },
+  { to: 'levels', label: 'ISA-95 levels', icon: IconStairs },
+]
+
 const SECURITY: SectionItem[] = [
   { to: '', label: 'Overview', icon: IconShield },
   { to: 'users', label: 'Users', icon: IconUsers, adminOnly: true },
@@ -60,6 +78,13 @@ const SECURITY: SectionItem[] = [
   { to: 'keys', label: 'API keys', icon: IconKey, adminOnly: true },
   { to: 'audit', label: 'Audit log', icon: IconFileText, adminOnly: true },
   { to: 'account', label: 'Your account', icon: IconUser },
+]
+
+const CLUSTER: SectionItem[] = [
+  { to: '', label: 'Overview', icon: IconLayoutDashboard },
+  { to: 'nodes', label: 'Servers', icon: IconServer2 },
+  { to: 'shards', label: 'Shards', icon: IconGridDots },
+  { to: 'storage', label: 'Storage', icon: IconDatabase },
 ]
 
 const Scroll = ({ children }: { children: ReactNode }) => <div className="kx-page-scroll">{children}</div>
@@ -74,6 +99,13 @@ export default function App() {
           <Route index element={<RollupsPage />} />
           <Route path="new" element={<NewRollupPage />} />
         </Route>
+        <Route path="assets" element={<SectionLayout title="Assets" base="/assets" items={ASSETS} />}>
+          <Route index element={<AssetTreePage />} />
+          <Route path="bindings" element={<BindingsPage />} />
+          <Route path="compression" element={<CompressionPage />} />
+          <Route path="preview" element={<PreviewPage />} />
+          <Route path="levels" element={<LevelsPage />} />
+        </Route>
         <Route path="jobs" element={<SectionLayout title="Jobs" base="/jobs" items={JOBS} />}>
           <Route index element={<JobsPage />} />
           <Route path="export" element={<ExportPage />} />
@@ -82,7 +114,12 @@ export default function App() {
           <Route path="schedules" element={<SchedulesPage />} />
           <Route path="backup" element={<BackupPage />} />
         </Route>
-        <Route path="cluster" element={<Scroll><Cluster /></Scroll>} />
+        <Route path="cluster" element={<SectionLayout title="Cluster" base="/cluster" items={CLUSTER} />}>
+          <Route index element={<ClusterOverview />} />
+          <Route path="nodes" element={<ClusterNodes />} />
+          <Route path="shards" element={<ClusterShards />} />
+          <Route path="storage" element={<ClusterStorage />} />
+        </Route>
         <Route path="monitor" element={<Scroll><Monitor /></Scroll>} />
         <Route path="security" element={<SectionLayout title="Security" base="/security" items={SECURITY} />}>
           <Route index element={<SecurityOverview />} />

@@ -59,8 +59,17 @@ export default defineConfig({
             { label: 'Linux packages', slug: 'install/linux' },
             { label: 'Docker', slug: 'install/docker' },
             { label: 'systemd service', slug: 'install/systemd' },
+            { label: 'Kubernetes (Helm)', slug: 'install/kubernetes' },
             { label: 'Cassandra setup', slug: 'install/cassandra' },
             { label: 'Build from source', slug: 'install/from-source' },
+          ],
+        },
+        {
+          label: 'Industrial features',
+          items: [
+            { label: 'Historian features', slug: 'guides/historian' },
+            { label: 'ISA-95 asset hierarchy', slug: 'guides/assets' },
+            { label: 'Compression', slug: 'guides/compression' },
           ],
         },
         {
@@ -111,6 +120,9 @@ export default defineConfig({
             { label: 'Write-ahead log', slug: 'architecture/wal' },
             { label: 'Storage', slug: 'architecture/storage' },
             { label: 'Scaling and clusters', slug: 'architecture/scaling' },
+            { label: 'Run a cluster', slug: 'install/cluster' },
+            { label: 'Scale to N nodes', slug: 'install/scale' },
+            { label: 'Kafka tier', slug: 'architecture/kafka' },
             { label: 'Design decisions', slug: 'architecture/decisions' },
           ],
         },
@@ -119,6 +131,7 @@ export default defineConfig({
           items: [
             { label: 'Roadmap', slug: 'project/roadmap' },
             { label: 'Feature status', slug: 'project/features' },
+            { label: 'Cluster test report', slug: 'project/test-report' },
             { label: 'Downloads', slug: 'project/downloads' },
             { label: 'Releases and versioning', slug: 'project/releases' },
             { label: 'Contributing', slug: 'project/contributing' },

@@ -4,10 +4,8 @@ description: How KairoX scales from one node to a cluster handling a billion poi
 ---
 
 KairoX is sized for **1 billion points per hour** (about 280,000 points per
-second) with 10x headroom by adding nodes. Clustering is phase 3 of the
-[roadmap](../../project/roadmap/); this page describes the design so you can
-plan for it. Today, run one or more independent `all` nodes against a shared
-Cassandra cluster behind a load balancer.
+second) with 10x headroom by adding nodes. This page describes the design; [Run a cluster](../../install/cluster/)
+shows how to set one up.
 
 ## Topologies
 
@@ -28,9 +26,10 @@ Cassandra cluster behind a load balancer.
 
 ## Discovery and membership
 
-Nodes find each other by seed list, DNS, Kubernetes or mDNS, with a
-Cassandra registry table as a fallback. Membership and failure detection use
-gossip (the `chitchat` library).
+Nodes find each other by seed list, DNS, a Kubernetes headless Service or
+mDNS. Membership and failure detection use gossip over the node-to-node gRPC
+port, authenticated by a shared secret and optionally mutual TLS
+([ADR 0016](../decisions/)).
 
 ## Sharding
 
@@ -45,18 +44,22 @@ ingest nodes ──LOCAL_QUORUM──> dc_write ══replication══> dc_read
 ```
 
 Ingest writes to `dc_write`; queries read from `dc_read`. Heavy dashboards
-never slow ingest, and each datacenter can be sized for its job. Query nodes
-read unflushed tails from ingest nodes to hide replication lag.
+never slow ingest, and each datacenter can be sized for its job.
+`read_consistency` picks LOCAL_QUORUM (default) or LOCAL_ONE for queries.
+Reading unflushed WAL tails from ingest nodes is planned for phase 4.
 
 ## Beyond 10 million points per second
 
 An optional **Kafka or Redpanda tier** sits between ingest and storage for
-very high rates and for surviving the loss of an ingest node's disk.
+very high rates and for surviving the loss of an ingest node's disk. It is
+available now (off by default); see [Kafka tier](../kafka/).
 
 ## Phase 3 gate
 
 The cluster must sustain **280,000 points per second with one node down**,
-proven by a load test at 1 billion points per hour.
+proven by a load test at 1 billion points per hour. The load generator
+(`tools/loadgen`) and the single-node results so far are in
+[the benchmarks](https://github.com/bisudw/KairoX/blob/main/docs/benchmarks.md#load-test-1-billion-points-per-hour).
 
 ## What the cluster UI will show
 
@@ -68,4 +71,4 @@ WAL buffer depth, the oldest unflushed point, and replay rate per node.
 - Deadband and swinging-door compression for process data (phase 3)
 - ISA-95 asset hierarchy (phase 3)
 - WAL replication to a peer node (phase 4)
-- Helm chart for Kubernetes (phase 3)
+- Helm chart for Kubernetes: see [Kubernetes (Helm)](../../install/kubernetes/)

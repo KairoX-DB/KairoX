@@ -90,6 +90,11 @@ pub struct CassandraConfig {
     /// Datacenter used for reads. Defaults to `write_datacenter`.
     #[serde(default)]
     pub read_datacenter: Option<String>,
+    /// Consistency of queries in the read datacenter. Default
+    /// `local_quorum`; `local_one` answers from one replica (faster, may
+    /// miss the newest writes while replicas catch up).
+    #[serde(default)]
+    pub read_consistency: ReadConsistency,
     /// Replication per datacenter when KairoX creates the keyspace.
     /// Default: 1 in the write datacenter (development). Use 3 in production.
     #[serde(default)]
@@ -124,6 +129,24 @@ pub struct CassandraConfig {
     pub tls: Option<tls::CassandraTls>,
 }
 
+/// How many replicas in the read datacenter must answer a query.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReadConsistency {
+    #[default]
+    LocalQuorum,
+    LocalOne,
+}
+
+impl ReadConsistency {
+    fn level(self) -> Consistency {
+        match self {
+            ReadConsistency::LocalQuorum => Consistency::LocalQuorum,
+            ReadConsistency::LocalOne => Consistency::LocalOne,
+        }
+    }
+}
+
 fn default_keyspace() -> String {
     "kairox".into()
 }
@@ -153,6 +176,7 @@ impl CassandraConfig {
             keyspace: default_keyspace(),
             write_datacenter: default_write_dc(),
             read_datacenter: None,
+            read_consistency: ReadConsistency::default(),
             replication: BTreeMap::new(),
             create_schema: true,
             username: None,
@@ -288,6 +312,15 @@ fn err(e: impl std::fmt::Display) -> Error {
 
 fn unavailable(e: impl std::fmt::Display) -> Error {
     Error::Unavailable(format!("cassandra: {e}"))
+}
+
+/// A row from a paged read: a failed page fetch (Cassandra down or slow) is
+/// worth retrying, a row that does not decode is not.
+pub(crate) fn row_err(e: scylla::client::pager::NextRowError) -> Error {
+    match e {
+        scylla::client::pager::NextRowError::NextPageError(_) => unavailable(e),
+        _ => err(e),
+    }
 }
 
 struct Stmts {
@@ -633,11 +666,11 @@ impl CassandraStore {
                         .session
                         .execute_iter(c.st.sel_tag_index.clone(), (metric, key.as_str(), v.as_str()))
                         .await
-                        .map_err(err)?
+                        .map_err(unavailable)?
                         .rows_stream::<(i64,)>()
                         .map_err(err)?;
                     while let Some(r) = rows.next().await {
-                        ids.insert(r.map_err(err)?.0 as u64);
+                        ids.insert(r.map_err(row_err)?.0 as u64);
                     }
                     Ok::<_, Error>(ids)
                 })
@@ -666,7 +699,7 @@ impl CassandraStore {
                         .session
                         .execute_unpaged(&c.st.sel_series_one, (metric, shard_of(id), id))
                         .await
-                        .map_err(err)?
+                        .map_err(unavailable)?
                         .into_rows_result()
                         .map_err(err)?;
                     let tags = r.maybe_first_row::<(BTreeMap<String, String>,)>().map_err(err)?;
@@ -686,11 +719,11 @@ impl CassandraStore {
                     .session
                     .execute_iter(c.st.sel_series_shard.clone(), (metric, shard))
                     .await
-                    .map_err(err)?
+                    .map_err(unavailable)?
                     .rows_stream::<(i64, BTreeMap<String, String>)>()
                     .map_err(err)?;
                 while let Some(r) = rows.next().await {
-                    let (id, tags) = r.map_err(err)?;
+                    let (id, tags) = r.map_err(row_err)?;
                     if only.is_none_or(|s| s.contains(id as u64)) {
                         out.push((id, tags));
                     }
@@ -708,11 +741,11 @@ impl CassandraStore {
             .session
             .execute_iter(c.st.sel_series_rows.clone(), (id, row_time(start), row_time(end)))
             .await
-            .map_err(err)?
+            .map_err(unavailable)?
             .rows_stream::<(i64,)>()
             .map_err(err)?;
         while let Some(r) = rows.next().await {
-            out.push(r.map_err(err)?.0);
+            out.push(r.map_err(row_err)?.0);
         }
         Ok(out)
     }
@@ -737,11 +770,11 @@ impl CassandraStore {
                     .session
                     .execute_iter(c.st.sel_points.clone(), (id, row, from, to))
                     .await
-                    .map_err(err)?
+                    .map_err(unavailable)?
                     .rows_stream::<(i64, Vec<u8>)>()
                     .map_err(err)?;
                 while let Some(r) = rows.next().await {
-                    let (ts, v) = r.map_err(err)?;
+                    let (ts, v) = r.map_err(row_err)?;
                     match decode_value(ts, &v) {
                         Some(p) => points.push(p),
                         None => tracing::warn!(series_id = id, ts, "cassandra: skipping undecodable value"),
@@ -762,21 +795,21 @@ impl CassandraStore {
             .session
             .execute_iter(c.st.sel_strings.clone(), (kind,))
             .await
-            .map_err(err)?
+            .map_err(unavailable)?
             .rows_stream::<(String,)>()
             .map_err(err)?;
         while let Some(r) = rows.next().await {
-            out.push(r.map_err(err)?.0);
+            out.push(r.map_err(row_err)?.0);
         }
         Ok(out)
     }
 }
 
-fn profile(dc: &str, timeout: Duration) -> ExecutionProfileHandle {
+fn profile(dc: &str, consistency: Consistency, timeout: Duration) -> ExecutionProfileHandle {
     let policy = DefaultPolicy::builder().prefer_datacenter(dc.to_string()).permit_dc_failover(true).build();
     ExecutionProfile::builder()
         .load_balancing_policy(policy)
-        .consistency(Consistency::LocalQuorum)
+        .consistency(consistency)
         .request_timeout(Some(timeout))
         .build()
         .into_handle()
@@ -784,8 +817,8 @@ fn profile(dc: &str, timeout: Duration) -> ExecutionProfileHandle {
 
 async fn connect(cfg: &CassandraConfig) -> Result<Connected> {
     let timeout = Duration::from_millis(cfg.request_timeout_ms);
-    let write = profile(&cfg.write_datacenter, timeout);
-    let read = profile(cfg.read_dc(), timeout);
+    let write = profile(&cfg.write_datacenter, Consistency::LocalQuorum, timeout);
+    let read = profile(cfg.read_dc(), cfg.read_consistency.level(), timeout);
     let mut b = SessionBuilder::new()
         .known_nodes(&cfg.contact_points)
         .connection_timeout(Duration::from_secs(5))
@@ -920,6 +953,7 @@ async fn create_schema(session: &Session, cfg: &CassandraConfig) -> Result<()> {
             repl.join(", ")
         ),
         format!("CREATE TABLE IF NOT EXISTS {sks}.kv (k text PRIMARY KEY, v text)"),
+        format!("CREATE TABLE IF NOT EXISTS {sks}.leases (name text PRIMARY KEY, holder text)"),
         format!(
             "CREATE TABLE IF NOT EXISTS {sks}.audit_log (day bigint, time bigint, id text, actor text, \
              action text, target text, outcome text, detail text, source text, \
@@ -1102,6 +1136,35 @@ impl PointStore for CassandraStore {
         Ok(out)
     }
 
+    async fn delete_series_ranges(&self, metric: &str, tags: &Tags, ranges: &[(Timestamp, Timestamp)]) -> Result<()> {
+        if ranges.is_empty() {
+            return Ok(());
+        }
+        let c = self.conn().await?;
+        let filter = TagFilter { tags: tags.iter().map(|(k, v)| (k.clone(), vec![v.clone()])).collect() };
+        let Some(id) = self.resolve(c, metric, &filter).await?.into_iter().find(|(_, t)| t == tags).map(|(id, _)| id)
+        else {
+            return Ok(());
+        };
+        let mut futs = vec![];
+        for &(start, end) in ranges {
+            if start > end {
+                continue;
+            }
+            let mut row = row_time(start);
+            while row <= end {
+                let (a, b) = (start.max(row), end.min(row + ROW_WIDTH - 1));
+                futs.push(async move {
+                    c.session.execute_unpaged(&c.st.del_points_range, (id, row, a, b)).await.map_err(unavailable)?;
+                    Ok::<_, Error>(())
+                });
+                row += ROW_WIDTH;
+            }
+        }
+        self.run(futs).await?;
+        Ok(())
+    }
+
     async fn delete_range(&self, metric: &str, start: Timestamp, end: Timestamp, filter: &TagFilter) -> Result<()> {
         if start > end {
             return Ok(());
@@ -1114,9 +1177,12 @@ impl PointStore for CassandraStore {
                 for row in self.rows_in_range(c, id, start, end).await? {
                     // `series_rows` entries stay: other nodes may have them cached.
                     if start <= row && row + ROW_WIDTH - 1 <= end {
-                        c.session.execute_unpaged(&c.st.del_points_partition, (id, row)).await.map_err(err)?;
+                        c.session.execute_unpaged(&c.st.del_points_partition, (id, row)).await.map_err(unavailable)?;
                     } else {
-                        c.session.execute_unpaged(&c.st.del_points_range, (id, row, start, end)).await.map_err(err)?;
+                        c.session
+                            .execute_unpaged(&c.st.del_points_range, (id, row, start, end))
+                            .await
+                            .map_err(unavailable)?;
                     }
                 }
                 Ok::<_, Error>(())
@@ -1137,19 +1203,19 @@ impl PointStore for CassandraStore {
                     .session
                     .execute_iter(c.st.sel_series_rows_all.clone(), (id,))
                     .await
-                    .map_err(err)?
+                    .map_err(unavailable)?
                     .rows_stream::<(i64,)>()
                     .map_err(err)?;
                 while let Some(r) = rows.next().await {
-                    let row = r.map_err(err)?.0;
-                    c.session.execute_unpaged(&c.st.del_points_partition, (id, row)).await.map_err(err)?;
+                    let row = r.map_err(row_err)?.0;
+                    c.session.execute_unpaged(&c.st.del_points_partition, (id, row)).await.map_err(unavailable)?;
                 }
-                c.session.execute_unpaged(&c.st.del_series_rows, (id,)).await.map_err(err)?;
+                c.session.execute_unpaged(&c.st.del_series_rows, (id,)).await.map_err(unavailable)?;
                 for (k, v) in tags {
                     c.session
                         .execute_unpaged(&c.st.del_tag_index, (metric, k.as_str(), v.as_str(), id))
                         .await
-                        .map_err(err)?;
+                        .map_err(unavailable)?;
                 }
                 Ok::<_, Error>(())
             })
@@ -1157,12 +1223,12 @@ impl PointStore for CassandraStore {
         self.run(futs).await?;
         let shards: Vec<_> = (0..SHARDS)
             .map(|shard| async move {
-                c.session.execute_unpaged(&c.st.del_series_shard, (metric, shard)).await.map_err(err)?;
+                c.session.execute_unpaged(&c.st.del_series_shard, (metric, shard)).await.map_err(unavailable)?;
                 Ok::<_, Error>(())
             })
             .collect();
         self.run(shards).await?;
-        c.session.execute_unpaged(&c.st.del_string, (KIND_METRIC, metric)).await.map_err(err)?;
+        c.session.execute_unpaged(&c.st.del_string, (KIND_METRIC, metric)).await.map_err(unavailable)?;
         self.reset_caches();
         Ok(())
     }
@@ -1174,6 +1240,114 @@ impl MetaStore for CassandraStore {
         let c = self.conn().await?;
         c.session.execute_unpaged(&c.st.release_version, &[]).await.map_err(unavailable)?;
         Ok(())
+    }
+
+    /// A lightweight transaction (Paxos, `SERIAL`, so it holds across
+    /// datacenters) on `<security keyspace>.leases`; the row expires with
+    /// the lease, so a dead holder's lease frees itself.
+    async fn topology(&self) -> Result<Option<kairox_storage::StorageTopology>> {
+        use scylla::statement::unprepared::Statement;
+        let c = self.conn().await?;
+        let read = |q: &str| {
+            let mut s = Statement::new(q.to_string());
+            s.set_execution_profile_handle(Some(c.write.clone()));
+            s
+        };
+        // Virtual table of the node answering (Cassandra 4 and later).
+        let mut snitch = None;
+        if let Ok(r) = c
+            .session
+            .query_unpaged(read("SELECT value FROM system_views.settings WHERE name = 'endpoint_snitch'"), &[])
+            .await
+            && let Ok(rows) = r.into_rows_result()
+            && let Ok(Some((v,))) = rows.maybe_first_row::<(Option<String>,)>()
+        {
+            snitch = v.map(|v| v.rsplit('.').next().unwrap_or(&v).to_string());
+        }
+        let mut version = None;
+        if let Ok(r) = c.session.query_unpaged(read("SELECT release_version FROM system.local"), &[]).await
+            && let Ok(rows) = r.into_rows_result()
+            && let Ok(Some((v,))) = rows.maybe_first_row::<(Option<String>,)>()
+        {
+            version = v;
+        }
+        let state = c.session.get_cluster_state();
+        let mut nodes: Vec<kairox_storage::StorageNode> = state
+            .get_nodes_info()
+            .iter()
+            .map(|n| kairox_storage::StorageNode {
+                address: n.address.to_string(),
+                datacenter: n.datacenter.clone(),
+                rack: n.rack.clone(),
+                connected: n.is_connected(),
+                host_id: n.host_id.to_string(),
+            })
+            .collect();
+        nodes.sort_by(|a, b| (&a.datacenter, &a.rack, &a.address).cmp(&(&b.datacenter, &b.rack, &b.address)));
+        let mut keyspaces = vec![];
+        for ks in [&self.cfg.keyspace, &self.cfg.security_keyspace] {
+            let r = c
+                .session
+                .query_unpaged(
+                    read("SELECT replication FROM system_schema.keyspaces WHERE keyspace_name = ?"),
+                    (ks.as_str(),),
+                )
+                .await
+                .map_err(unavailable)?
+                .into_rows_result()
+                .map_err(err)?;
+            let Some((repl,)) = r.maybe_first_row::<(BTreeMap<String, String>,)>().map_err(err)? else { continue };
+            let strategy = repl.get("class").map(|c| c.rsplit('.').next().unwrap_or(c).to_string()).unwrap_or_default();
+            let replication = repl
+                .iter()
+                .filter(|(k, _)| k.as_str() != "class")
+                .filter_map(|(k, v)| v.parse::<u32>().ok().map(|n| (k.clone(), n)))
+                .collect();
+            keyspaces.push(kairox_storage::KeyspaceReplication { name: ks.clone(), strategy, replication });
+        }
+        Ok(Some(kairox_storage::StorageTopology {
+            snitch,
+            version,
+            write_datacenter: self.cfg.write_datacenter.clone(),
+            read_datacenter: self.cfg.read_dc().to_string(),
+            read_consistency: match self.cfg.read_consistency {
+                ReadConsistency::LocalQuorum => "local_quorum",
+                ReadConsistency::LocalOne => "local_one",
+            }
+            .to_string(),
+            nodes,
+            keyspaces,
+        }))
+    }
+
+    async fn try_lease(&self, name: &str, holder: &str, ttl: Duration) -> Result<bool> {
+        use scylla::statement::SerialConsistency;
+        use scylla::statement::unprepared::Statement;
+        let c = self.conn().await?;
+        let sks = &self.cfg.security_keyspace;
+        let ttl = ttl.as_secs().clamp(1, 86_400) as i32;
+        let lwt = |q: String| {
+            let mut s = Statement::new(q);
+            s.set_serial_consistency(Some(SerialConsistency::Serial));
+            s.set_execution_profile_handle(Some(c.write.clone()));
+            s
+        };
+        let applied = |r: scylla::response::query_result::QueryResult| -> Result<bool> {
+            let rows = r.into_rows_result().map_err(err)?;
+            let row = rows.maybe_first_row::<scylla::value::Row>().map_err(err)?;
+            Ok(matches!(
+                row.and_then(|r| r.columns.into_iter().next().flatten()),
+                Some(scylla::value::CqlValue::Boolean(true))
+            ))
+        };
+        let insert = lwt(format!("INSERT INTO {sks}.leases (name, holder) VALUES (?, ?) IF NOT EXISTS USING TTL ?"));
+        let r = c.session.query_unpaged(insert, (name, holder, ttl)).await.map_err(unavailable)?;
+        if applied(r)? {
+            return Ok(true);
+        }
+        let renew = lwt(format!("UPDATE {sks}.leases USING TTL ? SET holder = ? WHERE name = ? IF holder = ?"));
+        let r = c.session.query_unpaged(renew, (ttl, holder, name, holder)).await.map_err(unavailable)?;
+        applied(r)
     }
 
     // Rows are clustered by service key then key, so results come sorted.

@@ -52,6 +52,8 @@ const REC_DELETE_RANGE: u8 = 1;
 const REC_DELETE_METRIC: u8 = 2;
 /// Metadata put or delete: four length-prefixed strings, the value absent for a delete.
 const REC_META: u8 = 3;
+/// Point ranges of one exact series: tags as written, points start/end pairs.
+const REC_DELETE_EXACT: u8 = 4;
 
 impl MemoryStore {
     /// No persistence at all.
@@ -96,6 +98,12 @@ impl MemoryStore {
                     let filter = TagFilter { tags: d.tags.into_iter().map(|(k, v)| (k, split_values(&v))).collect() };
                     self.apply_delete_range(&d.name, start, end, &filter);
                 }
+            }
+            REC_DELETE_EXACT => {
+                let d = codec::decode(body)?.pop().ok_or_else(bad)?;
+                let ranges: Vec<(Timestamp, Timestamp)> =
+                    d.points.chunks(2).filter(|c| c.len() == 2).map(|c| (c[0].ts, c[1].ts)).collect();
+                self.apply_delete_exact(&d.name, &d.tags, &ranges);
             }
             REC_META => {
                 let (mut f, _) = decode_strings(body, 4).ok_or_else(bad)?;
@@ -160,6 +168,26 @@ impl MemoryStore {
                     let doomed: Vec<Timestamp> = pts.range(start..=end).map(|(t, _)| *t).collect();
                     for t in doomed {
                         pts.remove(&t);
+                    }
+                }
+            }
+            series.retain(|_, pts| !pts.is_empty());
+            if series.is_empty() {
+                idx.metrics.remove(metric);
+            }
+        }
+    }
+
+    fn apply_delete_exact(&self, metric: &str, tags: &Tags, ranges: &[(Timestamp, Timestamp)]) {
+        let mut idx = self.index.write().unwrap_or_else(|e| e.into_inner());
+        if let Some(series) = idx.metrics.get_mut(metric) {
+            if let Some(pts) = series.get_mut(tags) {
+                for &(s, e) in ranges {
+                    if s <= e {
+                        let doomed: Vec<Timestamp> = pts.range(s..=e).map(|(t, _)| *t).collect();
+                        for t in doomed {
+                            pts.remove(&t);
+                        }
                     }
                 }
             }
@@ -261,6 +289,19 @@ impl PointStore for MemoryStore {
         Ok(())
     }
 
+    async fn delete_series_ranges(&self, metric: &str, tags: &Tags, ranges: &[(Timestamp, Timestamp)]) -> Result<()> {
+        if self.wal.is_some() {
+            let points = ranges
+                .iter()
+                .flat_map(|&(s, e)| [Point::new(s, Value::Long(0)), Point::new(e, Value::Long(0))])
+                .collect();
+            let rec = WriteBatch { name: metric.to_string(), tags: tags.clone(), points };
+            self.log(REC_DELETE_EXACT, &[rec]).await?;
+        }
+        self.apply_delete_exact(metric, tags, ranges);
+        Ok(())
+    }
+
     async fn delete_metric(&self, metric: &str) -> Result<()> {
         let rec = WriteBatch { name: metric.to_string(), tags: Tags::new(), points: vec![] };
         self.log(REC_DELETE_METRIC, &[rec]).await?;
@@ -273,6 +314,11 @@ impl PointStore for MemoryStore {
 impl MetaStore for MemoryStore {
     async fn health(&self) -> Result<()> {
         Ok(())
+    }
+
+    /// No other node shares this store: the lease is always granted.
+    async fn try_lease(&self, _name: &str, _holder: &str, _ttl: std::time::Duration) -> Result<bool> {
+        Ok(true)
     }
 
     async fn meta_service_keys(&self, service: &str) -> Result<Vec<String>> {

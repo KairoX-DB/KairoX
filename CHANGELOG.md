@@ -14,9 +14,73 @@ All notable changes to KairoX are recorded here. The format follows
   key too; the data API still follows the access mode.
 - A query with a time, value or bin grouper that matches no data returns no
   results, as KairosDB does (it returned one empty result).
+- A clean stop stores the write-ahead log before exiting; points the server
+  had accepted reached Cassandra only after its next start.
+- The write-ahead log survives a full disk: a record cut short is removed
+  and writing resumes when there is space (the writer used to stop for good).
+- A write for a series whose owner vanished from the network waits at most
+  2 s (was 10 s); the owner is then skipped until it is marked down or back.
+- Queries while Cassandra is unreachable answer 503 "retry" instead of 500.
 
 ### Added
 
+- Cluster → Storage (`GET /api/v1/cluster/storage`): Cassandra snitch,
+  version, datacenters, racks, nodes and keyspace replication, with advice
+  (disk over 80%, replication factor against nodes, missing datacenter,
+  SimpleSnitch or SimpleStrategy in a cluster). Disk use per server on the
+  Servers page.
+- Compress existing data: a `compress` job (and a card on Assets →
+  Compression) applies a deadband or swinging-door rule to stored data,
+  with a dry run; it deletes only points between two kept ones.
+- Docs: Industrial features (historian, ISA-95 assets, compression), Scale
+  to N nodes (HA and Extend layouts), and the cluster test report.
+- Clusters (ADR 0016): `[cluster]` joins servers that share a cluster name
+  and secret. They find each other by a server list, DNS, a Kubernetes
+  headless Service or mDNS, gossip over the authenticated gRPC cluster port
+  (8091, optional mutual TLS), and split series over 4,096 shards. Writes
+  reach the server owning the series; when it is down they are kept where
+  they arrived. One server holds a Cassandra lease and runs roll-ups and
+  schedules. `GET /api/v1/cluster` (admin), `kairox_cluster_*` metrics, and
+  Cluster pages in the UI (overview, servers, shard map).
+- `storage.cassandra.read_consistency`: `local_one` for faster queries in
+  the read datacenter.
+- ISA-95 asset hierarchy: enterprise down to control modules, with level and
+  cycle checks, free attributes and bindings from an asset to the series
+  that measure it (`/api/v1/assets`); the new Assets section has the tree
+  with live values, a list of bound series and the ISA-95 levels.
+- Deadband and swinging-door compression at ingest, per metric or `prefix.*`
+  rule (`/api/v1/compression`, admin only), with a strict error bound,
+  `max_interval_ms`, held values stored after `[compression] hold_secs`,
+  per-metric stats (`/api/v1/compression/stats`, `kairox_compression_*`)
+  and a preview on stored data (Assets > Try a rule).
+- Helm chart (`deploy/helm/kairox`): `mode: all` runs one StatefulSet of
+  all-in-one nodes; `mode: cluster` runs ingest as a StatefulSet (WAL on a
+  volume per pod), query as a Deployment and three coordinators as a
+  StatefulSet, each role with its own ConfigMap. Services for HTTP 8080
+  (queries and UI; ingest) and a headless `<release>-kairox-cluster` on
+  TCP 8091 for node-to-node gRPC and discovery. Values for Cassandra
+  contact points, write and read datacenters, TLS Secrets, resources, PDBs,
+  probes (readiness on `/api/v1/health/check`), and pods that run as uid
+  10001 with a read-only root filesystem. The `[cluster]` keys are rendered
+  for the cluster release and off by default.
+- Optional Kafka / Redpanda tier (`[kafka]`, crate `kairox-kafka`, ADR 0015),
+  off by default. `produce`: a write is acknowledged only after the brokers
+  acknowledged it; `consume`: batches are stored through the storage trait
+  and the partition offset is committed only after the store accepted them
+  (at-least-once; replays overwrite themselves); `both`. Records use the WAL
+  codec, so value types, quality and server timestamps are kept; one
+  series stays in one partition; large writes are split. Pure-Rust client
+  (`rskafka`), static partition assignment by `consumer_index` (or a pod
+  name in `KAIROX_KAFKA_CONSUMER_INDEX`), `kairox_kafka_*` metrics and a
+  status line. Tested against Redpanda (`KAIROX_TEST_KAFKA`).
+- Load generator `kairox-loadgen` (`tools/loadgen`): drives
+  `POST /api/v1/datapoints` with set series, batch size, concurrency, rate
+  and duration, reports points/s, latency percentiles and errors, and
+  checks afterwards that exactly the accepted points are stored. Results of
+  the single-node run toward 1 billion points per hour are in
+  `docs/benchmarks.md`.
+- `KAIROX_CASSANDRA_PASSWORD` sets the Cassandra password (for Kubernetes
+  Secrets); `KAIROX_KAFKA_BROKERS` and `KAIROX_KAFKA_CONSUMER_INDEX`.
 - Docs: the aggregator reference has a worked example for every aggregator
   (query, sample input and the result from a real server, checked against
   KairosDB 1.3.0), and Writing data explains series identity and duplicate

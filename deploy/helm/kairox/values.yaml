@@ -1,0 +1,206 @@
+# KairoX Helm chart values. See README.md for the full description.
+
+# all:     one StatefulSet of `role = "all"` nodes (small installs, start here).
+# cluster: separate workloads: ingest (StatefulSet, WAL on a volume), query
+#          (Deployment) and coordinator (StatefulSet of 3).
+mode: all
+
+image:
+  repository: ghcr.io/bisudw/kairox
+  # Default: the chart's appVersion.
+  tag: ""
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+nameOverride: ""
+fullnameOverride: ""
+
+# Cassandra (required in production; with no contact points the nodes use the
+# in-memory backend, for trying the chart out only).
+cassandra:
+  contactPoints: []          # e.g. ["cassandra-0.cassandra:9042", "cassandra-1.cassandra:9042"]
+  keyspace: kairox
+  securityKeyspace: kairos_security
+  writeDatacenter: dc_write
+  readDatacenter: ""         # default: same as writeDatacenter
+  replication: {}            # used when KairoX creates the keyspace, e.g. {dc_write: 3, dc_read: 3}
+  createSchema: true
+  username: ""
+  # Secret with the Cassandra password (key below), passed as
+  # KAIROX_CASSANDRA_PASSWORD. Leave empty without auth.
+  passwordSecret: ""
+  passwordKey: password
+  tls:
+    enabled: false
+    # Secret with ca.crt (and tls.crt / tls.key for mutual TLS).
+    secretName: ""
+    clientCertificate: false
+    verifyHostname: true
+
+security:
+  # passwordless | mixed | authenticated
+  accessMode: authenticated
+
+# HTTPS on port 8080. The secret is a kubernetes.io/tls secret (tls.crt, tls.key).
+httpTls:
+  enabled: false
+  secretName: ""
+
+wal:
+  maxBytes: 10737418240      # 10 GiB; keep below the ingest volume size
+  segmentBytes: 67108864
+  sync: fsync                # fsync | os
+
+jobs:
+  # Object storage for export and backup files so any node serves them,
+  # e.g. s3://bucket/folder. Credentials: the provider's variables in
+  # extraEnv (AWS_*, AZURE_STORAGE_*, GOOGLE_*, from a Secret) or the pod's role.
+  storage: ""
+
+# Node-to-node cluster settings (gossip and write forwarding over gRPC with
+# mutual TLS). FORWARD-LOOKING: needs a KairoX build with the cluster
+# release; older builds refuse an unknown [cluster] section, so this stays
+# off until then.
+cluster:
+  enabled: false
+  clusterId: kairox
+  rpcPort: 8091
+  # Shared secret: an existing Secret (key below), or `value` to let the
+  # chart create one.
+  secret:
+    existingSecret: ""
+    key: cluster-secret
+    value: ""
+  # Mutual TLS between nodes: a Secret with ca.crt, tls.crt and tls.key; the
+  # certificate must be valid for serverName.
+  tls:
+    enabled: false
+    secretName: ""
+    serverName: kairox-node
+
+# Optional Kafka / Redpanda tier (ADR 0015). Ingest nodes (or all nodes in
+# mode all) produce and consume; each consumes its share of the partitions
+# by pod ordinal.
+kafka:
+  enabled: false
+  brokers: []                # e.g. ["redpanda-0.redpanda:9092"]
+  topic: kairox-points
+  # Mode of ingest (cluster) or all nodes: produce | consume | both.
+  mode: both
+  partitions: 12
+  replicationFactor: 3
+  compression: snappy
+
+# Raw TOML appended to kairox.toml for every role (keys not covered above).
+extraConfig: ""
+
+# Workloads ----------------------------------------------------------------
+
+all:
+  replicas: 1
+  resources:
+    requests: {cpu: 500m, memory: 1Gi}
+    limits: {memory: 2Gi}
+  persistence:
+    size: 20Gi
+    storageClass: ""
+  pdb:
+    enabled: false
+    maxUnavailable: 1
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+ingest:
+  replicas: 3
+  resources:
+    requests: {cpu: "2", memory: 2Gi}
+    limits: {memory: 4Gi}
+  # The WAL lives here; size it for the outage you want to ride out.
+  persistence:
+    size: 50Gi
+    storageClass: ""
+  pdb:
+    enabled: true
+    maxUnavailable: 1
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+query:
+  replicas: 2
+  resources:
+    requests: {cpu: "1", memory: 2Gi}
+    limits: {memory: 4Gi}
+  pdb:
+    enabled: true
+    maxUnavailable: 1
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+coordinator:
+  replicas: 3
+  resources:
+    requests: {cpu: 250m, memory: 512Mi}
+    limits: {memory: 1Gi}
+  persistence:
+    size: 2Gi
+    storageClass: ""
+  pdb:
+    enabled: true
+    # Keep two of three for a quorum.
+    minAvailable: 2
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+# Services -----------------------------------------------------------------
+
+service:
+  type: ClusterIP
+  port: 8080
+  annotations: {}
+
+# Probes. Readiness uses the health check (204 when storage answers); liveness
+# only checks that the process answers, so a Cassandra outage takes pods out
+# of the Service without restarting them (the WAL keeps their buffered data).
+probes:
+  readinessPath: /api/v1/health/check
+  livenessPath: /api/v1/version
+  startup:
+    failureThreshold: 60
+    periodSeconds: 5
+  readiness:
+    periodSeconds: 10
+    failureThreshold: 3
+  liveness:
+    periodSeconds: 20
+    failureThreshold: 6
+
+podAnnotations: {}
+podLabels: {}
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 10001
+  runAsGroup: 10001
+  fsGroup: 10001
+  fsGroupChangePolicy: OnRootMismatch
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop: ["ALL"]
+
+terminationGracePeriodSeconds: 60
+
+extraEnv: []

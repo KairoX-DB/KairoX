@@ -1,0 +1,559 @@
+//! The member table, gossip rounds, write routing and leadership.
+
+use crate::proto::MemberState;
+use crate::rpc::Peers;
+use crate::{ClusterConfig, Discovery, Member, NodeRole, NodeStats, ShardMap, discovery, shard_of};
+use async_trait::async_trait;
+use kairox_core::{Error, Result, WriteBatch};
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering::Relaxed};
+use std::sync::{Arc, Mutex, OnceLock, RwLock, Weak};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use tokio::sync::watch;
+
+/// Members not heard from for this long are forgotten.
+const FORGET_AFTER: Duration = Duration::from_secs(3600);
+/// Peers each gossip round talks to.
+const FANOUT: usize = 3;
+/// Longest wait for a forwarded batch. A lost server shows up as a stall
+/// of at most this long; then its points are kept here (multi-server test
+/// F1: 10 s stalls at p99 with the old 10 s limit).
+const FORWARD_TIMEOUT: Duration = Duration::from_secs(2);
+
+fn now_ms() -> i64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
+}
+
+/// Writes points to this node's own store (its write-ahead log), without
+/// routing. Implemented by the API layer.
+#[async_trait]
+pub trait LocalWriter: Send + Sync {
+    async fn write_local(&self, batches: Vec<WriteBatch>) -> Result<usize>;
+}
+
+type StatsSource = Box<dyn Fn() -> NodeStats + Send + Sync>;
+
+struct Entry {
+    state: MemberState,
+    /// When its heartbeat last rose here.
+    changed: Instant,
+}
+
+/// The shard map and where to reach each owner.
+pub struct Routing {
+    pub map: ShardMap,
+    /// Node id to its gRPC address.
+    pub rpc: HashMap<String, String>,
+}
+
+/// Counters for `/metrics` and the Cluster page.
+#[derive(Debug, Default)]
+pub struct ClusterCounters {
+    pub forwarded_points: AtomicU64,
+    pub forwarded_batches: AtomicU64,
+    /// Points kept on this node because their owner could not be reached.
+    pub fallback_points: AtomicU64,
+    pub forward_errors: AtomicU64,
+    /// Points received from other nodes.
+    pub received_points: AtomicU64,
+    pub gossip_rounds: AtomicU64,
+    pub gossip_errors: AtomicU64,
+    /// Calls refused: wrong secret or cluster id.
+    pub rejected_calls: AtomicU64,
+}
+
+/// This node's view of the cluster.
+pub struct Cluster {
+    pub(crate) cfg: ClusterConfig,
+    discovery: Discovery,
+    id: String,
+    role: NodeRole,
+    generation: i64,
+    http: String,
+    rpc: String,
+    version: String,
+    heartbeat: AtomicU64,
+    leaving: AtomicBool,
+    /// Leadership holds until this time (ms since the epoch).
+    leader_until: AtomicI64,
+    table: Mutex<HashMap<String, Entry>>,
+    routing: RwLock<Arc<Routing>>,
+    down_until: Mutex<HashMap<String, Instant>>,
+    pub(crate) peers: Peers,
+    writer: OnceLock<Weak<dyn LocalWriter>>,
+    stats_source: OnceLock<StatsSource>,
+    /// Addresses found by mDNS, used as extra seeds.
+    pub(crate) found: Mutex<HashSet<String>>,
+    pub counters: ClusterCounters,
+    stop: watch::Sender<bool>,
+}
+
+impl Cluster {
+    /// A node of the cluster described by `cfg` (already checked with
+    /// [`ClusterConfig::check`]). `http` is this node's HTTP listen address,
+    /// used when `http_advertise` is not set. Nothing runs until [`Cluster::start`].
+    pub fn new(
+        cfg: ClusterConfig,
+        role: NodeRole,
+        http: &str,
+        version: &str,
+    ) -> std::result::Result<Arc<Cluster>, String> {
+        cfg.check()?;
+        let disc = cfg.discovery.resolve()?;
+        let id = match &cfg.node_id {
+            Some(id) => id.clone(),
+            None => hostname().ok_or("[cluster] node_id is not set and the host name is unknown")?,
+        };
+        let rpc = match &cfg.rpc_advertise {
+            Some(a) => a.clone(),
+            None => discovery::advertise_addr(&cfg.rpc_listen, &disc)?,
+        };
+        let http = match &cfg.http_advertise {
+            Some(a) => a.clone(),
+            None => discovery::advertise_addr(http, &disc).unwrap_or_else(|_| http.to_string()),
+        };
+        let peers = Peers::new(&cfg)?;
+        let (stop, _) = watch::channel(false);
+        let c = Arc::new(Cluster {
+            discovery: disc,
+            id,
+            role,
+            generation: now_ms(),
+            http,
+            rpc,
+            version: version.to_string(),
+            heartbeat: AtomicU64::new(1),
+            leaving: AtomicBool::new(false),
+            leader_until: AtomicI64::new(0),
+            table: Mutex::new(HashMap::new()),
+            routing: RwLock::new(Arc::new(Routing { map: ShardMap::new(Vec::<String>::new()), rpc: HashMap::new() })),
+            down_until: Mutex::new(HashMap::new()),
+            peers,
+            writer: OnceLock::new(),
+            stats_source: OnceLock::new(),
+            found: Mutex::new(HashSet::new()),
+            counters: ClusterCounters::default(),
+            stop,
+            cfg,
+        });
+        c.recompute();
+        Ok(c)
+    }
+
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+
+    pub fn role(&self) -> NodeRole {
+        self.role
+    }
+
+    pub fn config(&self) -> &ClusterConfig {
+        &self.cfg
+    }
+
+    pub fn rpc_addr(&self) -> &str {
+        &self.rpc
+    }
+
+    /// Where points this node keeps go (the API's own store).
+    pub fn set_writer(&self, w: Weak<dyn LocalWriter>) {
+        let _ = self.writer.set(w);
+    }
+
+    /// Figures gossiped about this node, read every round.
+    pub fn set_stats_source(&self, f: impl Fn() -> NodeStats + Send + Sync + 'static) {
+        let _ = self.stats_source.set(Box::new(f));
+    }
+
+    /// Start gossiping (and mDNS, when that is the discovery method).
+    pub fn start(self: &Arc<Self>) {
+        if matches!(self.discovery, Discovery::Mdns) {
+            discovery::spawn_mdns(self);
+        }
+        let c = self.clone();
+        tokio::spawn(async move { c.gossip_loop().await });
+    }
+
+    /// Tell the others this node is going, so its shards move now rather
+    /// than after `dead_after_ms`, and stop gossiping.
+    pub async fn leave(&self) {
+        self.leaving.store(true, Relaxed);
+        self.heartbeat.fetch_add(1, Relaxed);
+        self.recompute();
+        let targets: Vec<String> = self.alive_peers().into_iter().map(|(_, rpc)| rpc).collect();
+        let me = self.snapshot();
+        let calls = targets.iter().map(|t| self.peers.gossip(t, &self.cfg.cluster_id, me.clone()));
+        let _ = tokio::time::timeout(Duration::from_secs(2), futures::future::join_all(calls)).await;
+        self.stop();
+    }
+
+    /// Stop gossiping and campaigning without telling anyone (the others
+    /// notice after `dead_after_ms`); for shutdown after [`Cluster::leave`].
+    pub fn stop(&self) {
+        let _ = self.stop.send(true);
+        self.leader_until.store(0, Relaxed);
+    }
+
+    fn self_state(&self) -> MemberState {
+        let stats = self.stats_source.get().map(|f| f()).unwrap_or_default();
+        let mut s = stats;
+        s.forwarded_points = self.counters.forwarded_points.load(Relaxed);
+        s.fallback_points = self.counters.fallback_points.load(Relaxed);
+        MemberState {
+            id: self.id.clone(),
+            generation: self.generation,
+            heartbeat: self.heartbeat.load(Relaxed),
+            role: self.role.as_str().into(),
+            http: self.http.clone(),
+            rpc: self.rpc.clone(),
+            version: self.version.clone(),
+            stats: serde_json::to_string(&s).unwrap_or_default(),
+            leaving: self.leaving.load(Relaxed),
+        }
+    }
+
+    /// Everything this node knows, for a gossip exchange.
+    pub(crate) fn snapshot(&self) -> Vec<MemberState> {
+        let mut out = vec![self.self_state()];
+        let t = self.table.lock().unwrap_or_else(|e| e.into_inner());
+        out.extend(t.values().map(|e| e.state.clone()));
+        out
+    }
+
+    /// Take the newer entry for every node; true when something changed.
+    pub(crate) fn merge(&self, states: Vec<MemberState>) -> bool {
+        let mut changed = false;
+        {
+            let mut t = self.table.lock().unwrap_or_else(|e| e.into_inner());
+            for s in states {
+                if s.id.is_empty() || s.id.len() > 128 {
+                    continue;
+                }
+                if s.id == self.id {
+                    if s.generation > self.generation {
+                        tracing::error!(node_id = %s.id, other = %s.rpc, "another node uses this node's id; give every node its own node_id");
+                    }
+                    continue;
+                }
+                let newer = match t.get(&s.id) {
+                    Some(e) => (s.generation, s.heartbeat) > (e.state.generation, e.state.heartbeat),
+                    None => true,
+                };
+                if newer {
+                    t.insert(s.id.clone(), Entry { state: s, changed: Instant::now() });
+                    changed = true;
+                }
+            }
+            t.retain(|_, e| e.changed.elapsed() < FORGET_AFTER);
+        }
+        if changed {
+            self.recompute();
+        }
+        changed
+    }
+
+    fn is_alive(&self, e: &Entry) -> bool {
+        e.changed.elapsed() < Duration::from_millis(self.cfg.dead_after_ms)
+    }
+
+    /// Live peers (not this node, not leaving): id and gRPC address.
+    fn alive_peers(&self) -> Vec<(String, String)> {
+        let t = self.table.lock().unwrap_or_else(|e| e.into_inner());
+        t.values()
+            .filter(|e| self.is_alive(e) && !e.state.leaving)
+            .map(|e| (e.state.id.clone(), e.state.rpc.clone()))
+            .collect()
+    }
+
+    /// Rebuild the shard map from live shard owners. Called when the table
+    /// changes and every gossip round (members die by the clock).
+    fn recompute(&self) {
+        let mut owners = vec![];
+        let mut rpc = HashMap::new();
+        if self.role.owns_shards() && !self.leaving.load(Relaxed) {
+            owners.push(self.id.clone());
+        }
+        {
+            let t = self.table.lock().unwrap_or_else(|e| e.into_inner());
+            for e in t.values() {
+                let owns = NodeRole::parse(&e.state.role).is_some_and(NodeRole::owns_shards);
+                if owns && !e.state.leaving && self.is_alive(e) {
+                    owners.push(e.state.id.clone());
+                    rpc.insert(e.state.id.clone(), e.state.rpc.clone());
+                }
+            }
+        }
+        owners.sort();
+        let current = self.routing.read().unwrap_or_else(|e| e.into_inner()).clone();
+        if current.map.nodes() == owners.as_slice() && current.rpc == rpc {
+            return;
+        }
+        tracing::info!(owners = ?owners, "cluster: shard owners changed");
+        let map = ShardMap::new(owners);
+        *self.routing.write().unwrap_or_else(|e| e.into_inner()) = Arc::new(Routing { map, rpc });
+    }
+
+    pub fn routing(&self) -> Arc<Routing> {
+        self.routing.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// Every member this node knows, this node first.
+    pub fn members(&self) -> Vec<Member> {
+        let routing = self.routing();
+        let counts: HashMap<&str, usize> =
+            routing.map.nodes().iter().map(String::as_str).zip(routing.map.counts()).collect();
+        let me = self.self_state();
+        let mut out = vec![member(&me, true, 0, counts.get(self.id.as_str()).copied().unwrap_or(0))];
+        let t = self.table.lock().unwrap_or_else(|e| e.into_inner());
+        let mut others: Vec<Member> = t
+            .values()
+            .map(|e| {
+                let shards = counts.get(e.state.id.as_str()).copied().unwrap_or(0);
+                member(&e.state, self.is_alive(e), e.changed.elapsed().as_millis() as u64, shards)
+            })
+            .collect();
+        others.sort_by(|a, b| (!a.alive, &a.id).cmp(&(!b.alive, &b.id)));
+        out.extend(others);
+        out
+    }
+
+    async fn gossip_loop(self: Arc<Self>) {
+        let mut stop = self.stop.subscribe();
+        let mut tick = tokio::time::interval(Duration::from_millis(self.cfg.gossip_interval_ms));
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut round: u64 = 0;
+        loop {
+            tokio::select! {
+                _ = tick.tick() => {}
+                _ = stop.wait_for(|s| *s) => return,
+            }
+            round += 1;
+            self.heartbeat.fetch_add(1, Relaxed);
+            self.counters.gossip_rounds.fetch_add(1, Relaxed);
+            let targets = self.targets(round).await;
+            let me = self.snapshot();
+            let wait = Duration::from_millis(self.cfg.gossip_interval_ms.max(500) * 2);
+            let this = &self;
+            let calls = targets.iter().map(|addr| {
+                let me = me.clone();
+                async move {
+                    let r = tokio::time::timeout(wait, this.peers.gossip(addr, &this.cfg.cluster_id, me)).await;
+                    (addr, r)
+                }
+            });
+            for (addr, r) in futures::future::join_all(calls).await {
+                match r {
+                    Ok(Ok(states)) => {
+                        self.merge(states);
+                    }
+                    Ok(Err(e)) => {
+                        self.counters.gossip_errors.fetch_add(1, Relaxed);
+                        tracing::debug!(peer = %addr, "gossip: {e}");
+                    }
+                    Err(_) => {
+                        self.counters.gossip_errors.fetch_add(1, Relaxed);
+                        tracing::debug!(peer = %addr, "gossip: timed out");
+                    }
+                }
+            }
+            self.recompute();
+        }
+    }
+
+    /// Who to gossip with this round: a few random live peers; the seeds
+    /// while few peers are known and every 10th round (so split clusters
+    /// heal); now and then a dead member (so a recovered one is found).
+    async fn targets(&self, round: u64) -> Vec<String> {
+        use std::hash::{BuildHasher, RandomState};
+        let rand = |n: usize| (RandomState::new().hash_one(round) as usize) % n.max(1);
+        let mut alive: Vec<String> = self.alive_peers().into_iter().map(|(_, r)| r).collect();
+        let mut out: Vec<String> = vec![];
+        while out.len() < FANOUT && !alive.is_empty() {
+            out.push(alive.swap_remove(rand(alive.len())));
+        }
+        let known = out.len() + alive.len();
+        if known < FANOUT || round % 10 == 1 {
+            let mut seeds = discovery::seed_addrs(&self.discovery).await;
+            seeds.extend(self.found.lock().unwrap_or_else(|e| e.into_inner()).iter().cloned());
+            for s in seeds {
+                if s != self.rpc && !out.contains(&s) {
+                    out.push(s);
+                }
+            }
+        }
+        if round.is_multiple_of(5) {
+            let t = self.table.lock().unwrap_or_else(|e| e.into_inner());
+            let dead: Vec<&Entry> = t.values().filter(|e| !self.is_alive(e)).collect();
+            if !dead.is_empty() {
+                let d = &dead[rand(dead.len())].state.rpc;
+                if !out.contains(d) {
+                    out.push(d.clone());
+                }
+            }
+        }
+        out
+    }
+
+    fn writer(&self) -> Result<Arc<dyn LocalWriter>> {
+        self.writer
+            .get()
+            .and_then(Weak::upgrade)
+            .ok_or_else(|| Error::Unavailable("cluster: the local store is not ready".into()))
+    }
+
+    /// Store points received from a client: series this node owns (or that
+    /// no live node owns) are written here; the rest go to their owners.
+    /// Points for an owner that cannot be reached are written here too, so
+    /// nothing is lost while a node is down. Returns the points stored.
+    pub async fn route(&self, batches: Vec<WriteBatch>) -> Result<usize> {
+        let writer = self.writer()?;
+        let routing = self.routing();
+        if !self.cfg.forward_writes || routing.map.nodes().is_empty() {
+            return writer.write_local(batches).await;
+        }
+        let mut local = vec![];
+        let mut remote: HashMap<&str, Vec<WriteBatch>> = HashMap::new();
+        {
+            let down = self.down_until.lock().unwrap_or_else(|e| e.into_inner());
+            for b in batches {
+                match routing.map.owner(shard_of(&b.name, &b.tags)) {
+                    Some(o) if o != self.id && down.get(o).is_none_or(|t| *t <= Instant::now()) => {
+                        remote.entry(o).or_default().push(b)
+                    }
+                    Some(o) if o != self.id => {
+                        self.counters.fallback_points.fetch_add(points(&b) as u64, Relaxed);
+                        local.push(b)
+                    }
+                    _ => local.push(b),
+                }
+            }
+        }
+        let forwards = remote.into_iter().map(|(owner, bs)| {
+            let addr = routing.rpc.get(owner).cloned().unwrap_or_default();
+            async move {
+                let n: usize = bs.iter().map(points).sum();
+                let r = tokio::time::timeout(FORWARD_TIMEOUT, self.peers.forward(&addr, &self.id, &bs)).await;
+                match r {
+                    Ok(Ok(_)) => {
+                        self.counters.forwarded_points.fetch_add(n as u64, Relaxed);
+                        self.counters.forwarded_batches.fetch_add(1, Relaxed);
+                        Ok(n)
+                    }
+                    Ok(Err(e)) => Err((owner, e, bs)),
+                    Err(_) => Err((owner, "timed out".to_string(), bs)),
+                }
+            }
+        });
+        let results = futures::future::join_all(forwards).await;
+        let mut stored = 0;
+        for r in results {
+            match r {
+                Ok(n) => stored += n,
+                Err((owner, e, bs)) => {
+                    self.counters.forward_errors.fetch_add(1, Relaxed);
+                    self.counters.fallback_points.fetch_add(bs.iter().map(points).sum::<usize>() as u64, Relaxed);
+                    tracing::warn!(owner, "cluster: forwarding failed, keeping the points here: {e}");
+                    self.down_until
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        // Skip it until gossip has had time to call it down
+                        // (or to see it is fine), so writes stall once, not
+                        // every few seconds.
+                        .insert(owner.to_string(), Instant::now() + Duration::from_millis(self.cfg.dead_after_ms));
+                    local.extend(bs);
+                }
+            }
+        }
+        if !local.is_empty() {
+            stored += writer.write_local(local).await?;
+        }
+        Ok(stored)
+    }
+
+    /// Points another node forwarded here.
+    pub(crate) async fn receive(&self, batches: Vec<WriteBatch>) -> Result<usize> {
+        let n = self.writer()?.write_local(batches).await?;
+        self.counters.received_points.fetch_add(n as u64, Relaxed);
+        Ok(n)
+    }
+
+    /// True on the one node that runs cluster-wide schedules.
+    pub fn is_leader(&self) -> bool {
+        now_ms() < self.leader_until.load(Relaxed)
+    }
+
+    /// Hold the coordinator lease while this node can: `try_lease(holder,
+    /// ttl)` must atomically take or renew a lease named for the cluster
+    /// (a Cassandra lightweight transaction). Only coordinating roles
+    /// campaign. The lease is renewed every third of its life and given up
+    /// as soon as a renewal fails, so two leaders never overlap by more than
+    /// leadership is only trusted for two thirds of the lease life, counted
+    /// from before the renewal was sent.
+    pub fn campaign<F, Fut>(self: &Arc<Self>, ttl: Duration, try_lease: F)
+    where
+        F: Fn(String, Duration) -> Fut + Send + Sync + 'static,
+        Fut: std::future::Future<Output = Result<bool>> + Send,
+    {
+        if !self.role.coordinates() {
+            return;
+        }
+        let c = self.clone();
+        tokio::spawn(async move {
+            let mut stop = c.stop.subscribe();
+            let mut tick = tokio::time::interval(ttl / 3);
+            loop {
+                tokio::select! {
+                    _ = tick.tick() => {}
+                    _ = stop.wait_for(|s| *s) => { c.leader_until.store(0, Relaxed); return }
+                }
+                let holder = format!("{}/{}", c.id, c.generation);
+                let asked = now_ms();
+                let was = c.is_leader();
+                let won = match try_lease(holder, ttl).await {
+                    Ok(w) => w,
+                    Err(e) => {
+                        tracing::warn!("cluster: coordinator lease: {e}");
+                        false
+                    }
+                };
+                let until = if won { asked + (ttl.as_millis() as i64) * 2 / 3 } else { 0 };
+                c.leader_until.store(until, Relaxed);
+                if won != was {
+                    tracing::info!(node_id = %c.id, leader = won, "cluster: coordinator leadership changed");
+                }
+            }
+        });
+    }
+}
+
+fn points(b: &WriteBatch) -> usize {
+    b.points.len()
+}
+
+fn member(s: &MemberState, alive: bool, last_seen_ms: u64, shards: usize) -> Member {
+    Member {
+        id: s.id.clone(),
+        role: NodeRole::parse(&s.role).unwrap_or_default(),
+        generation: s.generation,
+        http: s.http.clone(),
+        rpc: s.rpc.clone(),
+        version: s.version.clone(),
+        alive,
+        leaving: s.leaving,
+        last_seen_ms,
+        shards,
+        stats: serde_json::from_str(&s.stats).unwrap_or_default(),
+    }
+}
+
+fn hostname() -> Option<String> {
+    for v in ["HOSTNAME", "COMPUTERNAME"] {
+        if let Ok(h) = std::env::var(v)
+            && !h.is_empty()
+        {
+            return Some(h);
+        }
+    }
+    std::fs::read_to_string("/etc/hostname").ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+}

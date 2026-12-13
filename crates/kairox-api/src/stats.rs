@@ -157,6 +157,16 @@ impl Stats {
         }
     }
 
+    /// The newest 10 second sample.
+    /// Host resources as last measured.
+    pub fn host_now(&self) -> Host {
+        self.host.lock().unwrap().clone()
+    }
+
+    pub fn latest(&self) -> Option<Sample> {
+        self.samples.lock().unwrap().back().copied()
+    }
+
     /// Mean of each field per bucket over the last `range_ms`, oldest first.
     /// Buckets with no sample are left out.
     fn history(&self, range_ms: i64, now: i64) -> Vec<Sample> {

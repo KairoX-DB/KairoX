@@ -1,0 +1,22 @@
+KairoX {{ .Chart.AppVersion }} is installed as release {{ .Release.Name }} (mode: {{ .Values.mode }}).
+
+Query API and web UI:
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "kairox.fullname" . }} 8080:{{ .Values.service.port }}
+  then open http://127.0.0.1:8080
+{{- if eq .Values.mode "cluster" }}
+
+Writes go to the ingest Service:
+  http://{{ include "kairox.fullname" . }}-ingest.{{ .Release.Namespace }}.svc.cluster.local:{{ .Values.service.port }}/api/v1/datapoints
+{{- end }}
+
+First start: an admin setup token is written to the log of each node:
+  kubectl -n {{ .Release.Namespace }} logs -l app.kubernetes.io/instance={{ .Release.Name }} | grep -i "setup"
+{{- if not .Values.cassandra.contactPoints }}
+
+WARNING: cassandra.contactPoints is empty, so the nodes use the in-memory
+backend. That is for trying the chart out only.
+{{- end }}
+{{- if .Values.cluster.enabled }}
+
+Cluster mode is on: it needs a KairoX build with the cluster release.
+{{- end }}

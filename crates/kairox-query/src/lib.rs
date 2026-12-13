@@ -11,6 +11,7 @@
 
 pub mod agg;
 pub mod annotations;
+pub mod assets;
 pub mod cache;
 pub mod corrections;
 pub mod group;

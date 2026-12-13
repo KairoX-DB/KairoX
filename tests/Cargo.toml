@@ -47,6 +47,10 @@ name = "access"
 path = "api/access.rs"
 
 [[test]]
+name = "cluster"
+path = "api/cluster.rs"
+
+[[test]]
 name = "jobs"
 path = "api/jobs.rs"
 
@@ -57,6 +61,14 @@ path = "api/connectors.rs"
 [[test]]
 name = "settings"
 path = "api/settings.rs"
+
+[[test]]
+name = "assets"
+path = "api/assets.rs"
+
+[[test]]
+name = "kafka"
+path = "api/kafka.rs"
 
 [dependencies]
 axum.workspace = true
@@ -69,8 +81,10 @@ async-trait.workspace = true
 base64.workspace = true
 kairox-api.workspace = true
 kairox-auth.workspace = true
+kairox-cluster.workspace = true
 kairox-connector-sdk.workspace = true
 kairox-jobs.workspace = true
+kairox-kafka.workspace = true
 kairox-core.workspace = true
 kairox-storage.workspace = true
 kairox-storage-cassandra.workspace = true

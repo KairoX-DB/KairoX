@@ -1,0 +1,55 @@
+// Node-to-node API of a KairoX cluster (ADR 0016).
+//
+// Every call carries the cluster secret in the `x-kairox-cluster`
+// metadata; with [cluster.tls] the channel is mutual TLS as well.
+syntax = "proto3";
+
+package kairox.cluster.v1;
+
+service Cluster {
+  // Push-pull gossip: send what this node knows about every member, get
+  // back what the peer knows. Both sides keep the newer entry per node.
+  rpc Gossip(GossipRequest) returns (GossipReply);
+  // Write points for series this node owns, sent by the node that
+  // received them. Answered once they are in this node's write-ahead log.
+  rpc Forward(ForwardRequest) returns (ForwardReply);
+}
+
+message MemberState {
+  string id = 1;
+  // Start time of the process, ms since the epoch; a restart is a new generation.
+  int64 generation = 2;
+  // Raised by the node every gossip round; a member whose heartbeat stops
+  // rising is suspect, then dead.
+  uint64 heartbeat = 3;
+  string role = 4;
+  // Advertised addresses: HTTP API and this gRPC API.
+  string http = 5;
+  string rpc = 6;
+  string version = 7;
+  // JSON object with load and buffer figures (NodeStats).
+  string stats = 8;
+  // The node is leaving: stop routing to it now.
+  bool leaving = 9;
+}
+
+message GossipRequest {
+  string cluster_id = 1;
+  repeated MemberState members = 2;
+}
+
+message GossipReply {
+  repeated MemberState members = 1;
+}
+
+message ForwardRequest {
+  // Write batches in the write-ahead log encoding (kairox-wal codec), so
+  // every value type, quality and server timestamp arrives unchanged.
+  bytes batches = 1;
+  // Node that received the points from the client.
+  string from = 2;
+}
+
+message ForwardReply {
+  uint64 points = 1;
+}

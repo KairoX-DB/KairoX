@@ -102,17 +102,17 @@ All 21 aggregators, all groupers, rollups, metadata/admin APIs, import, users/gr
 
 Node roles, 4,096-shard routing, gossip and discovery, dc_write/dc_read split, cluster UI, Kafka tier, mTLS, 1B points/hour load test, ISA-95, compression. Gate: 280k points/s with one node down.
 
-- [ ] Node roles: ingest, query, coordinator
-- [ ] 4,096-shard routing with rendezvous hashing and gRPC forwarding
-- [ ] Gossip membership and auto-discovery (seeds, DNS, Kubernetes, mDNS)
-- [ ] dc_write / dc_read split
-- [ ] Cluster management UI
-- [ ] Optional Kafka / Redpanda tier
-- [ ] Node-to-node mTLS
-- [ ] Load test at 1 billion points per hour
-- [ ] ISA-95 asset hierarchy
-- [ ] Deadband and swinging-door compression
-- [ ] Helm chart
+- [x] Node roles: ingest, query, coordinator
+- [x] 4,096-shard routing with rendezvous hashing and gRPC forwarding
+- [x] Gossip membership and auto-discovery (seeds, DNS, Kubernetes, mDNS)
+- [x] dc_write / dc_read split
+- [x] Cluster management UI
+- [x] Optional Kafka / Redpanda tier
+- [x] Node-to-node mTLS
+- [ ] Load test at 1 billion points per hour (tool and single-node run in docs/benchmarks.md; the 280k gate needs the multi-server run)
+- [x] ISA-95 asset hierarchy
+- [x] Deadband and swinging-door compression
+- [x] Helm chart
 
 ### Phase 4: Hardening
 

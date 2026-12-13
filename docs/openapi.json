@@ -430,6 +430,401 @@
         ]
       }
     },
+    "/api/v1/assets": {
+      "get": {
+        "tags": [
+          "assets"
+        ],
+        "summary": "Every asset, sorted by path.",
+        "operationId": "list_assets",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Text in the path, description, an attribute, a binding or its metric",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "metric",
+            "in": "query",
+            "description": "Only assets with a binding to this metric",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssetList"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {},
+          {
+            "bearer": []
+          },
+          {
+            "basic": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "assets"
+        ],
+        "summary": "Create an asset. Needs write access, and read access to every bound metric.",
+        "operationId": "create_asset",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AssetInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Asset"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {},
+          {
+            "bearer": []
+          },
+          {
+            "basic": []
+          }
+        ]
+      }
+    },
+    "/api/v1/assets/levels": {
+      "get": {
+        "tags": [
+          "assets"
+        ],
+        "summary": "The ISA-95 levels, top to bottom.",
+        "operationId": "asset_levels",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssetLevelList"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {},
+          {
+            "bearer": []
+          },
+          {
+            "basic": []
+          }
+        ]
+      }
+    },
+    "/api/v1/assets/{id}": {
+      "get": {
+        "tags": [
+          "assets"
+        ],
+        "summary": "One asset, its path and its direct children.",
+        "operationId": "get_asset",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssetDetail"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {},
+          {
+            "bearer": []
+          },
+          {
+            "basic": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "assets"
+        ],
+        "summary": "Replace an asset: rename, move (`parent`), change its level or bindings.",
+        "operationId": "update_asset",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AssetInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Asset"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {},
+          {
+            "bearer": []
+          },
+          {
+            "basic": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "assets"
+        ],
+        "summary": "Delete an asset. An asset with children needs `recursive=true`.",
+        "operationId": "delete_asset",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "recursive",
+            "in": "query",
+            "description": "Also delete every asset below",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssetDeleted"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {},
+          {
+            "bearer": []
+          },
+          {
+            "basic": []
+          }
+        ]
+      }
+    },
+    "/api/v1/assets/{id}/values": {
+      "get": {
+        "tags": [
+          "assets"
+        ],
+        "summary": "The latest value of each series bound to an asset.",
+        "operationId": "asset_values",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "lookback_secs",
+            "in": "query",
+            "description": "How far back to look; default 3600, at most 31 days",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "descendants",
+            "in": "query",
+            "description": "Include every asset below",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssetValues"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {},
+          {
+            "bearer": []
+          },
+          {
+            "basic": []
+          }
+        ]
+      }
+    },
     "/api/v1/audit": {
       "get": {
         "tags": [
@@ -675,6 +1070,249 @@
             }
           }
         }
+      }
+    },
+    "/api/v1/cluster": {
+      "get": {
+        "tags": [
+          "cluster"
+        ],
+        "operationId": "get",
+        "responses": {
+          "200": {
+            "description": "Members, shard owners and routing counters",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClusterView"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/cluster/storage": {
+      "get": {
+        "tags": [
+          "cluster"
+        ],
+        "operationId": "storage",
+        "responses": {
+          "200": {
+            "description": "Storage layout (Cassandra snitch, datacenters, racks, replication) and advice",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StorageView"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/compression": {
+      "get": {
+        "tags": [
+          "compression"
+        ],
+        "summary": "Whether compression is on, and the rules.",
+        "operationId": "compression_rules",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompressionRules"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {},
+          {
+            "bearer": []
+          },
+          {
+            "basic": []
+          }
+        ]
+      }
+    },
+    "/api/v1/compression/preview": {
+      "post": {
+        "tags": [
+          "compression"
+        ],
+        "summary": "Run a rule over stored data (at most 2 million values) and report what it would keep. Changes nothing.",
+        "operationId": "compression_preview",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CompressionPreview"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompressionPreviewResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {},
+          {
+            "bearer": []
+          },
+          {
+            "basic": []
+          }
+        ]
+      }
+    },
+    "/api/v1/compression/rules": {
+      "post": {
+        "tags": [
+          "compression"
+        ],
+        "summary": "Add or replace a rule. Admin only. Held values are stored first.",
+        "operationId": "put_compression_rule",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CompressionRule"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompressionRule"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "basic": []
+          }
+        ]
+      }
+    },
+    "/api/v1/compression/rules/{metric}": {
+      "delete": {
+        "tags": [
+          "compression"
+        ],
+        "summary": "Remove a rule (the metric name or prefix, URL-encoded). Admin only.",
+        "operationId": "delete_compression_rule",
+        "parameters": [
+          {
+            "name": "metric",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Removed"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "basic": []
+          }
+        ]
+      }
+    },
+    "/api/v1/compression/stats": {
+      "get": {
+        "tags": [
+          "compression"
+        ],
+        "summary": "Values received and stored by compression rules since the server started.",
+        "operationId": "compression_stats",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompressionStats"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {},
+          {
+            "bearer": []
+          },
+          {
+            "basic": []
+          }
+        ]
       }
     },
     "/api/v1/config/restore": {
@@ -3312,6 +3950,29 @@
           }
         }
       },
+      "Advice": {
+        "type": "object",
+        "required": [
+          "level",
+          "text"
+        ],
+        "properties": {
+          "level": {
+            "type": "string",
+            "description": "`error`, `warning` or `info`."
+          },
+          "text": {
+            "type": "string"
+          },
+          "action": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What to run or change, when there is one thing."
+          }
+        }
+      },
       "Aggregator": {
         "type": "object",
         "description": "One step of the aggregator chain; fields beyond `name` depend on the\naggregator (see the aggregator reference).",
@@ -3648,6 +4309,341 @@
           }
         }
       },
+      "Asset": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "level",
+          "description",
+          "attributes",
+          "bindings",
+          "created",
+          "updated",
+          "by"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "level": {
+            "type": "string"
+          },
+          "parent": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "description": {
+            "type": "string"
+          },
+          "attributes": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "bindings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Binding"
+            }
+          },
+          "created": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "updated": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "by": {
+            "type": "string",
+            "description": "Who last changed it."
+          },
+          "path": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Names from the root down, joined with `/` (lists only)."
+          }
+        }
+      },
+      "AssetChild": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "level"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "level": {
+            "type": "string"
+          }
+        }
+      },
+      "AssetDeleted": {
+        "type": "object",
+        "required": [
+          "deleted"
+        ],
+        "properties": {
+          "deleted": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Children first."
+          }
+        }
+      },
+      "AssetDetail": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Asset"
+          },
+          {
+            "type": "object",
+            "required": [
+              "children"
+            ],
+            "properties": {
+              "children": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/AssetChild"
+                }
+              }
+            }
+          }
+        ],
+        "description": "One asset with its path and direct children."
+      },
+      "AssetInput": {
+        "type": "object",
+        "description": "An asset as created or replaced.",
+        "required": [
+          "name",
+          "level"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "1 to 256 bytes, no `/`; unique among its siblings."
+          },
+          "level": {
+            "type": "string",
+            "description": "An ISA-95 level id (see `GET /api/v1/assets/levels`)."
+          },
+          "parent": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The parent's id; leave out for a root."
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "attributes": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Up to 64 free attributes.",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "bindings": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/Binding"
+            },
+            "description": "Up to 256 bindings."
+          }
+        },
+        "example": {
+          "attributes": {
+            "vendor": "Acme"
+          },
+          "bindings": [
+            {
+              "metric": "line1.oven.temp",
+              "name": "temperature",
+              "tags": {
+                "zone": "2"
+              },
+              "unit": "°C"
+            }
+          ],
+          "description": "Curing oven",
+          "level": "work_cell",
+          "name": "Oven 2",
+          "parent": "3f9a0c1d2e4b5a6c"
+        }
+      },
+      "AssetLevel": {
+        "type": "object",
+        "required": [
+          "id",
+          "label",
+          "rank",
+          "description",
+          "children"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "`enterprise`, `site`, `area`, `process_cell`, `production_unit`,\n`production_line`, `storage_zone`, `unit`, `work_cell`,\n`storage_unit`, `equipment_module` or `control_module`."
+          },
+          "label": {
+            "type": "string"
+          },
+          "rank": {
+            "type": "integer",
+            "format": "int32",
+            "description": "0 (enterprise) to 6 (control module); a child is always deeper.",
+            "minimum": 0
+          },
+          "description": {
+            "type": "string"
+          },
+          "children": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Levels that may sit directly below this one."
+          }
+        }
+      },
+      "AssetLevelList": {
+        "type": "object",
+        "required": [
+          "levels"
+        ],
+        "properties": {
+          "levels": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AssetLevel"
+            }
+          }
+        }
+      },
+      "AssetList": {
+        "type": "object",
+        "required": [
+          "assets"
+        ],
+        "properties": {
+          "assets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Value"
+            },
+            "description": "Sorted by path; each with `path` and `children` (a count)."
+          }
+        }
+      },
+      "AssetValue": {
+        "type": "object",
+        "required": [
+          "asset",
+          "path",
+          "binding",
+          "metric",
+          "tags",
+          "unit"
+        ],
+        "properties": {
+          "asset": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "binding": {
+            "type": "string"
+          },
+          "metric": {
+            "type": "string"
+          },
+          "tags": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "unit": {
+            "type": "string"
+          },
+          "latest": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/LatestValue",
+                "description": "Null when the series has no value within the look-back."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "forbidden": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Set when the caller may not read the metric (no value is shown)."
+          }
+        }
+      },
+      "AssetValues": {
+        "type": "object",
+        "required": [
+          "values",
+          "lookback_secs"
+        ],
+        "properties": {
+          "values": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AssetValue"
+            }
+          },
+          "lookback_secs": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
       "AuditEvent": {
         "type": "object",
         "description": "One audit event.",
@@ -3736,6 +4732,49 @@
           }
         }
       },
+      "Binding": {
+        "type": "object",
+        "description": "A named link from an asset to the series that measure it.",
+        "required": [
+          "name",
+          "metric"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Unique per asset, e.g. `temperature`."
+          },
+          "metric": {
+            "type": "string"
+          },
+          "tags": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Every tag listed must match; empty: every series of the metric.",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "unit": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Engineering unit."
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "CheckKind": {
         "type": "string",
         "enum": [
@@ -3760,6 +4799,408 @@
               "null"
             ],
             "description": "User name or key id; leave out for anonymous."
+          }
+        }
+      },
+      "ClusterCounters": {
+        "type": "object",
+        "description": "Routing and gossip counters of the answering node.",
+        "required": [
+          "forwarded_points",
+          "fallback_points",
+          "forward_errors",
+          "received_points",
+          "gossip_rounds",
+          "gossip_errors",
+          "rejected_calls"
+        ],
+        "properties": {
+          "forwarded_points": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "fallback_points": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "forward_errors": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "received_points": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "gossip_rounds": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "gossip_errors": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "rejected_calls": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
+      "ClusterView": {
+        "type": "object",
+        "description": "The cluster as this node sees it.",
+        "required": [
+          "enabled",
+          "cluster_id",
+          "node_id",
+          "role",
+          "forward_writes",
+          "virtual_shards",
+          "members",
+          "owners",
+          "shards",
+          "counters"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "False on a single node (no `[cluster]`): `members` is just this node."
+          },
+          "cluster_id": {
+            "type": "string"
+          },
+          "node_id": {
+            "type": "string",
+            "description": "The node that answered."
+          },
+          "role": {
+            "$ref": "#/components/schemas/NodeRole"
+          },
+          "forward_writes": {
+            "type": "boolean",
+            "description": "Writes for series another node owns are sent to that node."
+          },
+          "leader": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The node that holds the coordinator lease, when this node knows one."
+          },
+          "virtual_shards": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "members": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Member"
+            },
+            "description": "This node first, then live members, then dead ones."
+          },
+          "owners": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Shard owners in id order; `shards[i]` indexes this list."
+          },
+          "shards": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            },
+            "description": "Owner of each of the `virtual_shards` shards (empty when no node owns shards)."
+          },
+          "counters": {
+            "$ref": "#/components/schemas/ClusterCounters"
+          }
+        }
+      },
+      "CompressionMetricStats": {
+        "type": "object",
+        "required": [
+          "metric",
+          "received",
+          "stored"
+        ],
+        "properties": {
+          "metric": {
+            "type": "string"
+          },
+          "rule": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The rule that applies now, if any."
+          },
+          "received": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "stored": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "ratio": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "received / stored."
+          }
+        }
+      },
+      "CompressionMode": {
+        "type": "string",
+        "enum": [
+          "deadband",
+          "swinging_door"
+        ]
+      },
+      "CompressionPreview": {
+        "type": "object",
+        "required": [
+          "metric",
+          "mode",
+          "deviation",
+          "start_absolute"
+        ],
+        "properties": {
+          "metric": {
+            "type": "string"
+          },
+          "mode": {
+            "$ref": "#/components/schemas/CompressionMode"
+          },
+          "deviation": {
+            "type": "number",
+            "format": "double"
+          },
+          "max_interval_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "tags": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Only series with these tags.",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "start_absolute": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "end_absolute": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Default now."
+          }
+        }
+      },
+      "CompressionPreviewResult": {
+        "type": "object",
+        "required": [
+          "series",
+          "received",
+          "stored",
+          "sample"
+        ],
+        "properties": {
+          "series": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "received": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "stored": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "ratio": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "sample": {
+            "$ref": "#/components/schemas/CompressionSample"
+          }
+        }
+      },
+      "CompressionRule": {
+        "type": "object",
+        "description": "Compression of a metric, or of every metric under a prefix (`plant1.*`).",
+        "required": [
+          "metric",
+          "mode",
+          "deviation"
+        ],
+        "properties": {
+          "metric": {
+            "type": "string",
+            "description": "A metric name, or a prefix ending in `*`. The longest match wins."
+          },
+          "mode": {
+            "$ref": "#/components/schemas/CompressionMode"
+          },
+          "deviation": {
+            "type": "number",
+            "format": "double",
+            "description": "The error band, in the metric's unit (at least 0)."
+          },
+          "max_interval_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Store a value at least this often (data time); 0 or absent: no limit."
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "example": {
+          "deviation": 0.5,
+          "max_interval_ms": 3600000,
+          "metric": "line1.oven.temp",
+          "mode": "swinging_door",
+          "note": "sensor accuracy ±0.5 °C"
+        }
+      },
+      "CompressionRules": {
+        "type": "object",
+        "required": [
+          "enabled",
+          "rules"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "`[compression] enabled`."
+          },
+          "rules": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CompressionRule"
+            }
+          }
+        }
+      },
+      "CompressionSample": {
+        "type": "object",
+        "required": [
+          "original",
+          "kept"
+        ],
+        "properties": {
+          "original": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Value"
+            },
+            "description": "Up to 2,000 values of the first series, `[timestamp, value]`."
+          },
+          "kept": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Value"
+            },
+            "description": "The ones the rule keeps."
+          }
+        }
+      },
+      "CompressionStats": {
+        "type": "object",
+        "description": "Since this server started.",
+        "required": [
+          "enabled",
+          "received",
+          "stored",
+          "held",
+          "series",
+          "untracked",
+          "metrics"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "received": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "stored": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "ratio": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "held": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Values the swinging door holds in memory.",
+            "minimum": 0
+          },
+          "series": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "untracked": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Values stored uncompressed because `[compression] max_series` was reached.",
+            "minimum": 0
+          },
+          "metrics": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CompressionMetricStats"
+            }
           }
         }
       },
@@ -4241,6 +5682,65 @@
           }
         }
       },
+      "KeyspaceReplication": {
+        "type": "object",
+        "required": [
+          "name",
+          "strategy",
+          "replication"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "strategy": {
+            "type": "string"
+          },
+          "replication": {
+            "type": "object",
+            "description": "Copies per datacenter (`replication_factor` for SimpleStrategy).",
+            "additionalProperties": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "LatestValue": {
+        "type": "object",
+        "required": [
+          "timestamp",
+          "value",
+          "quality",
+          "series"
+        ],
+        "properties": {
+          "timestamp": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "value": {
+            "$ref": "#/components/schemas/Value"
+          },
+          "quality": {
+            "$ref": "#/components/schemas/Quality"
+          },
+          "series": {
+            "type": "object",
+            "description": "The tags of the series the value came from.",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          }
+        }
+      },
       "Login": {
         "type": "object",
         "required": [
@@ -4253,6 +5753,67 @@
           },
           "password": {
             "type": "string"
+          }
+        }
+      },
+      "Member": {
+        "type": "object",
+        "description": "One node as this node sees it.",
+        "required": [
+          "id",
+          "role",
+          "generation",
+          "http",
+          "rpc",
+          "version",
+          "alive",
+          "leaving",
+          "last_seen_ms",
+          "shards",
+          "stats"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "role": {
+            "$ref": "#/components/schemas/NodeRole"
+          },
+          "generation": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Start time, ms since the epoch."
+          },
+          "http": {
+            "type": "string"
+          },
+          "rpc": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          },
+          "alive": {
+            "type": "boolean",
+            "description": "Heard from within `dead_after_ms`."
+          },
+          "leaving": {
+            "type": "boolean",
+            "description": "Shutting down; gets no new shards."
+          },
+          "last_seen_ms": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Milliseconds since its heartbeat last rose (0 for this node).",
+            "minimum": 0
+          },
+          "shards": {
+            "type": "integer",
+            "description": "Shards it owns now.",
+            "minimum": 0
+          },
+          "stats": {
+            "$ref": "#/components/schemas/NodeStats"
           }
         }
       },
@@ -4740,6 +6301,70 @@
                 ]
               }
             }
+          },
+          {
+            "type": "object",
+            "description": "Apply a compression rule to stored points (admin): delete the points\nthe rule would not have kept. Only points between two kept points\ngo, so a job cut short leaves no hole. Cassandra frees the space\nafter compaction (`gc_grace_seconds`).",
+            "required": [
+              "metrics",
+              "start",
+              "rule",
+              "type"
+            ],
+            "properties": {
+              "metrics": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Metric names or `*` patterns."
+              },
+              "tags": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "additionalProperties": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "propertyNames": {
+                  "type": "string"
+                }
+              },
+              "start": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Milliseconds since the epoch, inclusive."
+              },
+              "end": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int64",
+                "description": "Inclusive; at most 10 minutes ago (the default)."
+              },
+              "rule": {
+                "$ref": "#/components/schemas/CompressionRule",
+                "description": "Its `metric` is ignored: the rule is applied to each metric."
+              },
+              "dry_run": {
+                "type": [
+                  "boolean",
+                  "null"
+                ],
+                "description": "Count what would go, delete nothing."
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "compress"
+                ]
+              }
+            }
           }
         ],
         "description": "A job to start. `export` needs read access; `import_kairosdb` and\n`config_backup` need admin."
@@ -4846,6 +6471,83 @@
             "items": {
               "type": "string"
             }
+          }
+        }
+      },
+      "NodeRole": {
+        "type": "string",
+        "enum": [
+          "ingest",
+          "query",
+          "coordinator",
+          "all"
+        ]
+      },
+      "NodeStats": {
+        "type": "object",
+        "description": "Load and buffer figures a node gossips about itself.",
+        "required": [
+          "wal_bytes",
+          "wal_backlog",
+          "storage_ok",
+          "points_per_sec",
+          "queries_per_sec",
+          "forwarded_points",
+          "fallback_points",
+          "leader"
+        ],
+        "properties": {
+          "wal_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Bytes in the write-ahead log not yet in storage.",
+            "minimum": 0
+          },
+          "wal_backlog": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Log records not yet written to storage.",
+            "minimum": 0
+          },
+          "storage_ok": {
+            "type": "boolean",
+            "description": "Storage reachable from this node."
+          },
+          "points_per_sec": {
+            "type": "number",
+            "format": "double",
+            "description": "Points received per second (last minute)."
+          },
+          "queries_per_sec": {
+            "type": "number",
+            "format": "double",
+            "description": "Queries per second (last minute)."
+          },
+          "forwarded_points": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Points sent to their owners / kept because the owner was unreachable.",
+            "minimum": 0
+          },
+          "fallback_points": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "leader": {
+            "type": "boolean",
+            "description": "Holds the coordinator lease (runs roll-ups and scheduled jobs)."
+          },
+          "disk_used": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The disk that holds this node's data directory, in bytes.",
+            "minimum": 0
+          },
+          "disk_total": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
           }
         }
       },
@@ -5960,6 +7662,38 @@
           }
         }
       },
+      "StorageNode": {
+        "type": "object",
+        "required": [
+          "address",
+          "connected",
+          "host_id"
+        ],
+        "properties": {
+          "address": {
+            "type": "string"
+          },
+          "datacenter": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "rack": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "connected": {
+            "type": "boolean",
+            "description": "KairoX holds an open connection to it."
+          },
+          "host_id": {
+            "type": "string"
+          }
+        }
+      },
       "StorageTest": {
         "type": "object",
         "required": [
@@ -5990,6 +7724,83 @@
             "type": "integer",
             "format": "int64",
             "minimum": 0
+          }
+        }
+      },
+      "StorageTopology": {
+        "type": "object",
+        "description": "The storage cluster as one of its nodes reports it.",
+        "required": [
+          "write_datacenter",
+          "read_datacenter",
+          "read_consistency",
+          "nodes",
+          "keyspaces"
+        ],
+        "properties": {
+          "snitch": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`endpoint_snitch` of the node answering, e.g. `GossipingPropertyFileSnitch`."
+          },
+          "version": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Release of the node answering."
+          },
+          "write_datacenter": {
+            "type": "string",
+            "description": "Datacenter KairoX writes to / reads from."
+          },
+          "read_datacenter": {
+            "type": "string"
+          },
+          "read_consistency": {
+            "type": "string"
+          },
+          "nodes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StorageNode"
+            }
+          },
+          "keyspaces": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/KeyspaceReplication"
+            },
+            "description": "KairoX keyspaces and their replication per datacenter."
+          }
+        }
+      },
+      "StorageView": {
+        "type": "object",
+        "description": "The storage cluster under KairoX and what to change in it.",
+        "required": [
+          "advice"
+        ],
+        "properties": {
+          "topology": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/StorageTopology",
+                "description": "`None` on backends without a cluster of their own (memory)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "advice": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Advice"
+            },
+            "description": "Problems and suggestions, most important first."
           }
         }
       },
@@ -6162,6 +7973,18 @@
     {
       "name": "settings",
       "description": "Server settings, viewable and editable by the admin"
+    },
+    {
+      "name": "cluster",
+      "description": "Cluster members, shard owners and routing counters"
+    },
+    {
+      "name": "assets",
+      "description": "ISA-95 asset hierarchy and the series bound to each asset"
+    },
+    {
+      "name": "compression",
+      "description": "Deadband and swinging-door compression of incoming values"
     }
   ]
 }

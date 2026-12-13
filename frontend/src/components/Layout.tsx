@@ -1,5 +1,6 @@
 import {
   IconActivityHeartbeat,
+  IconBuildingFactory2,
   IconChartLine,
   IconLayoutDashboard,
   IconListCheck,
@@ -22,6 +23,7 @@ import Logo from './Logo.tsx'
 const NAV = [
   { to: '/', label: 'Overview', icon: IconLayoutDashboard, end: true },
   { to: '/query', label: 'Query', icon: IconChartLine },
+  { to: '/assets', label: 'Assets', icon: IconBuildingFactory2 },
   { to: '/rollups', label: 'Rollups', icon: IconStack2 },
   { to: '/jobs', label: 'Jobs', icon: IconListCheck },
   { to: '/cluster', label: 'Cluster', icon: IconServer2 },

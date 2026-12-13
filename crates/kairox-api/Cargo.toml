@@ -14,6 +14,7 @@ futures.workspace = true
 jiff.workspace = true
 kairox-auth.workspace = true
 kairox-connector-sdk.workspace = true
+kairox-cluster.workspace = true
 kairox-core.workspace = true
 kairox-ingest.workspace = true
 kairox-jobs.workspace = true
