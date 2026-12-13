@@ -25,6 +25,7 @@ import {
 } from '../api/client.ts'
 import { useAuth } from '../auth.tsx'
 import { SubPageHeader } from '../components/SectionLayout.tsx'
+import { Select } from '../components/Select.tsx'
 
 const errorText = (e: unknown) => (e instanceof ApiError ? e.errors.join('; ') || e.message : String(e))
 
@@ -352,6 +353,7 @@ function EditUserForm({ user, onClose }: { user: User; onClose: () => void }) {
               autoComplete="new-password"
             />
           </Form.Group>
+          <UserAccess user={user} />
           <div className="d-flex gap-2 mt-3">
             <Button type="submit" className="flex-fill" disabled={save.isPending}>
               Save
@@ -381,6 +383,50 @@ function EditUserForm({ user, onClose }: { user: User; onClose: () => void }) {
         </Form>
       </Card.Body>
     </Card>
+  )
+}
+
+/**
+ * What a user may read and write: the union of the rules for the user and
+ * for each of its groups (rules only grant, so nothing a group gives is
+ * taken away).
+ */
+function UserAccess({ user }: { user: User }) {
+  const rules = useQuery({ queryKey: ['rules'], queryFn: api.rules })
+  const mine = (rules.data ?? []).filter(
+    (r) =>
+      (r.subject.kind === 'user' && r.subject.name === user.name) ||
+      (r.subject.kind === 'group' && user.groups.includes(r.subject.name)),
+  )
+  return (
+    <div className="mt-3">
+      <Form.Label className="mb-1">Metric access</Form.Label>
+      {user.admin ? (
+        <div className="small text-secondary">Administrators may read and write every metric.</div>
+      ) : mine.length === 0 ? (
+        <div className="small text-secondary">
+          No rules for {user.name} or their groups yet. <Link to="/security/rules">Add a rule</Link>.
+        </div>
+      ) : (
+        <div className="kx-useraccess">
+          {mine.map((r) => (
+            <div key={r.id} className="small d-flex gap-2 align-items-baseline">
+              <span className="fw-semibold" style={{ minWidth: 96 }}>
+                {permLabel(r.permission)}
+              </span>
+              <span className="font-monospace text-truncate">{r.pattern === '*' ? 'all metrics' : r.pattern}</span>
+              <span className="text-secondary ms-auto text-nowrap">
+                {r.subject.kind === 'group' ? `from group ${r.subject.name}` : 'own rule'}
+              </span>
+            </div>
+          ))}
+          <div className="small text-secondary mt-1">
+            The user may do what any of these allows: their own rules and their groups&apos; rules add up.{' '}
+            <Link to="/security/rules">Edit rules</Link>
+          </div>
+        </div>
+      )}
+    </div>
   )
 }
 
@@ -604,7 +650,7 @@ function AddRule({ metrics }: { metrics: string[] }) {
         >
           <Form.Group className="mb-2" controlId="ar-who">
             <Form.Label>Who</Form.Label>
-            <Form.Select value={who} onChange={(e) => setWho(e.target.value)} required>
+            <Select value={who} onChange={(e) => setWho(e.target.value)} required>
               <option value="">Choose a group or user…</option>
               <optgroup label="Groups">
                 {groups.data?.map((g) => (
@@ -620,7 +666,7 @@ function AddRule({ metrics }: { metrics: string[] }) {
                   </option>
                 ))}
               </optgroup>
-            </Form.Select>
+            </Select>
           </Form.Group>
           <Form.Group className="mb-2" controlId="ar-pattern">
             <Form.Label>Metrics</Form.Label>
@@ -645,15 +691,15 @@ function AddRule({ metrics }: { metrics: string[] }) {
           </Form.Group>
           <Form.Group className="mb-2" controlId="ar-perm">
             <Form.Label>May</Form.Label>
-            <Form.Select value={permission} onChange={(e) => setPermission(e.target.value as Permission)}>
+            <Select value={permission} onChange={(e) => setPermission(e.target.value as Permission)}>
               {PERMISSIONS.map((p) => (
                 <option key={p.value} value={p.value}>
                   {p.label}
                 </option>
               ))}
-            </Form.Select>
+            </Select>
           </Form.Group>
-          <Button type="submit" className="w-100 mt-2" disabled={create.isPending}>
+          <Button type="submit" className="w-100 mt-2" disabled={create.isPending || !who}>
             Add rule
           </Button>
           {create.isError && (
@@ -699,7 +745,7 @@ function TestAccess() {
             check.mutate()
           }}
         >
-          <Form.Select className="mb-2" value={who} onChange={(e) => setWho(e.target.value)} aria-label="Who">
+          <Select className="mb-2" value={who} onChange={(e) => setWho(e.target.value)} aria-label="Who">
             <option value="anonymous:">Anyone (not signed in)</option>
             <optgroup label="Users">
               {users.data?.map((u) => (
@@ -715,7 +761,7 @@ function TestAccess() {
                 </option>
               ))}
             </optgroup>
-          </Form.Select>
+          </Select>
           <InputGroup>
             <Form.Control
               value={metric}
@@ -834,28 +880,25 @@ export function RulesPage() {
 function NewKeyForm() {
   const client = useQueryClient()
   const [name, setName] = useState('')
-  const [permission, setPermission] = useState<Permission>('write')
-  const [limited, setLimited] = useState(false)
-  const [patterns, setPatterns] = useState('')
+  // One row per rule; an empty pattern means every metric.
+  const [rules, setRules] = useState<{ pattern: string; permission: Permission }[]>([
+    { pattern: '', permission: 'write' },
+  ])
   const [secret, setSecret] = useState<{ name: string; value: string } | null>(null)
   const [copied, setCopied] = useState(false)
+  const setRule = (i: number, r: Partial<{ pattern: string; permission: Permission }>) =>
+    setRules((rs) => rs.map((x, j) => (j === i ? { ...x, ...r } : x)))
   const create = useMutation({
     mutationFn: () =>
-      api.createApiKey(
+      api.createApiKeyRules(
         name.trim(),
-        permission,
-        limited
-          ? patterns
-              .split(/[\n,]/)
-              .map((p) => p.trim())
-              .filter(Boolean)
-          : [],
+        rules.map((r) => ({ pattern: r.pattern.trim() || '*', permission: r.permission })),
       ),
     onSuccess: (r) => {
       setSecret({ name: r.key.name, value: r.secret })
       setCopied(false)
       setName('')
-      setPatterns('')
+      setRules([{ pattern: '', permission: 'write' }])
       return client.invalidateQueries({ queryKey: ['apikeys'] })
     },
   })
@@ -874,7 +917,7 @@ function NewKeyForm() {
             create.mutate()
           }}
         >
-          <Form.Group className="mb-2" controlId="nk-name">
+          <Form.Group className="mb-3" controlId="nk-name">
             <Form.Label>Name</Form.Label>
             <Form.Control
               value={name}
@@ -884,45 +927,55 @@ function NewKeyForm() {
               required
             />
           </Form.Group>
-          <Form.Group className="mb-2" controlId="nk-perm">
-            <Form.Label>May</Form.Label>
-            <Form.Select value={permission} onChange={(e) => setPermission(e.target.value as Permission)}>
-              {PERMISSIONS.map((p) => (
-                <option key={p.value} value={p.value}>
-                  {p.label}
-                </option>
-              ))}
-            </Form.Select>
-          </Form.Group>
-          <Form.Label className="mb-1">Metrics</Form.Label>
-          <Form.Check
-            type="radio"
-            id="nk-all"
-            name="nk-scope"
-            label="All metrics"
-            checked={!limited}
-            onChange={() => setLimited(false)}
-          />
-          <Form.Check
-            type="radio"
-            id="nk-some"
-            name="nk-scope"
-            label="Only metrics matching (recommended for collectors)"
-            checked={limited}
-            onChange={() => setLimited(true)}
-          />
-          {limited && (
-            <Form.Control
-              as="textarea"
-              rows={3}
-              className="font-monospace mt-1"
-              value={patterns}
-              onChange={(e) => setPatterns(e.target.value)}
-              placeholder={'plant1.line1.*\nplant1.energy'}
-              aria-label="Metric patterns, one per line"
-              required
-            />
-          )}
+          <Form.Label className="mb-1">What the key may do</Form.Label>
+          <div className="kx-keyrules">
+            {rules.map((r, i) => (
+              <div className="kx-keyrule" key={i}>
+                <Form.Control
+                  className="font-monospace"
+                  value={r.pattern}
+                  onChange={(e) => setRule(i, { pattern: e.target.value })}
+                  placeholder="all metrics, or plant1.line1.*"
+                  list="kx-metric-names"
+                  aria-label={`Rule ${i + 1}: metrics`}
+                />
+                <Select
+                  value={r.permission}
+                  onChange={(e) => setRule(i, { permission: e.target.value as Permission })}
+                  aria-label={`Rule ${i + 1}: may`}
+                  style={{ width: 150, flex: 'none' }}
+                >
+                  {PERMISSIONS.map((p) => (
+                    <option key={p.value} value={p.value}>
+                      {p.label}
+                    </option>
+                  ))}
+                </Select>
+                <Button
+                  variant="link"
+                  className="kx-keyrule-del"
+                  aria-label={`Remove rule ${i + 1}`}
+                  title="Remove this rule"
+                  disabled={rules.length === 1}
+                  onClick={() => setRules((rs) => rs.filter((_, j) => j !== i))}
+                >
+                  <IconTrash size={16} />
+                </Button>
+              </div>
+            ))}
+          </div>
+          <Button
+            variant="link"
+            size="sm"
+            className="px-0 mt-1"
+            onClick={() => setRules((rs) => [...rs, { pattern: '', permission: 'read' }])}
+          >
+            + Add a rule
+          </Button>
+          <Form.Text as="div">
+            Leave the metrics empty for every metric. Use one rule per set of metrics, such as{' '}
+            <code>plant1.*</code> write and <code>plant2.*</code> read; the key may do what any rule allows.
+          </Form.Text>
           <Button type="submit" className="w-100 mt-3" disabled={create.isPending || !name.trim()}>
             Create key
           </Button>
@@ -957,12 +1010,18 @@ function NewKeyForm() {
 export function KeysPage() {
   const client = useQueryClient()
   const keys = useQuery({ queryKey: ['apikeys'], queryFn: api.apiKeys })
+  const names = useQuery({ queryKey: ['metricnames'], queryFn: () => api.metricNames(), staleTime: 60_000 })
   const revoke = useMutation({
     mutationFn: api.revokeApiKey,
     onSuccess: () => client.invalidateQueries({ queryKey: ['apikeys'] }),
   })
   return (
     <AdminOnly>
+      <datalist id="kx-metric-names">
+        {names.data?.slice(0, 500).map((n) => (
+          <option key={n} value={n} />
+        ))}
+      </datalist>
       <SubPageHeader title="API keys">
         For applications and collectors. Send a key as <code>Authorization: Bearer &lt;key&gt;</code> or as the
         password of HTTP Basic auth.
@@ -972,8 +1031,7 @@ export function KeysPage() {
           <thead>
             <tr>
               <th>Name</th>
-              <th>May</th>
-              <th>Metrics</th>
+              <th colSpan={2}>May</th>
               <th>Created</th>
               <th />
             </tr>
@@ -992,9 +1050,17 @@ export function KeysPage() {
                   <div className="fw-semibold">{k.name}</div>
                   <div className="font-monospace text-secondary small">{k.id}</div>
                 </td>
-                <td>{permLabel(k.permission)}</td>
-                <td className="font-monospace small">
-                  {k.metrics.length ? k.metrics.join(', ') : <span className="text-secondary">all metrics</span>}
+                <td colSpan={2}>
+                  {(k.rules ?? []).map((r, i) => (
+                    <div key={i} className="small">
+                      <span className="fw-semibold">{permLabel(r.permission)}</span>{' '}
+                      {r.pattern === '*' ? (
+                        <span className="text-secondary">all metrics</span>
+                      ) : (
+                        <span className="font-monospace">{r.pattern}</span>
+                      )}
+                    </div>
+                  ))}
                 </td>
                 <td className="text-secondary">{new Date(k.created).toLocaleDateString()}</td>
                 <td className="text-end">
@@ -1129,7 +1195,7 @@ export function AuditPage() {
       </SubPageHeader>
       <Card>
         <Card.Header className="d-flex flex-wrap gap-2 align-items-center">
-          <Form.Select
+          <Select
             size="sm"
             style={{ width: 160 }}
             value={days}
@@ -1141,8 +1207,8 @@ export function AuditPage() {
                 {p.label}
               </option>
             ))}
-          </Form.Select>
-          <Form.Select
+          </Select>
+          <Select
             size="sm"
             style={{ width: 210 }}
             value={action}
@@ -1154,8 +1220,8 @@ export function AuditPage() {
                 {c.label}
               </option>
             ))}
-          </Form.Select>
-          <Form.Select
+          </Select>
+          <Select
             size="sm"
             style={{ width: 140 }}
             value={outcome}
@@ -1166,7 +1232,7 @@ export function AuditPage() {
             <option value="ok">Done</option>
             <option value="denied">Refused</option>
             <option value="failed">Failed</option>
-          </Form.Select>
+          </Select>
           <Form.Control
             size="sm"
             style={{ width: 170 }}

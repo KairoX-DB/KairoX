@@ -7,6 +7,7 @@ import { api, ApiError, type RollupTask } from '../api/client.ts'
 import { useAuth } from '../auth.tsx'
 import { SubPageHeader } from '../components/SectionLayout.tsx'
 import { buildTask, type Unit } from '../rollups/build.ts'
+import { Select } from '../components/Select.tsx'
 
 const UNITS: Unit[] = ['minutes', 'hours', 'days', 'weeks', 'months']
 const AGGREGATORS = ['avg', 'sum', 'min', 'max', 'count', 'first', 'last', 'dev', 'percentile']
@@ -251,11 +252,11 @@ function CreateForm() {
             </Col>
             <Col md={3}>
               <Form.Label>Aggregator</Form.Label>
-              <Form.Select value={f.aggregator} onChange={set('aggregator')}>
+              <Select value={f.aggregator} onChange={set('aggregator')}>
                 {AGGREGATORS.map((a) => (
                   <option key={a}>{a}</option>
                 ))}
-              </Form.Select>
+              </Select>
             </Col>
             <Col md={2}>
               <Form.Label>Every</Form.Label>
@@ -263,11 +264,11 @@ function CreateForm() {
             </Col>
             <Col md={3}>
               <Form.Label>&nbsp;</Form.Label>
-              <Form.Select value={f.intervalUnit} onChange={set('intervalUnit')} aria-label="Interval unit">
+              <Select value={f.intervalUnit} onChange={set('intervalUnit')} aria-label="Interval unit">
                 {UNITS.map((u) => (
                   <option key={u}>{u}</option>
                 ))}
-              </Form.Select>
+              </Select>
             </Col>
             <Col md={4}>
               <Form.Label>Group by tags</Form.Label>

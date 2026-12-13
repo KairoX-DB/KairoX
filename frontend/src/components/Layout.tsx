@@ -12,8 +12,8 @@ import {
   IconStack2,
   IconSun,
 } from '@tabler/icons-react'
-import { useMutation, useQuery } from '@tanstack/react-query'
-import { Link, Navigate, NavLink, Outlet, useLocation } from 'react-router'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Link, Navigate, NavLink, Outlet, useLocation, useNavigate } from 'react-router'
 import { api } from '../api/client.ts'
 import { useAuth } from '../auth.tsx'
 import { useTheme } from '../theme.ts'
@@ -38,7 +38,17 @@ export default function Layout() {
   const version = useQuery({ queryKey: ['version'], queryFn: api.version })
   const auth = useAuth()
   const location = useLocation()
-  const logout = useMutation({ mutationFn: api.logout, onSettled: () => auth.refresh() })
+  const client = useQueryClient()
+  const navigate = useNavigate()
+  // Signing out lands on the sign-in page, with nothing of the old session
+  // left in the cache; signing in again goes to the overview.
+  const logout = useMutation({
+    mutationFn: api.logout,
+    onSettled: async () => {
+      await navigate('/login', { replace: true })
+      await client.resetQueries()
+    },
+  })
 
   // Nothing renders before the session is known, and every page but the
   // sign-in form needs one, in every access mode.

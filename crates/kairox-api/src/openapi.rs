@@ -37,7 +37,7 @@ use utoipa::{OpenApi, ToSchema};
     components(schemas(
         Metric, DataPoint, Quality, QueryRequest, MetricQuery, RelativeTime, TimeUnit, GroupBy, Aggregator,
         QueryResponse, MetricResult, SeriesResult, Errors, Results, Version, AuthStatus, AccessMode, Principal,
-        ScoreThreshold, Permission, ApiKey, NewKey, CreatedKey, KeyList, Setup, Login, PasswordChange, NewJob, ExportFormat,
+        ScoreThreshold, Permission, KeyRule, ApiKey, NewKey, CreatedKey, KeyList, Setup, Login, PasswordChange, NewJob, ExportFormat,
         ExportCompression, ImportFormat, JobStatus, JobProgress, JobFile, Job, JobList, StorageTest, RestoreRequest, RestoreReport,
         ScheduledJob, NewSchedule, Schedule, ScheduleList, RollupTask, Rollup, RollupCreated, RollupStatus,
         RollupRunStatus, Correction, Corrected, CorrectionQuery, CorrectionHistory, NewAnnotation, Annotation,
@@ -327,12 +327,22 @@ pub enum Principal {
         admin: bool,
         groups: Vec<String>,
     },
-    /// `metrics`: patterns the key is limited to; empty means every metric.
+    /// `rules`: what the key may do on which metrics. `permission` and
+    /// `metrics` summarise them for older clients.
     ApiKey {
         id: String,
         permission: Permission,
         metrics: Vec<String>,
+        rules: Vec<KeyRule>,
     },
+}
+
+/// One rule of an API key: `permission` on the metrics matching `pattern`
+/// (`*` is every metric).
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct KeyRule {
+    pub pattern: String,
+    pub permission: Permission,
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -349,9 +359,13 @@ pub struct AuthStatus {
 pub struct ApiKey {
     pub id: String,
     pub name: String,
+    /// Summary of `rules` for older clients: the widest permission.
     pub permission: Permission,
-    /// Metric patterns the key is limited to; empty means every metric.
+    /// Summary of `rules` for older clients: every pattern; empty when a
+    /// rule covers every metric.
     pub metrics: Vec<String>,
+    /// What the key may do on which metrics; it may do what any rule allows.
+    pub rules: Vec<KeyRule>,
     /// Milliseconds since the epoch.
     pub created: i64,
 }
@@ -364,11 +378,18 @@ pub struct KeyList {
 #[derive(Serialize, Deserialize, ToSchema)]
 pub struct NewKey {
     pub name: String,
-    pub permission: Permission,
+    /// One permission for every pattern of `metrics`. Leave out when
+    /// giving `rules`.
+    #[serde(default)]
+    pub permission: Option<Permission>,
     /// Limit the key to metrics matching these patterns (`plant1.*`); leave
     /// out for every metric.
     #[serde(default)]
     pub metrics: Option<Vec<String>>,
+    /// Several pattern and permission pairs (`metric1` read, `metric2`
+    /// write); replaces `permission` and `metrics`.
+    #[serde(default)]
+    pub rules: Option<Vec<KeyRule>>,
 }
 
 /// A local user (never the password hash).

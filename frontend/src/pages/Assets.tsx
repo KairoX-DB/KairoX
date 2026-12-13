@@ -31,6 +31,7 @@ import { useAuth } from '../auth.tsx'
 import { SubPageHeader } from '../components/SectionLayout.tsx'
 import TimeChart from '../components/TimeChart.tsx'
 import { DEFAULT_STATE, encodeState } from '../query/build.ts'
+import { Select } from '../components/Select.tsx'
 
 const errorText = (e: unknown) => (e instanceof ApiError ? e.errors.join('; ') || e.message : String(e))
 
@@ -625,25 +626,25 @@ function AssetForm({
             </Form.Group>
             <Form.Group controlId="kx-asset-f2">
               <Form.Label>ISA-95 level</Form.Label>
-              <Form.Select value={level} onChange={(e) => setLevel(e.target.value)}>
+              <Select value={level} onChange={(e) => setLevel(e.target.value)}>
                 {levels.list.map((l) => (
                   <option key={l.id} value={l.id} disabled={!allowed.includes(l.id)}>
                     {l.label}
                   </option>
                 ))}
-              </Form.Select>
+              </Select>
               <Form.Text>{levels.byId.get(level)?.description}</Form.Text>
             </Form.Group>
             <Form.Group controlId="kx-asset-f3">
               <Form.Label>Parent</Form.Label>
-              <Form.Select value={parent} onChange={(e) => setParent(e.target.value)}>
+              <Select value={parent} onChange={(e) => setParent(e.target.value)}>
                 <option value="">None (top level)</option>
                 {movable.map((a) => (
                   <option key={a.id} value={a.id}>
                     {a.path}
                   </option>
                 ))}
-              </Form.Select>
+              </Select>
             </Form.Group>
             <Form.Group controlId="kx-asset-f4" className="kx-span-all">
               <Form.Label>Description</Form.Label>
@@ -1028,13 +1029,13 @@ function CompressExisting({ rules }: { rules: CompressionRule[] }) {
           Apply a rule to points already stored. Only points between two kept ones are deleted, so stopping early leaves
           no gaps. Cassandra frees the space after compaction.
         </div>
-        <Form.Select size="sm" value={rule?.metric} onChange={(e) => setMetric(e.target.value)}>
+        <Select size="sm" value={rule?.metric} onChange={(e) => setMetric(e.target.value)}>
           {rules.map((r) => (
             <option key={r.metric} value={r.metric}>
               {r.metric} ({MODE_LABEL[r.mode]}, ±{r.deviation})
             </option>
           ))}
-        </Form.Select>
+        </Select>
         <InputGroup size="sm">
           <InputGroup.Text>From</InputGroup.Text>
           <Form.Control type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
@@ -1134,10 +1135,10 @@ function RuleForm({
           </Form.Group>
           <Form.Group controlId="kx-asset-f6" className="mb-2">
             <Form.Label>Mode</Form.Label>
-            <Form.Select value={mode} onChange={(e) => setMode(e.target.value as CompressionMode)}>
+            <Select value={mode} onChange={(e) => setMode(e.target.value as CompressionMode)}>
               <option value="swinging_door">Swinging door (read back as lines)</option>
               <option value="deadband">Deadband (read back as steps)</option>
-            </Form.Select>
+            </Select>
           </Form.Group>
           <Form.Group controlId="kx-asset-f7" className="mb-2">
             <Form.Label>Deviation</Form.Label>
@@ -1245,10 +1246,10 @@ export function PreviewPage() {
             </Form.Group>
             <Form.Group controlId="kx-asset-f12">
               <Form.Label>Mode</Form.Label>
-              <Form.Select value={mode} onChange={(e) => setMode(e.target.value as CompressionMode)}>
+              <Select value={mode} onChange={(e) => setMode(e.target.value as CompressionMode)}>
                 <option value="swinging_door">Swinging door</option>
                 <option value="deadband">Deadband</option>
-              </Form.Select>
+              </Select>
             </Form.Group>
             <Form.Group controlId="kx-asset-f13">
               <Form.Label>Deviation</Form.Label>
@@ -1256,13 +1257,13 @@ export function PreviewPage() {
             </Form.Group>
             <Form.Group controlId="kx-asset-f14">
               <Form.Label>Range</Form.Label>
-              <Form.Select value={range} onChange={(e) => setRange(Number(e.target.value))}>
+              <Select value={range} onChange={(e) => setRange(Number(e.target.value))}>
                 {RANGES.map((r) => (
                   <option key={r.ms} value={r.ms}>
                     {r.label}
                   </option>
                 ))}
-              </Form.Select>
+              </Select>
             </Form.Group>
             <div className="d-flex align-items-end">
               <Button type="submit" disabled={run.isPending || !metric.trim()}>

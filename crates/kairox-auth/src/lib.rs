@@ -16,7 +16,7 @@ pub mod store;
 use serde::{Deserialize, Serialize};
 
 pub use accounts::{GroupInfo, ManageError, NewUser, UserUpdate};
-pub use acl::{AclRule, MetricPattern, Permission, Subject};
+pub use acl::{AclRule, KeyRule, MetricPattern, Permission, Subject};
 pub use audit::{AuditEvent, AuditQuery, AuditStore, FileAuditStore, MemoryAuditStore, Outcome};
 pub use security::{ApiKey, AuthError, Group, Need, Principal, Security, User};
 pub use store::{FileStore, MemorySecretStore, SecretStore};

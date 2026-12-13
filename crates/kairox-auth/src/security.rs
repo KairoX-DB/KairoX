@@ -8,15 +8,16 @@
 //!   everything, like `admin`) or a regular user whose metric access comes
 //!   from ACL rules for the user and its groups.
 //! - API keys are 32 random bytes (`kx_` + base64url), shown once and stored
-//!   as SHA-256. Each key is limited to read, write or read_write, and
-//!   optionally to metrics matching a list of patterns.
+//!   as SHA-256. Each key has one or more rules, each a metric pattern with
+//!   read, write or read_write (`plant1.*` write, `plant2.*` read); a key
+//!   may do what any of its rules allows.
 //! - Access modes ([`AccessMode`]): what anonymous clients may do, and
 //!   which metrics ACL rules protect.
 //!
 //! Records are cached in memory and reloaded from the store every
 //! [`RELOAD_EVERY`], so all nodes sharing a store converge.
 
-use crate::acl::{AclRule, Subject, pattern_matches};
+use crate::acl::{AclRule, KeyRule, Subject, pattern_matches};
 use crate::audit::{AuditEvent, AuditQuery, AuditStore, MemoryAuditStore};
 use crate::store::SecretStore;
 use crate::{AccessMode, Permission};
@@ -57,11 +58,11 @@ pub enum Principal {
         name: String,
         admin: bool,
     },
-    /// An API key; `metrics` empty means every metric.
+    /// An API key and its rules (never empty: a key without limits has
+    /// one rule for `*`).
     ApiKey {
         id: String,
-        permission: Permission,
-        metrics: Vec<String>,
+        rules: Vec<KeyRule>,
     },
 }
 
@@ -109,15 +110,57 @@ pub enum AuthError {
 pub struct ApiKey {
     pub id: String,
     pub name: String,
+    /// What the key may do on the metrics of `rules`. Keys made before
+    /// rules existed have only `permission` and `metrics`; [`ApiKey::rules`]
+    /// is filled from them when the key is read. For older clients,
+    /// `permission` and `metrics` summarise the rules.
     pub permission: Permission,
-    /// Metric patterns the key is limited to; empty means every metric.
+    /// Every pattern of the rules; empty means every metric.
     #[serde(default)]
     pub metrics: Vec<String>,
+    /// Pattern and permission pairs; a key may do what any of them allows.
+    #[serde(default)]
+    pub rules: Vec<KeyRule>,
     /// Milliseconds since the epoch.
     pub created: i64,
     /// Hex SHA-256 of the full key.
     #[serde(skip_serializing_if = "String::is_empty", default)]
     pub sha256: String,
+}
+
+impl ApiKey {
+    /// Fill `rules` from `permission` and `metrics` for keys stored before
+    /// rules existed.
+    fn normalized(mut self) -> ApiKey {
+        if self.rules.is_empty() {
+            self.rules = if self.metrics.is_empty() {
+                vec![KeyRule { pattern: "*".into(), permission: self.permission }]
+            } else {
+                self.metrics.iter().map(|m| KeyRule { pattern: m.clone(), permission: self.permission }).collect()
+            };
+        }
+        self
+    }
+}
+
+/// `permission` and `metrics` that summarise `rules` for older clients:
+/// the widest permission and every pattern (none when one is `*`).
+pub fn summarize_rules(rules: &[KeyRule]) -> (Permission, Vec<String>) {
+    let read = rules.iter().any(|r| r.permission.allows(Permission::Read));
+    let write = rules.iter().any(|r| r.permission.allows(Permission::Write));
+    let permission = match (read, write) {
+        (true, true) => Permission::ReadWrite,
+        (false, true) => Permission::Write,
+        _ => Permission::Read,
+    };
+    let metrics = if rules.iter().any(|r| r.pattern == "*") {
+        vec![]
+    } else {
+        let mut m: Vec<String> = rules.iter().map(|r| r.pattern.clone()).collect();
+        m.dedup();
+        m
+    };
+    (permission, metrics)
 }
 
 #[derive(Serialize, Deserialize)]
@@ -341,7 +384,7 @@ impl Security {
                 if let Some(key) = parse::<ApiKey>(&k, &v) {
                     match unhex(&key.sha256) {
                         Some(h) => {
-                            cache.keys.insert(h, key);
+                            cache.keys.insert(h, key.normalized());
                         }
                         None => tracing::error!(key = %k, "security: bad api key hash"),
                     }
@@ -538,13 +581,26 @@ impl Security {
         permission: Permission,
         metrics: Vec<String>,
     ) -> Result<(ApiKey, String)> {
+        let rules = if metrics.is_empty() {
+            vec![KeyRule { pattern: "*".into(), permission }]
+        } else {
+            metrics.into_iter().map(|pattern| KeyRule { pattern, permission }).collect()
+        };
+        self.create_key_with_rules(name, rules).await
+    }
+
+    /// Create an API key with one or more rules (pattern and permission).
+    /// Returns the record and the secret (shown once).
+    pub async fn create_key_with_rules(&self, name: &str, rules: Vec<KeyRule>) -> Result<(ApiKey, String)> {
         let secret = format!("kx_{}", random_token(32));
         let h = sha(secret.as_bytes());
+        let (permission, metrics) = summarize_rules(&rules);
         let key = ApiKey {
             id: hex(&h[..6]),
             name: name.to_string(),
             permission,
             metrics,
+            rules,
             created: now_ms(),
             sha256: hex(&h),
         };
@@ -556,7 +612,7 @@ impl Security {
 
     pub fn list_keys(&self) -> Vec<ApiKey> {
         let mut v: Vec<ApiKey> =
-            self.read().keys.values().map(|k| ApiKey { sha256: String::new(), ..k.clone() }).collect();
+            self.read().keys.values().map(|k| ApiKey { sha256: String::new(), ..k.clone().normalized() }).collect();
         v.sort_by(|a, b| (a.created, &a.name, &a.id).cmp(&(b.created, &b.name, &b.id)));
         v
     }
@@ -574,20 +630,16 @@ impl Security {
 
     fn key_principal(&self, secret: &str) -> Option<Principal> {
         let h = sha(secret.as_bytes());
-        self.read().keys.get(&h).map(|k| Principal::ApiKey {
-            id: k.id.clone(),
-            permission: k.permission,
-            metrics: k.metrics.clone(),
-        })
+        self.read().keys.get(&h).map(|k| Principal::ApiKey { id: k.id.clone(), rules: k.clone().normalized().rules })
     }
 
     /// The principal of an API key by id (for the access check tool).
     pub fn key_by_id(&self, id: &str) -> Option<Principal> {
-        self.read().keys.values().find(|k| k.id == id).map(|k| Principal::ApiKey {
-            id: k.id.clone(),
-            permission: k.permission,
-            metrics: k.metrics.clone(),
-        })
+        self.read()
+            .keys
+            .values()
+            .find(|k| k.id == id)
+            .map(|k| Principal::ApiKey { id: k.id.clone(), rules: k.clone().normalized().rules })
     }
 
     /// The principal of a user by name, even when disabled (for the access
@@ -663,8 +715,10 @@ impl Security {
             (Principal::User { admin, .. }, Need::Admin) => *admin,
             (Principal::User { .. }, _) => true,
             (Principal::ApiKey { .. }, Need::Admin) => false,
-            (Principal::ApiKey { permission, .. }, Need::Read) => permission.allows(Permission::Read),
-            (Principal::ApiKey { permission, .. }, Need::Write) => permission.allows(Permission::Write),
+            (Principal::ApiKey { rules, .. }, Need::Read) => rules.iter().any(|r| r.permission.allows(Permission::Read)),
+            (Principal::ApiKey { rules, .. }, Need::Write) => {
+                rules.iter().any(|r| r.permission.allows(Permission::Write))
+            }
             (Principal::ApiKey { .. }, Need::SignedIn) => true,
             (Principal::Anonymous, Need::Admin | Need::SignedIn) => false,
             (Principal::Anonymous, _) => self.mode != AccessMode::Authenticated,
@@ -686,9 +740,7 @@ impl Security {
         let c = self.read();
         match p {
             Principal::Admin | Principal::User { admin: true, .. } => true,
-            Principal::ApiKey { permission, metrics, .. } => {
-                permission.allows(perm) && (metrics.is_empty() || metrics.iter().any(|m| m == "*"))
-            }
+            Principal::ApiKey { rules, .. } => rules.iter().any(|r| r.pattern == "*" && r.permission.allows(perm)),
             Principal::Anonymous => match self.mode {
                 AccessMode::Passwordless => true,
                 AccessMode::Mixed => c.rules.is_empty(),
@@ -705,8 +757,8 @@ impl Security {
     fn metric_allowed(&self, c: &Cache, p: &Principal, metric: &str, perm: Permission) -> bool {
         match p {
             Principal::Admin | Principal::User { admin: true, .. } => true,
-            Principal::ApiKey { permission, metrics, .. } => {
-                permission.allows(perm) && (metrics.is_empty() || metrics.iter().any(|m| pattern_matches(m, metric)))
+            Principal::ApiKey { rules, .. } => {
+                rules.iter().any(|r| r.permission.allows(perm) && pattern_matches(&r.pattern, metric))
             }
             Principal::Anonymous => match self.mode {
                 AccessMode::Passwordless => true,
@@ -781,13 +833,19 @@ impl Security {
         let why = match p {
             Principal::Admin => "the built-in admin may do everything".to_string(),
             Principal::User { admin: true, .. } => "administrators may do everything".to_string(),
-            Principal::ApiKey { permission, metrics, .. } => {
-                let scope = if metrics.is_empty() {
-                    "every metric".to_string()
-                } else {
-                    format!("metrics matching {}", metrics.join(", "))
+            Principal::ApiKey { rules, .. } => {
+                let pick = |perm| {
+                    rules.iter().find(|r| r.permission.allows(perm) && pattern_matches(&r.pattern, metric))
                 };
-                format!("the key allows {permission:?} on {scope}").to_lowercase()
+                match (pick(Permission::Read), pick(Permission::Write)) {
+                    (None, None) => format!("no rule of the key matches; it has {}", key_rules_text(rules)),
+                    (Some(r), Some(w)) if r == w => format!("granted by the key's rule {}", key_rule_text(r)),
+                    (r, w) => [r.map(|r| format!("read granted by the key's rule {}", key_rule_text(r))), w.map(|w| format!("write granted by the key's rule {}", key_rule_text(w)))]
+                        .into_iter()
+                        .flatten()
+                        .collect::<Vec<_>>()
+                        .join("; "),
+                }
             }
             Principal::Anonymous => open,
             Principal::User { .. } => match (rule(Permission::Read), rule(Permission::Write)) {
@@ -817,6 +875,24 @@ impl Security {
 
     pub async fn audit_events(&self, q: &AuditQuery) -> Result<Vec<AuditEvent>> {
         self.audit.query(q).await
+    }
+}
+
+/// `'plant1.*' write`.
+pub fn key_rule_text(r: &KeyRule) -> String {
+    format!("'{}' {}", r.pattern, permission_text(r.permission))
+}
+
+/// `'plant1.*' write, 'plant2.*' read`.
+pub fn key_rules_text(rules: &[KeyRule]) -> String {
+    rules.iter().map(key_rule_text).collect::<Vec<_>>().join(", ")
+}
+
+pub fn permission_text(p: Permission) -> &'static str {
+    match p {
+        Permission::Read => "read",
+        Permission::Write => "write",
+        Permission::ReadWrite => "read and write",
     }
 }
 
@@ -892,6 +968,41 @@ mod tests {
         let e = s.check_metrics(&p, ["plant1.line1.temp", "plant1.line2.temp"], Permission::Write).unwrap_err();
         assert_eq!(e, AuthError::Forbidden("no permission to write to metric 'plant1.line2.temp'".into()));
         assert!(s.check_metrics(&p, ["plant1.line1.temp"], Permission::Read).is_err(), "write-only key");
+    }
+
+    #[tokio::test]
+    async fn key_with_several_rules() {
+        let s = sec(AccessMode::Authenticated).await;
+        let rules = vec![
+            KeyRule { pattern: "metric1".into(), permission: Permission::Read },
+            KeyRule { pattern: "metric2".into(), permission: Permission::Write },
+        ];
+        let (key, secret) = s.create_key_with_rules("mixed", rules).await.unwrap();
+        assert_eq!((key.permission, key.metrics.len()), (Permission::ReadWrite, 2), "summary for old clients");
+        let p = s.authenticate(Some(&format!("Bearer {secret}")), None).await.unwrap();
+        assert!(s.authorize(&p, Need::Read).is_ok() && s.authorize(&p, Need::Write).is_ok());
+        assert!(s.check_metrics(&p, ["metric1"], Permission::Read).is_ok());
+        assert!(s.check_metrics(&p, ["metric1"], Permission::Write).is_err(), "metric1 is read only");
+        assert!(s.check_metrics(&p, ["metric2"], Permission::Write).is_ok());
+        assert!(s.check_metrics(&p, ["metric2"], Permission::Read).is_err(), "metric2 is write only");
+        assert!(s.check_metrics(&p, ["metric3"], Permission::Read).is_err());
+        assert_eq!(s.readable(&p, vec!["metric1".into(), "metric2".into()]), vec!["metric1".to_string()]);
+        let (r, w, why) = s.explain(&p, "metric2");
+        assert!(!r && w, "{why}");
+    }
+
+    #[tokio::test]
+    async fn old_key_records_get_rules() {
+        let store: Arc<dyn SecretStore> = Arc::new(MemorySecretStore::default());
+        // A key stored before rules existed: permission and metrics only.
+        let old = format!(
+            r#"{{"id":"abc","name":"old","permission":"write","metrics":["a.*"],"created":1,"sha256":"{}"}}"#,
+            "00".repeat(32)
+        );
+        store.put("apikey/abc", &old).await.unwrap();
+        let s = Security::open(AccessMode::Authenticated, store).await;
+        let k = &s.list_keys()[0];
+        assert_eq!(k.rules, vec![KeyRule { pattern: "a.*".into(), permission: Permission::Write }]);
     }
 
     #[tokio::test]

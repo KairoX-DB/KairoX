@@ -19,6 +19,15 @@ impl Permission {
     }
 }
 
+/// One rule of an API key: what it may do on the metrics matching
+/// `pattern`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeyRule {
+    /// Exact name, `prefix.*` or a glob with `*`; `*` is every metric.
+    pub pattern: String,
+    pub permission: Permission,
+}
+
 /// `cpu.load` (exact), `app.payments.*` (prefix) or `*.latency` (glob, `*`
 /// matches any run of characters including dots).
 #[derive(Debug, Clone, PartialEq, Eq)]
