@@ -53,10 +53,10 @@ function useReloadAfterRestart(on: boolean) {
 
 function Steps({ at, names }: { at: number; names: string[] }) {
   return (
-    <div className="kx-steps" role="list">
+    <div className="kx-wiz" role="list">
       {names.map((n, i) => (
-        <div key={n} role="listitem" className={`kx-step ${i < at ? 'done' : i === at ? 'now' : ''}`}>
-          <span className="kx-step-dot">{i < at ? <IconCheck size={14} /> : i + 1}</span>
+        <div key={n} role="listitem" className={`kx-wiz-step ${i < at ? 'done' : i === at ? 'now' : ''}`}>
+          <span className="kx-wiz-dot">{i < at ? <IconCheck size={14} /> : i + 1}</span>
           {n}
         </div>
       ))}

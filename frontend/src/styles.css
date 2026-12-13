@@ -2232,22 +2232,22 @@ pre {
 }
 
 /* Cluster: Add a server stepper and Join a cluster. */
-.kx-steps {
+.kx-wiz {
   display: flex;
   gap: 18px;
   flex-wrap: wrap;
 }
-.kx-step {
+.kx-wiz-step {
   display: flex;
   align-items: center;
   gap: 8px;
   color: var(--kx-muted);
   font-weight: 500;
 }
-.kx-step.now {
+.kx-wiz-step.now {
   color: var(--kx-text);
 }
-.kx-step-dot {
+.kx-wiz-dot {
   flex: none;
   width: 24px;
   height: 24px;
@@ -2259,12 +2259,12 @@ pre {
   background: var(--kx-chip);
   border: 1px solid var(--kx-line);
 }
-.kx-step.now .kx-step-dot {
+.kx-wiz-step.now .kx-wiz-dot {
   background: var(--kx-s1);
   border-color: var(--kx-s1);
   color: #fff;
 }
-.kx-step.done .kx-step-dot {
+.kx-wiz-step.done .kx-wiz-dot {
   background: var(--kx-ok);
   border-color: var(--kx-ok);
   color: #10301f;

@@ -573,7 +573,9 @@ pub async fn add(State(api): State<Ctx>, Json(b): Json<AddBody>) -> Response {
         Ok(None) => return bad(StatusCode::CONFLICT, "That server now waits with another key."),
         Err(m) => return bad(StatusCode::BAD_GATEWAY, m),
     };
-    let taken: Vec<String> = api.cluster().map(|c| c.members().into_iter().map(|m| m.id).collect()).unwrap_or_default();
+    // A down member's name is free again: a server that rejoins keeps its name.
+    let taken: Vec<String> =
+        api.cluster().map(|c| c.members().into_iter().filter(|m| m.alive).map(|m| m.id).collect()).unwrap_or_default();
     let mut node_id = who.name.clone();
     let mut n = 2;
     while taken.contains(&node_id) {
