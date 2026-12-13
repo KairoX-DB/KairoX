@@ -248,15 +248,12 @@ pub fn advise(t: Option<&kairox_storage::StorageTopology>, disks: &[(String, u64
                 add(
                     "warning",
                     format!(
-                        "Keyspace {} keeps {rf} cop{} in {dc} with {nodes} nodes: one node down loses {}. Use 3 copies (HA).",
+                        "Keyspace {} keeps {rf} cop{} in {dc} with {nodes} nodes: one node down loses {}. Use 3 copies (HA): Change under Copies of every point.",
                         ks.name,
                         if *rf == 1 { "y" } else { "ies" },
                         if *rf == 1 { "part of the data" } else { "quorum for part of the data" }
                     ),
-                    Some(format!(
-                        "ALTER KEYSPACE {} WITH replication = {{'class': 'NetworkTopologyStrategy', '{dc}': 3}}; then nodetool repair -full {}",
-                        ks.name, ks.name
-                    )),
+                    None,
                 );
             } else if *rf == 1 {
                 add(

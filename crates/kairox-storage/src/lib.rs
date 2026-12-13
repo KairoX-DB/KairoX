@@ -176,6 +176,15 @@ pub trait MetaStore: Send + Sync {
     async fn topology(&self) -> Result<Option<StorageTopology>> {
         Ok(None)
     }
+
+    /// Keep `copies` copies of every point in each datacenter KairoX
+    /// uses (Cassandra: ALTER KEYSPACE). Returns the keyspaces changed.
+    /// The data itself moves afterwards (repair or cleanup on each server).
+    /// Wrappers must delegate it.
+    async fn set_copies(&self, copies: u32) -> Result<Vec<String>> {
+        let _ = copies;
+        Err(no_metadata())
+    }
 }
 
 /// The storage cluster as one of its nodes reports it.

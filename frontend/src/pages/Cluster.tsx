@@ -9,7 +9,7 @@
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { type ReactNode, useMemo, useState } from 'react'
-import { Alert, Badge, Button, Card, Modal, Table } from 'react-bootstrap'
+import { Alert, Badge, Button, Card, Form, Modal, Table } from 'react-bootstrap'
 import { Link } from 'react-router'
 import { ApiError, type ClusterMember, type ClusterView, type StorageView, api } from '../api/client.ts'
 import { useAuth } from '../auth.tsx'
@@ -492,8 +492,139 @@ export function ClusterStorage() {
   )
 }
 
+/** Copies kept of every point: usable space and what the cluster survives. */
+function CopiesDialog({ show, onClose, servers, now }: { show: boolean; onClose: () => void; servers: number; now: number }) {
+  const qc = useQueryClient()
+  const [copies, setCopies] = useState(now || 3)
+  const [done, setDone] = useState<string | null>(null)
+  const run = useMutation({
+    mutationFn: () => api.setCopies(copies),
+    onSuccess: (r) => {
+      setDone(r.message)
+      void qc.invalidateQueries({ queryKey: ['cluster-storage'] })
+    },
+  })
+  const close = () => {
+    setDone(null)
+    run.reset()
+    onClose()
+  }
+  const options = [
+    { n: 1, title: '1 copy', text: 'All the disk space is usable. A storage server that fails takes its part of the data with it.' },
+    { n: 2, title: '2 copies', text: 'Half the space. One server can fail without losing data; writes wait until it is back.' },
+    { n: 3, title: '3 copies (high availability)', text: 'A third of the space. One server can fail and everything keeps working.' },
+  ]
+  return (
+    <Modal show={show} onHide={close} centered onEnter={() => setCopies(now || 3)}>
+      <Modal.Header closeButton>
+        <Modal.Title>Copies of every point</Modal.Title>
+      </Modal.Header>
+      <Modal.Body>
+        {done ? (
+          <Alert variant="success" className="mb-0">
+            {done}
+          </Alert>
+        ) : (
+          <>
+            <p className="mb-2">
+              {servers} storage server{servers === 1 ? '' : 's'}. More copies survive more failures; fewer copies leave
+              more space.
+            </p>
+            {options.map((o) => (
+              <Form.Check
+                key={o.n}
+                type="radio"
+                id={`copies-${o.n}`}
+                name="copies"
+                className="mb-2"
+                disabled={o.n > servers}
+                checked={copies === o.n}
+                onChange={() => setCopies(o.n)}
+                label={
+                  <span>
+                    <strong>{o.title}</strong>
+                    {o.n === now && <span className="text-secondary"> (now)</span>}
+                    <span className="d-block small text-secondary">
+                      {o.n > servers ? `Needs ${o.n} storage servers.` : o.text}
+                    </span>
+                  </span>
+                }
+              />
+            ))}
+            {copies !== now && (
+              <div className="small text-secondary">
+                Afterwards every server {copies > now ? 'copies' : 'drops'} the data to match. That runs in the background
+                and can take a while with a lot of data.
+              </div>
+            )}
+          </>
+        )}
+        {!!run.error && (
+          <Alert variant="danger" className="mt-3 mb-0">
+            {errorText(run.error)}
+          </Alert>
+        )}
+      </Modal.Body>
+      <Modal.Footer>
+        {done ? (
+          <Button onClick={close}>Done</Button>
+        ) : (
+          <>
+            <Button variant="secondary" onClick={close} disabled={run.isPending}>
+              Cancel
+            </Button>
+            <Button onClick={() => run.mutate()} disabled={run.isPending || copies === now}>
+              {run.isPending ? 'Changing…' : 'Change'}
+            </Button>
+          </>
+        )}
+      </Modal.Footer>
+    </Modal>
+  )
+}
+
+/** Data moving between storage servers, and the helper's running job. */
+function StorageActivity() {
+  const auth = useAuth()
+  const q = useQuery({
+    queryKey: ['storage-control'],
+    queryFn: api.storageControl,
+    enabled: auth.isAdmin,
+    refetchInterval: 5000,
+  })
+  const s = q.data?.status
+  if (!s) return null
+  const st = s.streams
+  const moving = st.receive_total + st.send_total
+  const moved = st.received + st.sent
+  const busy = s.nodes.filter((n) => n.state !== 'UN')
+  const job = s.job
+  if (!moving && !busy.length && !(job && job.finished_ms == null) && !(job && job.ok === false)) return null
+  return (
+    <div className="kx-glass kx-panel d-flex flex-column gap-1">
+      {busy.map((n) => (
+        <div key={n.address}>
+          Storage server <strong>{n.address}</strong> is {STORAGE_STATE[n.state] ?? n.state}
+          {n.state === 'UJ' && moving > 0 && ` (copying its share: ${Math.round((moved / moving) * 100)}%)`}
+        </div>
+      ))}
+      {job && job.finished_ms == null && (
+        <div>
+          {job.kind === 'repair' ? 'Copying data to match the number of copies' : job.kind === 'cleanup' ? 'Dropping extra copies' : job.kind}{' '}
+          on this server, since {new Date(job.started_ms).toLocaleTimeString()}…
+        </div>
+      )}
+      {job && job.ok === false && <div className="text-danger">The last {job.kind} failed: {job.message}</div>}
+    </div>
+  )
+}
+
+const STORAGE_STATE: Record<string, string> = { UJ: 'joining', UL: 'leaving', UM: 'moving', DN: 'down', DJ: 'down', DL: 'down' }
+
 function StorageBody({ s }: { s: StorageView }) {
   const t = s.topology
+  const isAdmin = useAuth().isAdmin
+  const [copiesOpen, setCopiesOpen] = useState(false)
   const dcs = useMemo(() => {
     const m = new Map<string, { nodes: number; racks: Set<string>; down: number }>()
     for (const n of t?.nodes ?? []) {
@@ -524,16 +655,32 @@ function StorageBody({ s }: { s: StorageView }) {
           ))}
         </div>
       )}
+      <StorageActivity />
       {!t ? (
         <div className="kx-glass kx-panel kx-empty">This server stores data in memory; there is no storage cluster to show.</div>
       ) : (
         <>
+          <CopiesDialog
+            show={copiesOpen}
+            onClose={() => setCopiesOpen(false)}
+            servers={t.nodes.filter((n) => n.datacenter === t.write_datacenter).length}
+            now={data?.replication[t.write_datacenter] ?? 0}
+          />
           <div className="kx-grid-4" style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 12 }}>
             <Tile label="Snitch" value={<span className="d-block text-truncate" style={{ fontSize: 16 }} title={t.snitch ?? undefined}>{t.snitch ?? 'unknown'}</span>} hint={t.version ? `Cassandra ${t.version}` : undefined} />
             <Tile label="Nodes" value={t.nodes.length} hint={`${dcs.length} datacenter${dcs.length === 1 ? '' : 's'}`} />
             <Tile
-              label="Copies of the data"
-              value={data ? Object.values(data.replication).join(' + ') || '–' : '–'}
+              label="Copies of every point"
+              value={
+                <span className="d-flex align-items-baseline gap-2">
+                  {data ? Object.values(data.replication).join(' + ') || '–' : '–'}
+                  {isAdmin && data && (
+                    <Button size="sm" variant="link" className="p-0" onClick={() => setCopiesOpen(true)}>
+                      Change
+                    </Button>
+                  )}
+                </span>
+              }
               hint={data ? `${data.strategy}` : undefined}
             />
             <Tile label="KairoX uses" value={<span className="d-block text-truncate" style={{ fontSize: 16 }}>{t.write_datacenter}</span>} hint={`reads: ${t.read_datacenter}, ${t.read_consistency}`} />

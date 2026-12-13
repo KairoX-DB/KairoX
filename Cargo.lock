@@ -1625,6 +1625,7 @@ dependencies = [
  "kairox-cluster",
  "kairox-connector-sdk",
  "kairox-core",
+ "kairox-helper",
  "kairox-ingest",
  "kairox-jobs",
  "kairox-query",
@@ -1736,6 +1737,22 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "kairox-helper"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "bytes",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]
@@ -1856,6 +1873,7 @@ dependencies = [
  "kairox-auth",
  "kairox-cluster",
  "kairox-core",
+ "kairox-helper",
  "kairox-jobs",
  "kairox-kafka",
  "kairox-storage",

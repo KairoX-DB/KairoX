@@ -114,6 +114,22 @@ export type StorageView = Schemas['StorageView']
 export type NodeRole = Schemas['NodeRole']
 export type JoinKey = Schemas['JoinKey']
 export type JoinCandidate = Schemas['Candidate']
+/** What the storage helper reports (kairox-helper Status). */
+export type HelperStatus = {
+  backend: string
+  running: boolean
+  cluster_name: string
+  address: string
+  open: boolean
+  seeds: string[]
+  datacenter: string
+  rack: string
+  nodes: { address: string; datacenter: string; rack: string; state: string; load: string; host_id: string }[]
+  streams: { mode: string; receive_total: number; received: number; send_total: number; sent: number }
+  job: { kind: string; started_ms: number; finished_ms: number | null; ok: boolean | null; message: string } | null
+  problem: string | null
+}
+export type StorageControl = { helper: boolean; status: HelperStatus | null; problem: string | null }
 export type FindResult = Schemas['FindResult']
 export type JoiningView = Schemas['JoiningView']
 export type Annotation = Schemas['Annotation']
@@ -207,7 +223,11 @@ export const api = {
   /** Servers waiting with the key in force: a network search, or one address. */
   findServers: (address?: string) => request<FindResult>('/api/v1/cluster/find', post({ address: address || null })),
   addServer: (address: string, role: string) =>
-    request<{ node_id: string }>('/api/v1/cluster/add', post({ address, role })),
+    request<{ node_id: string; storage_joins: boolean }>('/api/v1/cluster/add', post({ address, role })),
+  /** This server's storage helper and what it sees of the storage cluster. */
+  storageControl: () => request<StorageControl>('/api/v1/cluster/storage/control'),
+  /** Keep this many copies of every point; the data is then copied or dropped to match. */
+  setCopies: (copies: number) => request<{ message: string }>('/api/v1/cluster/storage/copies', post({ copies })),
   /** The server leaves the cluster (works alone again), or a down one is forgotten. */
   removeServer: (id: string) =>
     request<{ message: string }>(`/api/v1/cluster/members/${encodeURIComponent(id)}/remove`, post({})),
