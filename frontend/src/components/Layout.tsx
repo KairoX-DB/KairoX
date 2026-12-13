@@ -4,7 +4,6 @@ import {
   IconChartLine,
   IconLayoutDashboard,
   IconListCheck,
-  IconLogin,
   IconLogout,
   IconMoon,
   IconServer2,
@@ -14,7 +13,7 @@ import {
   IconSun,
 } from '@tabler/icons-react'
 import { useMutation, useQuery } from '@tanstack/react-query'
-import { Link, NavLink, Outlet, useLocation } from 'react-router'
+import { Link, Navigate, NavLink, Outlet, useLocation } from 'react-router'
 import { api } from '../api/client.ts'
 import { useAuth } from '../auth.tsx'
 import { useTheme } from '../theme.ts'
@@ -41,10 +40,12 @@ export default function Layout() {
   const location = useLocation()
   const logout = useMutation({ mutationFn: api.logout, onSettled: () => auth.refresh() })
 
+  // Nothing renders before the session is known, and every page but the
+  // sign-in form needs one, in every access mode.
   if (auth.loading) return <div className="kx-auth" />
   if (auth.status?.setup_required) return <SetupScreen />
-  if (auth.needsLogin) return <LoginScreen />
-  if (location.pathname === '/login') return <LoginScreen optional={!auth.signedIn} />
+  if (!auth.status || auth.needsLogin) return <LoginScreen />
+  if (location.pathname === '/login') return <Navigate to="/" replace />
 
   return (
     <div className="kx-shell">
@@ -74,31 +75,23 @@ export default function Layout() {
             {theme === 'dark' ? <IconSun size={18} /> : <IconMoon size={18} />}
           </button>
           <span aria-hidden="true" className="kx-vsep" />
-          {auth.signedIn ? (
-            <>
-              <Link
-                to="/security/account"
-                className="kx-avatar text-decoration-none"
-                title={`${auth.userName} · ${auth.isAdmin ? 'Administrator' : 'User'} · your account`}
-                aria-label="Your account"
-              >
-                {(auth.userName ?? '?').charAt(0).toUpperCase()}
-              </Link>
-              <button
-                type="button"
-                className="kx-icon-btn plain"
-                onClick={() => logout.mutate()}
-                aria-label="Sign out"
-                title="Sign out"
-              >
-                <IconLogout size={18} />
-              </button>
-            </>
-          ) : (
-            <Link to="/login" className="kx-icon-btn plain" aria-label="Sign in" title="Sign in">
-              <IconLogin size={18} />
-            </Link>
-          )}
+          <Link
+            to="/security/account"
+            className="kx-avatar text-decoration-none"
+            title={`${auth.userName} · ${auth.isAdmin ? 'Administrator' : 'User'} · your account`}
+            aria-label="Your account"
+          >
+            {(auth.userName ?? '?').charAt(0).toUpperCase()}
+          </Link>
+          <button
+            type="button"
+            className="kx-icon-btn plain"
+            onClick={() => logout.mutate()}
+            aria-label="Sign out"
+            title="Sign out"
+          >
+            <IconLogout size={18} />
+          </button>
         </div>
       </nav>
       <main className="kx-main">

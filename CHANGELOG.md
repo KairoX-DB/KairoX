@@ -8,6 +8,10 @@ All notable changes to KairoX are recorded here. The format follows
 
 ### Fixed
 
+- Every web UI page needs a sign-in in every access mode (passwordless and
+  mixed mode showed the pages to anyone). The endpoints only the UI uses,
+  `/api/v1/jobs*` and `/api/v1/stats`, now need a signed-in user or an API
+  key too; the data API still follows the access mode.
 - A query with a time, value or bin grouper that matches no data returns no
   results, as KairosDB does (it returned one empty result).
 - A clean stop stores the write-ahead log before exiting; points the server
@@ -77,6 +81,10 @@ All notable changes to KairoX are recorded here. The format follows
   `docs/benchmarks.md`.
 - `KAIROX_CASSANDRA_PASSWORD` sets the Cassandra password (for Kubernetes
   Secrets); `KAIROX_KAFKA_BROKERS` and `KAIROX_KAFKA_CONSUMER_INDEX`.
+- Docs: the aggregator reference has a worked example for every aggregator
+  (query, sample input and the result from a real server, checked against
+  KairosDB 1.3.0), and Writing data explains series identity and duplicate
+  points.
 - One-step Linux install: each release has `kairox-<version>-linux-<arch>.zip`
   with the KairoX image, a Compose file and `install.sh`, which installs
   Docker when missing, starts KairoX with Cassandra 5.0, waits until both are

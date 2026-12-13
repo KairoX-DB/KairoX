@@ -88,6 +88,9 @@ impl Principal {
 pub enum Need {
     /// Version, health, login: always allowed.
     Nothing,
+    /// Any user, administrator or API key, whatever the access mode: the
+    /// web UI's own endpoints (jobs, load history). Never anonymous.
+    SignedIn,
     Read,
     Write,
     Admin,
@@ -662,7 +665,8 @@ impl Security {
             (Principal::ApiKey { .. }, Need::Admin) => false,
             (Principal::ApiKey { permission, .. }, Need::Read) => permission.allows(Permission::Read),
             (Principal::ApiKey { permission, .. }, Need::Write) => permission.allows(Permission::Write),
-            (Principal::Anonymous, Need::Admin) => false,
+            (Principal::ApiKey { .. }, Need::SignedIn) => true,
+            (Principal::Anonymous, Need::Admin | Need::SignedIn) => false,
             (Principal::Anonymous, _) => self.mode != AccessMode::Authenticated,
         };
         if allowed {
@@ -857,6 +861,8 @@ mod tests {
         let s = sec(AccessMode::Authenticated).await;
         assert!(matches!(s.authorize(&Principal::Anonymous, Need::Read), Err(AuthError::Unauthenticated(_))));
         assert!(s.authorize(&Principal::Anonymous, Need::Nothing).is_ok());
+        // The UI's own endpoints need a sign-in even when data is open.
+        assert!(matches!(open.authorize(&Principal::Anonymous, Need::SignedIn), Err(AuthError::Unauthenticated(_))));
 
         let (ro, ro_secret) = s.create_key("dashboards", Permission::Read, vec![]).await.unwrap();
         let (_, rw_secret) = s.create_key("collector", Permission::ReadWrite, vec![]).await.unwrap();

@@ -199,11 +199,9 @@ export default function SettingsSection() {
     return (
       <div className="kx-glass kx-panel kx-empty" style={{ flex: 'none', minHeight: 260 }}>
         <div className="fw-semibold" style={{ color: 'var(--kx-text)', fontSize: 16 }}>
-          The server settings need the admin password
+          The server settings need an administrator
         </div>
-        <Link to="/login" className="btn btn-primary mt-2">
-          Sign in as admin
-        </Link>
+        <div className="text-secondary">Sign out and sign in again as an administrator to change them.</div>
       </div>
     )
   if (q.isError) return <Alert variant="danger">Could not load the settings: {q.error.message}</Alert>

@@ -186,8 +186,11 @@ async fn passwordless_mode_keeps_data_open_but_admin_closed() {
     assert_eq!(send_full(&app, req("GET", "/api/v1/apikeys", None, None, None)).await.0, 401);
     // A bad key is refused even where anonymous access would work.
     assert_eq!(send_full(&app, req("GET", "/api/v1/metricnames", Some("Bearer kx_bad"), None, None)).await.0, 401);
+    // The UI's own endpoints need a sign-in in every mode, like the UI.
+    assert_eq!(send_full(&app, req("GET", "/api/v1/stats", None, None, None)).await.0, 401);
     let cookie = set_up(&app, &security).await;
     assert_eq!(send_full(&app, req("GET", "/api/v1/apikeys", None, Some(&cookie), None)).await.0, 200);
+    assert_eq!(send_full(&app, req("GET", "/api/v1/stats", None, Some(&cookie), None)).await.0, 200);
 }
 
 #[tokio::test]

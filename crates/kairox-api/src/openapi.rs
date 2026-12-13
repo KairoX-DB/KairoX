@@ -1123,7 +1123,8 @@ fn health_check() {}
 #[utoipa::path(get, path = "/api/v1/health/status", tag = "metadata", responses((status = 200, body = Vec<String>)))]
 fn health_status() {}
 
-/// Load history for the web UI's Overview page (KairoX extension): ingest and
+/// Load history for the web UI's Overview page (KairoX extension; needs a
+/// signed-in user or an API key in every access mode): ingest and
 /// query rates and host CPU and memory every 10 seconds, kept in memory for 7
 /// days since the node started, averaged into at most 120 buckets.
 #[utoipa::path(get, path = "/api/v1/stats", tag = "metadata",
@@ -1135,8 +1136,9 @@ fn health_status() {}
                 "disk_used": 17_000_000_000_u64, "disk_total": 28_000_000_000_u64, "uptime_secs": 86400},
             "samples": [{"t": 1_796_918_400_000_i64, "ingest": 1200.0, "queries": 0.5, "latency_ms": 40.0, "cpu": 12.5, "memory": 37.5}]
         })),
-        (status = 400, description = "Bad range", body = Errors)
-    ))]
+        (status = 400, description = "Bad range", body = Errors),
+        (status = 401, description = "Not signed in: needed in every access mode", body = Errors)
+    ), security(("bearer" = []), ("basic" = [])))]
 fn stats() {}
 
 /// Prometheus metrics (text format 0.0.4).
@@ -1267,15 +1269,16 @@ fn check_access() {}
     responses((status = 200, body = AuditList), (status = 400, body = Errors)), security(("basic" = [])))]
 fn audit_log() {}
 
-/// Your jobs, newest first (an admin sees every job).
+/// Your jobs, newest first (an admin sees every job). Job endpoints need a
+/// signed-in user or an API key in every access mode.
 #[utoipa::path(get, path = "/api/v1/jobs", tag = "jobs", responses((status = 200, body = JobList)),
-    security((), ("bearer" = []), ("basic" = [])))]
+    security(("bearer" = []), ("basic" = [])))]
 fn list_jobs() {}
 
 /// Start an export, an import from job storage, or a configuration backup.
 #[utoipa::path(post, path = "/api/v1/jobs", tag = "jobs", request_body = NewJob,
     responses((status = 202, body = Job), (status = 400, body = Errors), (status = 403, body = Errors)),
-    security((), ("bearer" = []), ("basic" = [])))]
+    security(("bearer" = []), ("basic" = [])))]
 fn submit_job() {}
 
 /// Upload a file and import it (needs write access). The body is the file.
@@ -1290,32 +1293,32 @@ fn submit_job() {}
     ),
     request_body(content = Vec<u8>, content_type = "application/octet-stream"),
     responses((status = 202, body = Job), (status = 400, body = Errors), (status = 403, body = Errors)),
-    security((), ("bearer" = []), ("basic" = [])))]
+    security(("bearer" = []), ("basic" = [])))]
 fn import_job() {}
 
 /// One job.
 #[utoipa::path(get, path = "/api/v1/jobs/{id}", tag = "jobs", params(("id" = String, Path)),
     responses((status = 200, body = Job), (status = 404, body = Errors)),
-    security((), ("bearer" = []), ("basic" = [])))]
+    security(("bearer" = []), ("basic" = [])))]
 fn get_job() {}
 
 /// Stop a queued or running job.
 #[utoipa::path(post, path = "/api/v1/jobs/{id}/cancel", tag = "jobs", params(("id" = String, Path)),
     responses((status = 204, description = "Cancelling"), (status = 409, body = Errors), (status = 404, body = Errors)),
-    security((), ("bearer" = []), ("basic" = [])))]
+    security(("bearer" = []), ("basic" = [])))]
 fn cancel_job() {}
 
 /// Cancel if needed and delete the job with its files.
 #[utoipa::path(delete, path = "/api/v1/jobs/{id}", tag = "jobs", params(("id" = String, Path)),
     responses((status = 204, description = "Deleted"), (status = 404, body = Errors)),
-    security((), ("bearer" = []), ("basic" = [])))]
+    security(("bearer" = []), ("basic" = [])))]
 fn delete_job() {}
 
 /// Download a file of a finished job.
 #[utoipa::path(get, path = "/api/v1/jobs/{id}/files/{name}", tag = "jobs",
     params(("id" = String, Path), ("name" = String, Path)),
     responses((status = 200, content_type = "application/octet-stream", body = Vec<u8>), (status = 404, body = Errors)),
-    security((), ("bearer" = []), ("basic" = [])))]
+    security(("bearer" = []), ("basic" = [])))]
 fn job_file() {}
 
 /// Check the job storage location (admin): write, read back and delete a

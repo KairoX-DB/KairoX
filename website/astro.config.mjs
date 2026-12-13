@@ -89,7 +89,16 @@ export default defineConfig({
         {
           label: 'Reference',
           items: [
-            { label: 'Aggregators', slug: 'reference/aggregators' },
+            {
+              label: 'Aggregators',
+              items: [
+                { label: 'Overview', slug: 'reference/aggregators' },
+                { label: 'Range aggregators', slug: 'reference/aggregators/range' },
+                { label: 'Point aggregators', slug: 'reference/aggregators/point' },
+                { label: 'gaps and save_as', slug: 'reference/aggregators/special' },
+                { label: 'Historian aggregates', slug: 'reference/aggregators/historian' },
+              ],
+            },
             { label: 'Configuration', slug: 'reference/configuration' },
             { label: 'Environment variables', slug: 'reference/environment' },
           ],

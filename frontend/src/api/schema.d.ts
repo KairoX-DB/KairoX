@@ -668,7 +668,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Your jobs, newest first (an admin sees every job). */
+        /**
+         * Your jobs, newest first (an admin sees every job). Job endpoints need a
+         *     signed-in user or an API key in every access mode.
+         */
         get: operations["list_jobs"];
         put?: never;
         /** Start an export, an import from job storage, or a configuration backup. */
@@ -1088,7 +1091,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Load history for the web UI's Overview page (KairoX extension): ingest and
+         * Load history for the web UI's Overview page (KairoX extension; needs a
+         *     signed-in user or an API key in every access mode): ingest and
          *     query rates and host CPU and memory every 10 seconds, kept in memory for 7
          *     days since the node started, averaged into at most 120 buckets.
          */
@@ -4998,6 +5002,15 @@ export interface operations {
             };
             /** @description Bad range */
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Errors"];
+                };
+            };
+            /** @description Not signed in: needed in every access mode */
+            401: {
                 headers: {
                     [name: string]: unknown;
                 };

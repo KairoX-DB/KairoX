@@ -915,16 +915,6 @@ pre {
   font-size: 13.5px;
   font-weight: 600;
 }
-.kx-auth-back {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  align-self: center;
-  font-size: 13px;
-  font-weight: 600;
-  text-decoration: none;
-  color: var(--kx-link);
-}
 .kx-auth-foot {
   position: absolute;
   bottom: 18px;

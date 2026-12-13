@@ -13,7 +13,7 @@
 //! | `GET    /api/v1/version`               |                                                |
 //! | `GET    /api/v1/health/check`          | 204 when storage is healthy, else 503          |
 //! | `GET    /api/v1/health/status`         | JSON list of status lines                      |
-//! | `GET    /api/v1/stats`                 | load history for the UI ([`stats`])            |
+//! | `GET    /api/v1/stats`                 | load history for the UI ([`stats`]); sign-in   |
 //! | `GET    /api/v1/settings`              | server settings, admin only ([`settings`])     |
 //! | `/api/v1/assets...`                    | ISA-95 asset hierarchy ([`assets`])            |
 //! | `/api/v1/compression...`               | deadband / swinging door rules ([`compression`]) |

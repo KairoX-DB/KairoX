@@ -37,6 +37,16 @@ from KairosDB 1.3.0 and replayed on every test run.
   series may have at most 256 tags.
 - **UI.** The web UI is a new React application with a query explorer and
   security pages.
+- **Number format.** Aggregator results that are doubles keep a decimal
+  point (`11.0`), where KairosDB prints whole doubles as `11`. The values
+  are the same; every aggregator example in the
+  [Aggregators](../../reference/aggregators/) reference was checked against
+  KairosDB 1.3.0.
+- **Groups without a tag.** With `group_by` tag, series that lack the tags
+  are grouped as `"group": {}`; KairosDB names them with empty strings
+  (`{"line": ""}`).
+- **Percentile.** Exact for every bucket size; KairosDB samples buckets of
+  more than 1,028 points.
 
 ## What is not there yet
 

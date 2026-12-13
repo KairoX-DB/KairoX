@@ -133,7 +133,7 @@ the API:
 `"interpolation": "step"` for set points and on/off signals that hold until
 the next change. Start the query a little before the first bucket when the
 value just before it matters. Full reference:
-[Aggregators → Historian aggregates](../../reference/aggregators/#historian-aggregates-kairox).
+[Historian aggregates](../../reference/aggregators/historian/).
 
 ## Clock drift
 

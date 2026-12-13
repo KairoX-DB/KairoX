@@ -85,6 +85,11 @@ pub fn need_for(method: &Method, path: &str) -> Need {
     ) {
         return Need::Admin;
     }
+    if matches!(first, "jobs" | "stats") {
+        // Endpoints only the web UI uses: a sign-in in every access mode,
+        // like the UI itself. The jobs handlers check the rest.
+        return Need::SignedIn;
+    }
     if first == "rollups" && method != Method::GET {
         return Need::Admin;
     }
@@ -584,6 +589,9 @@ mod tests {
         assert_eq!(need_for(&Method::GET, "/index.html"), Need::Nothing);
         assert_eq!(need_for(&Method::GET, "/api/v1/settings"), Need::Admin);
         assert_eq!(need_for(&Method::POST, "/api/v1/settings/reset"), Need::Admin);
+        assert_eq!(need_for(&Method::GET, "/api/v1/stats"), Need::SignedIn);
+        assert_eq!(need_for(&Method::GET, "/api/v1/jobs"), Need::SignedIn);
+        assert_eq!(need_for(&Method::POST, "/api/v1/jobs/import"), Need::SignedIn);
     }
 
     #[test]

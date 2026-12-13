@@ -1973,7 +1973,7 @@
         "tags": [
           "jobs"
         ],
-        "summary": "Your jobs, newest first (an admin sees every job).",
+        "summary": "Your jobs, newest first (an admin sees every job). Job endpoints need a\nsigned-in user or an API key in every access mode.",
         "operationId": "list_jobs",
         "responses": {
           "200": {
@@ -1987,7 +1987,6 @@
           }
         },
         "security": [
-          {},
           {
             "bearer": []
           },
@@ -2042,7 +2041,6 @@
           }
         },
         "security": [
-          {},
           {
             "bearer": []
           },
@@ -2145,7 +2143,6 @@
           }
         },
         "security": [
-          {},
           {
             "bearer": []
           },
@@ -2227,7 +2224,6 @@
           }
         },
         "security": [
-          {},
           {
             "bearer": []
           },
@@ -2267,7 +2263,6 @@
           }
         },
         "security": [
-          {},
           {
             "bearer": []
           },
@@ -2318,7 +2313,6 @@
           }
         },
         "security": [
-          {},
           {
             "bearer": []
           },
@@ -2379,7 +2373,6 @@
           }
         },
         "security": [
-          {},
           {
             "bearer": []
           },
@@ -3488,7 +3481,7 @@
         "tags": [
           "metadata"
         ],
-        "summary": "Load history for the web UI's Overview page (KairoX extension): ingest and\nquery rates and host CPU and memory every 10 seconds, kept in memory for 7\ndays since the node started, averaged into at most 120 buckets.",
+        "summary": "Load history for the web UI's Overview page (KairoX extension; needs a\nsigned-in user or an API key in every access mode): ingest and\nquery rates and host CPU and memory every 10 seconds, kept in memory for 7\ndays since the node started, averaged into at most 120 buckets.",
         "operationId": "stats",
         "parameters": [
           {
@@ -3543,8 +3536,26 @@
                 }
               }
             }
+          },
+          "401": {
+            "description": "Not signed in: needed in every access mode",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
           }
-        }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "basic": []
+          }
+        ]
       }
     },
     "/api/v1/tagnames": {
