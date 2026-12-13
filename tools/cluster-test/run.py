@@ -192,16 +192,19 @@ def loadgen(env: Env, targets: list[dict], prefix: str, rate: int, secs: int, ve
     for n in targets:
         cmd = (f"~/{DIR}/kairox-loadgen --url {env.url(n, '')} --series 2000 --rate {per} --duration {secs} "
                f"--prefix {prefix}_{n['name']} --verify --verify-wait {verify_wait}")
+        # Keep the output on the host too, so a timeout here never loses the counts.
+        log = f"~/{DIR}/{prefix}_{n['name']}.log"
+        cmd = f"{cmd} > {log} 2>&1; rc=$?; cat {log}; exit $rc"
         procs.append(subprocess.Popen(
             ["ssh", "-i", env.key, "-o", "BatchMode=yes", f"{env.user}@{env.first}", cmd],
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True))
     return procs
 
 
-def finish(procs: list[subprocess.Popen]) -> list[str]:
+def finish(procs: list[subprocess.Popen], timeout: int = 900) -> list[str]:
     out = []
     for p in procs:
-        text, _ = p.communicate(timeout=900)
+        text, _ = p.communicate(timeout=timeout)
         if p.returncode != 0:
             raise AssertionError(f"loadgen failed (lost or doubled points?):\n{text[-1500:]}")
         out.append(text.strip().splitlines()[-1] if text.strip() else "")
@@ -318,13 +321,16 @@ def t8(env: Env):
 
 def t13(env: Env):
     """Gate: 280k points/s for 30 min, one node killed a third of the way in.
-    KX_GATE_SECS shortens it on small test machines."""
+    KX_GATE_SECS shortens it and KX_GATE_RATE lowers it on small test machines."""
     secs = int(os.environ.get("KX_GATE_SECS", "1800"))
-    procs = loadgen(env, env.nodes[:-1], "gate", 280_000, secs, verify_wait=900)
+    rate = int(os.environ.get("KX_GATE_RATE", "280000"))
+    procs = loadgen(env, env.nodes[:-1], "gate", rate, secs, verify_wait=900)
     time.sleep(secs // 3)
     stop(env, env.nodes[-1], "KILL")
-    res = finish(procs)
-    start(env, env.nodes[-1])
+    try:
+        res = finish(procs, timeout=secs + 900 + 120)
+    finally:
+        start(env, env.nodes[-1])
     return " | ".join(res)
 
 

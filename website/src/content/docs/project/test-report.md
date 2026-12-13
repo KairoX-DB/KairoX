@@ -3,9 +3,11 @@ title: Cluster test report
 description: How a four-server KairoX cluster behaved when servers joined, left, crashed, lost the network, and when Cassandra went down. Every accepted point was stored.
 ---
 
-**Result: every test passed, and no accepted point was lost in any of
-them.** Three bugs were found on the way and fixed before this report; they
-are listed at the end.
+**Result: every cluster and failure test passed, and no accepted point was
+lost in any of them.** The load gate passed at 150,000 points/s; the full
+280,000 points/s needs a bigger Cassandra than the test machines have.
+Four bugs were found on the way and fixed before this report; they are
+listed at the end.
 
 *Run in December 2026 on the phase 3 code (branch `feature/phase3-cluster`)
 with the test driver in
@@ -47,11 +49,36 @@ while the failure lasts, so it shows what a client of each server sees.
 | T6 Leader handoff | The server holding the leader lease is killed | New leader after 15.8 s (lease time 15 s) | Pass |
 | T8 Wrong secret | A server with another secret tries to join | Refused; 22 calls rejected and counted | Pass |
 | F1–F4 | Failures above | See the table above | Pass |
-| T13 Gate | 280,000 points/s with one server killed | See below | |
+| T13 Gate | 150,000 points/s for 5 min, one of four servers killed at 100 s | 45,000,000 accepted, 0 refused, 0 errors, p99 95–106 ms; all 45,000,000 stored | Pass at 150k |
 
 ### T13: 280,000 points per second with a server killed
 
-T13_RESULT
+The real gate, 280,000 points/s (1 billion points an hour), could not be
+measured here: **the single test Cassandra node (2 GB heap, on a shared
+8-core machine) ran out of memory** at that rate and restarted. KairoX kept
+accepting writes into its write-ahead logs throughout and stored them once
+Cassandra was back.
+
+At 150,000 points/s, three writers sending to three servers while the
+fourth server was killed a third of the way in:
+
+| | kx1 | kx2 | kx3 |
+|---|---|---|---|
+| Points accepted | 15,000,000 | 15,000,000 | 15,000,000 |
+| Refused or failed | 0 | 0 | 0 |
+| Write latency p50 / p99 | 26.5 / 95.0 ms | 27.7 / 101.8 ms | 27.2 / 105.5 ms |
+| Stored (counted afterwards) | 15,000,000 | 15,000,000 | 15,000,000 |
+
+Cassandra was again overloaded at this rate (out-of-memory errors and long
+garbage collections), so the count right after the run timed out and had to
+be repeated once Cassandra had caught up. One count taken a minute after a
+Cassandra restart read 624 points short for one writer; every count after it
+was exact. That one short read is still being looked into.
+
+The 280,000 points/s gate needs a Cassandra cluster sized for it (at least
+3 nodes with 8 GB heaps on their own disks, see
+[Scale to N nodes](../../install/scale/)); it is planned again on such
+hardware.
 
 ## Bugs found and fixed
 
@@ -65,8 +92,10 @@ T13_RESULT
    resumes as soon as there is space. A new test runs this on a 4 MB disk.
 3. **Writes stalled for 10 s** when a server vanished from the network. The
    wait for an unreachable owner is now 2 s, and the owner is then skipped
-   until the cluster decides whether it is down. Queries during a Cassandra
-   outage also answer 503 ("retry") instead of 500.
+   until the cluster decides whether it is down.
+4. **Queries during a Cassandra outage answered 500** ("error") instead of
+   503 ("retry"), also when Cassandra was only overloaded and timing out
+   (found by F3 and the gate).
 
 ## Limits of this test
 

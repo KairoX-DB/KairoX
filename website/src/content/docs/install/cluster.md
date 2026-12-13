@@ -82,7 +82,12 @@ newest writes by a moment.
 ## Watch it
 
 - **Cluster** in the web UI: servers up, the leader, ingest and log backlog
-  per server, and the 64 × 64 shard map.
+  and disk use per server, and the 64 × 64 shard map.
+- **Cluster → Storage**: the Cassandra side, snitch, version, datacenters,
+  racks, nodes and the replication of each keyspace, with advice such as
+  "disk over 80%: add a storage node or compress existing data" or
+  "replication factor higher than the nodes". `GET /api/v1/cluster/storage`
+  returns it as JSON. How to grow: [Scale to N nodes](../scale/).
 - `GET /api/v1/cluster` (admin) returns the same as JSON.
 - Prometheus: `kairox_cluster_members_alive`, `kairox_cluster_leader`,
   `kairox_cluster_forwarded_points_total`,

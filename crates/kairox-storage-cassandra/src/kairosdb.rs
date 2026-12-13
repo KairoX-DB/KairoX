@@ -267,7 +267,7 @@ impl KairosDbSource {
             .session
             .query_iter(cql, (row.key(),))
             .await
-            .map_err(err)?
+            .map_err(unavailable)?
             .rows_stream::<(Vec<u8>, Vec<u8>)>()
             .map_err(err)?;
         while let Some(r) = s.next().await {

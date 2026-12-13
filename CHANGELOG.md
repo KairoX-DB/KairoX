@@ -10,9 +10,26 @@ All notable changes to KairoX are recorded here. The format follows
 
 - A query with a time, value or bin grouper that matches no data returns no
   results, as KairosDB does (it returned one empty result).
+- A clean stop stores the write-ahead log before exiting; points the server
+  had accepted reached Cassandra only after its next start.
+- The write-ahead log survives a full disk: a record cut short is removed
+  and writing resumes when there is space (the writer used to stop for good).
+- A write for a series whose owner vanished from the network waits at most
+  2 s (was 10 s); the owner is then skipped until it is marked down or back.
+- Queries while Cassandra is unreachable answer 503 "retry" instead of 500.
 
 ### Added
 
+- Cluster → Storage (`GET /api/v1/cluster/storage`): Cassandra snitch,
+  version, datacenters, racks, nodes and keyspace replication, with advice
+  (disk over 80%, replication factor against nodes, missing datacenter,
+  SimpleSnitch or SimpleStrategy in a cluster). Disk use per server on the
+  Servers page.
+- Compress existing data: a `compress` job (and a card on Assets →
+  Compression) applies a deadband or swinging-door rule to stored data,
+  with a dry run; it deletes only points between two kept ones.
+- Docs: Industrial features (historian, ISA-95 assets, compression), Scale
+  to N nodes (HA and Extend layouts), and the cluster test report.
 - Clusters (ADR 0016): `[cluster]` joins servers that share a cluster name
   and secret. They find each other by a server list, DNS, a Kubernetes
   headless Service or mDNS, gossip over the authenticated gRPC cluster port

@@ -666,7 +666,7 @@ impl CassandraStore {
                         .session
                         .execute_iter(c.st.sel_tag_index.clone(), (metric, key.as_str(), v.as_str()))
                         .await
-                        .map_err(err)?
+                        .map_err(unavailable)?
                         .rows_stream::<(i64,)>()
                         .map_err(err)?;
                     while let Some(r) = rows.next().await {
@@ -699,7 +699,7 @@ impl CassandraStore {
                         .session
                         .execute_unpaged(&c.st.sel_series_one, (metric, shard_of(id), id))
                         .await
-                        .map_err(err)?
+                        .map_err(unavailable)?
                         .into_rows_result()
                         .map_err(err)?;
                     let tags = r.maybe_first_row::<(BTreeMap<String, String>,)>().map_err(err)?;
@@ -741,7 +741,7 @@ impl CassandraStore {
             .session
             .execute_iter(c.st.sel_series_rows.clone(), (id, row_time(start), row_time(end)))
             .await
-            .map_err(err)?
+            .map_err(unavailable)?
             .rows_stream::<(i64,)>()
             .map_err(err)?;
         while let Some(r) = rows.next().await {
@@ -1215,7 +1215,7 @@ impl PointStore for CassandraStore {
                     c.session
                         .execute_unpaged(&c.st.del_tag_index, (metric, k.as_str(), v.as_str(), id))
                         .await
-                        .map_err(err)?;
+                        .map_err(unavailable)?;
                 }
                 Ok::<_, Error>(())
             })

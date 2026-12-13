@@ -43,6 +43,21 @@ write latency.
 | T12 | Restart storm | Restart all 4 servers one after another, 20 s apart, under load | No lost points; never more than one leader at a time |
 | T13 | Gate | 280,000 points/s (1 billion per hour) for 30 min over 4 servers; kill one at minute 10 | Throughput stays at 280k/s with 3 servers; no lost points; p99 write latency logged |
 
+### Failure tests
+
+Each also sends one write and one query through every server while the
+failure lasts, to record what a client of each server sees.
+
+| # | Name | Steps | Pass when |
+|---|---|---|---|
+| F1 | Server cut off | Drop all traffic to and from one server's KairoX ports for 45 s under load (`iptables`, reverted automatically) | The other servers keep accepting writes and answering queries; no accepted point lost |
+| F2 | KairoX killed | `kill -9` one KairoX under load | Same as F1; the killed server is marked down |
+| F3 | Cassandra down | Stop Cassandra 60 s under load | Writes accepted into the write-ahead logs; queries answer 503; everything stored once it is back |
+| F4 | Everything down | `kill -9` every KairoX and stop Cassandra, then start them | Back up; every accepted point stored (write-ahead log replay) |
+
+`KX_GATE_SECS` and `KX_GATE_RATE` shorten and lower T13 on small machines.
+Results: [website test report](../../website/src/content/docs/project/test-report.md).
+
 ## How it runs
 
 A script (`tools/cluster-test/`, Python, test-only) drives each test over

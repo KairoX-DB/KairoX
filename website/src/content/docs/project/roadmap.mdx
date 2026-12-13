@@ -86,10 +86,12 @@ In review as [pull request 22](https://github.com/bisudw/KairoX/pull/22).
 | Node-to-node mTLS | Built |
 | ISA-95 asset hierarchy | Built |
 | Deadband and swinging-door compression | Built |
-| Optional Kafka / Redpanda tier | In progress |
-| Helm chart | In progress |
-| Load test at 1 billion points per hour | In progress |
-| Multi-server tests: join and leave, failover, rebalancing, leader handoff, gossip with 3 to 4 servers | Waiting for test servers |
+| Optional Kafka / Redpanda tier | Built |
+| Helm chart | Built |
+| Cassandra topology page with scaling advice, and compressing stored data | Built |
+| Multi-server tests: join and leave, failover, rebalancing, leader handoff, gossip with 4 servers on 3 machines | Done, all pass ([report](../test-report/)) |
+| Failure tests: a server cut off, a server killed, Cassandra down, everything down | Done, no accepted point lost |
+| Load test at 1 billion points per hour | Needs a Cassandra cluster; the test machines hold one small Cassandra node |
 
 "Built" means the feature works and passes its automated tests, including
 tests with several nodes in one process. The phase is done only after the
