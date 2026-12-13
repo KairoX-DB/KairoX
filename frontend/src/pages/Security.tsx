@@ -73,11 +73,6 @@ function AdminOnly({ children }: { children: ReactNode }) {
       <div className="fw-semibold" style={{ color: 'var(--kx-text)', fontSize: 16 }}>
         This page needs an administrator
       </div>
-      {!auth.signedIn && (
-        <Link to="/login" className="btn btn-primary mt-2">
-          Sign in
-        </Link>
-      )}
     </div>
   )
 }
@@ -167,17 +162,8 @@ export function SecurityOverview() {
       ) : (
         <Card>
           <Card.Body>
-            {auth.signedIn ? (
-              <>
-                You are signed in as <strong>{auth.userName}</strong>.{' '}
-                <Link to="/security/account">Change your password</Link>.
-              </>
-            ) : (
-              <>
-                <Link to="/login">Sign in</Link> as an administrator to manage users, groups, access rules and API
-                keys.
-              </>
-            )}
+            You are signed in as <strong>{auth.userName}</strong>.{' '}
+            <Link to="/security/account">Change your password</Link>.
           </Card.Body>
         </Card>
       )}
@@ -1258,21 +1244,8 @@ export function AccountPage() {
       setNext('')
     },
   })
-  if (!auth.status) return null
-  if (!auth.signedIn)
-    return (
-      <>
-        <SubPageHeader title="Your account" />
-        <div className="kx-glass kx-panel kx-empty">
-          <div className="fw-semibold" style={{ color: 'var(--kx-text)', fontSize: 16 }}>
-            You are not signed in
-          </div>
-          <Link to="/login" className="btn btn-primary mt-2">
-            Sign in
-          </Link>
-        </div>
-      </>
-    )
+  // The app shell shows the sign-in form until someone is signed in.
+  if (!auth.status || !auth.signedIn) return null
   const p = auth.status.principal
   return (
     <>

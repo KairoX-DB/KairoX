@@ -8,6 +8,10 @@ All notable changes to KairoX are recorded here. The format follows
 
 ### Fixed
 
+- Every web UI page needs a sign-in in every access mode (passwordless and
+  mixed mode showed the pages to anyone). The endpoints only the UI uses,
+  `/api/v1/jobs*` and `/api/v1/stats`, now need a signed-in user or an API
+  key too; the data API still follows the access mode.
 - A query with a time, value or bin grouper that matches no data returns no
   results, as KairosDB does (it returned one empty result).
 
