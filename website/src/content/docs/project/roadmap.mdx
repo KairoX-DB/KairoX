@@ -10,8 +10,8 @@ phase's **gate** holds. The plan assumes about 60 weeks with three Rust
 engineers and one frontend engineer; durations scale with team size.
 
 Live status is tracked in GitHub
-[milestones](https://github.com/bisudw/KairoX/milestones) and
-[issues](https://github.com/bisudw/KairoX/issues).
+[milestones](https://github.com/KairoX-DB/KairoX/milestones) and
+[issues](https://github.com/KairoX-DB/KairoX/issues).
 
 ## At a glance
 
@@ -19,9 +19,10 @@ Live status is tracked in GitHub
 |---|---|---|---|
 | 0 | Foundations | <span class="kx-ok">Done</span> | Golden harness green on the prototype's features |
 | 1 | Compatible core | <span class="kx-ok">Done</span> | An existing KairosDB client and dashboard work unchanged |
-| 2 | Full parity | <span class="kx-ok">Done</span> (in review) | All KairosDB 1.3 golden tests pass |
+| 2 | Full parity | <span class="kx-ok">Done</span> | All KairosDB 1.3 golden tests pass |
 | 3 | Scale-out | <span class="kx-ok">Done</span> | 280,000 points/s with one node down |
-| 4 | Hardening | <span class="kx-plan">Planned</span> | Security review and compliance checklist |
+| 4 | Hardening | <span class="kx-wip">In progress</span> | Security review and compliance checklist; 280,000 points/s on 16 GB servers |
+| V2 | After 1.0 | <span class="kx-plan">Planned</span> | — |
 
 ## What has been achieved
 
@@ -55,7 +56,7 @@ Compressed point blocks (Gorilla) moved to a later phase.
 
 ### Phase 2: Full parity <Badge text="Done" variant="success" />
 
-In review as [pull request 22](https://github.com/bisudw/KairoX/pull/22).
+In review as [pull request 22](https://github.com/KairoX-DB/KairoX/pull/22).
 
 - All 21 KairosDB aggregators; `group_by` time, value and bin
 - Rollups with API, scheduler and UI; metadata and features APIs
@@ -99,23 +100,44 @@ multi-server tests and the gate pass on real servers.
 
 ## What comes next
 
-### Phase 4: Hardening
+### Phase 4: Hardening <Badge text="In progress" variant="caution" />
 
-**Goal:** ready for regulated and critical sites.
+**Goal:** ready for regulated and critical sites. Built in three tracks that
+run side by side.
 
-- WAL replication to a peer node
-- Tag conditions in ACL rules
-- Client-certificate login
-- Per-user query limits
+| Item | Track | Status |
+|---|---|---|
+| WAL replication to a peer node, so a dead disk loses no points even without Kafka | A Durability | <span class="kx-plan">Planned</span> |
+| Query nodes reading points still in the WAL | A Durability | <span class="kx-plan">Planned</span> |
+| Compressed point blocks (Gorilla), with migration of stored data | A Durability | <span class="kx-plan">Planned</span> |
+| Cassandra snapshot backup and restore from the UI | A Durability | <span class="kx-plan">Planned</span> |
+| Tag conditions in access rules (for example only `site=plant1`) | B Security | <span class="kx-plan">Planned</span> |
+| Client-certificate login | B Security | <span class="kx-plan">Planned</span> |
+| Query and ingest limits per user and per API key | B Security | <span class="kx-plan">Planned</span> |
+| TLS and SASL for the Kafka tier | B Security | <span class="kx-plan">Planned</span> |
+| Electronic signatures (21 CFR Part 11 / EU GMP Annex 11) | C Compliance | <span class="kx-plan">Planned</span> |
+| Validation package: test evidence and requirement traceability | C Compliance | <span class="kx-plan">Planned</span> |
+| IEC 62443 SL2 readiness review: threat model, fuzzing, CodeQL findings fixed | C Compliance | <span class="kx-plan">Planned</span> |
+| Alerts on the Monitor page (in the app; no email or webhook) | C Compliance | <span class="kx-plan">Planned</span> |
+| KairosDB bucketing verified by golden tests | C Compliance | <span class="kx-plan">Planned</span> |
+
+**Gate:** security review and compliance checklist pass, and the 280,000
+points/s gate is repeated on servers with 16 GB of memory.
+
+### V2 (after 1.0)
+
+Moved out of phase 4 to keep it focused:
+
 - Postgres backend
-- Electronic signatures and a validation package (21 CFR Part 11)
-- IEC 62443 SL2 readiness review
-
-**Gate:** security review and compliance checklist.
+- Webhook alerts, as an alert connector (alert emails are dropped)
+- Full Cassandra `nodetool` coverage in the UI
+- Connectors page in the UI
 
 ### Connectors
 
-Released separately; the connector interface is in since phase 2:
+Released separately, not part of phase 4; the connector interface is in
+since phase 2. How connectors are packaged (possibly as plugins in their own
+Docker containers) is still to be decided.
 
 - OPC UA client
 - MQTT and Sparkplug B
@@ -134,6 +156,6 @@ Released separately; the connector interface is in since phase 2:
 
 <Aside type="tip" title="Help shape the roadmap">
 Open questions such as active series counts, retention and ScyllaDB support
-are listed in the [development plan](https://github.com/bisudw/KairoX/blob/main/docs/plan.md#open-questions).
+are listed in the [development plan](https://github.com/KairoX-DB/KairoX/blob/main/docs/plan.md#open-questions).
 Comment on an issue or open a discussion if your site has requirements.
 </Aside>

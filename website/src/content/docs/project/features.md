@@ -39,9 +39,9 @@ description: Every planned KairoX feature with its phase and current status.
 | In-memory backend persisted with the binary WAL | 0 | <span class="kx-ok">Done</span> |
 | Cassandra 5.0.7+ backend with roaring-bitmap tag index | 1 | <span class="kx-ok">Done</span> |
 | Binary WAL: CRC, group commit, circuit breaker, replay, backpressure | 1 | <span class="kx-ok">Done</span> |
-| Compressed point blocks (Gorilla) | 1 | <span class="kx-plan">Planned</span> |
+| Compressed point blocks (Gorilla) | 4 | <span class="kx-plan">Planned</span> |
 | Separate `dc_write` / `dc_read` datacenters | 3 | <span class="kx-ok">Done</span> |
-| Postgres backend | 4 | <span class="kx-plan">Planned</span> |
+| Postgres backend | V2 | <span class="kx-plan">Planned</span> |
 
 ## Web UI
 
@@ -53,7 +53,7 @@ description: Every planned KairoX feature with its phase and current status.
 | Jobs page: export, import, backup, progress, downloads | 2 | <span class="kx-ok">Done</span> |
 | Rollups pages | 2 | <span class="kx-ok">Done</span> |
 | Settings page | 2 | <span class="kx-ok">Done</span> |
-| Connectors page | 2 | <span class="kx-plan">Planned</span> |
+| Connectors page | V2 | <span class="kx-plan">Planned</span> |
 | Cluster pages (servers, shards, backlogs, Cassandra storage) | 3 | <span class="kx-ok">Done</span> |
 
 ## Security
@@ -111,5 +111,5 @@ description: Every planned KairoX feature with its phase and current status.
 | Encrypted configuration and security backup, with preview and restore | 2 | <span class="kx-ok">Done</span> |
 | Scheduled exports and backups | 2 | <span class="kx-ok">Done</span> |
 | Job files in S3, Azure or GCS | 2 | <span class="kx-ok">Done</span> |
-| Cassandra snapshot backup and restore from the UI | 3 | <span class="kx-plan">Planned</span> |
+| Cassandra snapshot backup and restore from the UI | 4 | <span class="kx-plan">Planned</span> |
 | Helm chart | 3 | <span class="kx-ok">Done</span> |
