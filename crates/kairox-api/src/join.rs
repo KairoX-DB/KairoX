@@ -226,6 +226,9 @@ pub struct Candidate {
     pub waiting_since_ms: i64,
     /// Its storage backend (`memory` or `cassandra`).
     pub storage: String,
+    /// It has a certificate for the cluster port ([cluster.tls] set), needed to join a cluster that uses mutual TLS.
+    #[serde(default)]
+    pub cluster_tls: bool,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -394,13 +397,29 @@ fn plain_error(e: &reqwest::Error) -> String {
     }
 }
 
-/// Multicast search: every waiting server answers; keep those whose proof
-/// matches `key`.
-async fn search(key: &str) -> (Vec<Candidate>, usize) {
-    let challenge = random::<16>();
-    let Ok(sock) = tokio::net::UdpSocket::bind("0.0.0.0:0").await else { return (vec![], 0) };
+/// This host's IPv4 addresses, loopback and link-local left out.
+fn local_ipv4s() -> Vec<Ipv4Addr> {
+    let Ok(nets) = sysinfo::Networks::new_with_refreshed_list() else { return vec![] };
+    let mut out: Vec<Ipv4Addr> = nets
+        .values()
+        .flat_map(|n| n.ip_networks().iter().map(|ip| ip.addr))
+        .filter_map(|ip| match ip {
+            IpAddr::V4(v4) if !v4.is_loopback() && !v4.is_link_local() && !v4.is_unspecified() => Some(v4),
+            _ => None,
+        })
+        .collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// Send the search out of the interface with address `iface` and collect
+/// the answers for 3 seconds.
+async fn search_on(iface: Ipv4Addr, msg: String) -> Vec<(SocketAddr, Hello)> {
+    let Ok(sock) = tokio::net::UdpSocket::bind((iface, 0)).await else { return vec![] };
     let _ = sock.set_multicast_ttl_v4(1);
-    let msg = format!("{FIND_PREFIX}{}", hex(&challenge));
+    // Without this the kernel picks one interface for every multicast packet.
+    let _ = socket2::SockRef::from(&sock).set_multicast_if_v4(&iface);
     let _ = sock.send_to(msg.as_bytes(), (GROUP, PORT)).await;
     let mut answers: Vec<(SocketAddr, Hello)> = vec![];
     let until = tokio::time::Instant::now() + Duration::from_secs(3);
@@ -426,6 +445,26 @@ async fn search(key: &str) -> (Vec<Candidate>, usize) {
                 let _ = sock.send_to(msg.as_bytes(), (GROUP, PORT)).await;
             }
             Err(_) => {}
+        }
+    }
+    answers
+}
+
+/// Multicast search on every interface: every waiting server answers; keep
+/// those whose proof matches `key`.
+async fn search(key: &str) -> (Vec<Candidate>, usize) {
+    let challenge = random::<16>();
+    let msg = format!("{FIND_PREFIX}{}", hex(&challenge));
+    let mut ifaces = local_ipv4s();
+    if ifaces.is_empty() {
+        ifaces.push(Ipv4Addr::UNSPECIFIED);
+    }
+    let mut answers: Vec<(SocketAddr, Hello)> = vec![];
+    for found in futures::future::join_all(ifaces.into_iter().map(|i| search_on(i, msg.clone()))).await {
+        for (from, h) in found {
+            if !answers.iter().any(|(a, _)| a.ip() == from.ip()) {
+                answers.push((from, h));
+            }
         }
     }
     let mut found = vec![];
@@ -468,9 +507,9 @@ pub async fn find(State(api): State<Ctx>, Json(b): Json<FindBody>) -> Response {
 }
 
 /// Settings a new member needs from this one.
-fn cluster_settings(api: &Api, role: &str, node_id: &str) -> Result<BTreeMap<String, Value>, String> {
+fn cluster_settings(api: &Api, role: &str, node_id: &str, has_tls: bool) -> Result<BTreeMap<String, Value>, String> {
     let c = api.cluster().ok_or("This server is not in a cluster.")?;
-    if !api.setting_str("cluster.tls.ca_file").is_empty() {
+    if !api.setting_str("cluster.tls.ca_file").is_empty() && !has_tls {
         return Err(
             "This cluster uses mutual TLS: copy the certificates to the new server and set [cluster.tls] there first."
                 .into(),
@@ -541,7 +580,7 @@ pub async fn add(State(api): State<Ctx>, Json(b): Json<AddBody>) -> Response {
         node_id = format!("{}-{n}", who.name);
         n += 1;
     }
-    let settings = match cluster_settings(&api, &b.role, &node_id) {
+    let settings = match cluster_settings(&api, &b.role, &node_id, who.cluster_tls) {
         Ok(s) => s,
         Err(m) => return bad(StatusCode::CONFLICT, m),
     };
@@ -709,6 +748,9 @@ async fn hello_for(api: &Api, key: &str, challenge: &[u8]) -> Result<Hello, Stri
             disk_used: host.disk_used,
             waiting_since_ms: since,
             storage: api.setting_str("storage.backend"),
+            cluster_tls: ["cluster.tls.ca_file", "cluster.tls.cert_file", "cluster.tls.key_file"]
+                .iter()
+                .all(|k| !api.setting_str(k).is_empty()),
         },
         http_port: port_of(&api.setting_str("http.listen"), 8080),
         proof,
@@ -825,7 +867,14 @@ fn start_responder(api: &Ctx) {
                 return;
             }
         };
-        if let Err(e) = sock.join_multicast_v4(GROUP, Ipv4Addr::UNSPECIFIED) {
+        // Listen on every interface, not only the one the kernel would pick.
+        let mut joined = 0;
+        for iface in local_ipv4s() {
+            joined += usize::from(sock.join_multicast_v4(GROUP, iface).is_ok());
+        }
+        if joined == 0
+            && let Err(e) = sock.join_multicast_v4(GROUP, Ipv4Addr::UNSPECIFIED)
+        {
             tracing::warn!(
                 "cluster join: cannot join multicast group {GROUP}: {e}; add this server by address instead"
             );

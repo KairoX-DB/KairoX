@@ -205,7 +205,7 @@ function AddStepper({ v }: { v: ClusterView }) {
             onPick={setPicked}
             onBack={() => setStep(0)}
             onNext={() => setStep(2)}
-            taken={v.members.map((m) => m.http)}
+            taken={v.members.filter((m) => m.alive).map((m) => m.http)}
           />
         )}
         {step === 2 && picked && (
@@ -385,9 +385,9 @@ function JoinStep({
           cluster’s name, secret and storage, so the same logins and API keys work there, and restarts into the
           cluster.
         </p>
-        {picked.storage === 'memory' ? null : (
+        {picked.storage === 'memory' && (
           <Alert variant="info">
-            Data {picked.name} stored while it ran alone stays in its own storage and is not moved into the cluster.
+            {picked.name} keeps its data in memory; what it stored while it ran alone is not moved into the cluster.
           </Alert>
         )}
         {!!error && <Alert variant="danger">{errorText(error)}</Alert>}
@@ -483,7 +483,7 @@ export function JoinClusterPage() {
                   </div>
                 </div>
               </div>
-              <Button variant="secondary" onClick={() => stop.mutate()} disabled={stop.isPending}>
+              <Button variant="secondary" className="align-self-start" onClick={() => stop.mutate()} disabled={stop.isPending}>
                 <IconX size={16} className="me-1" />
                 Stop waiting
               </Button>

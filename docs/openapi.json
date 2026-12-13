@@ -5121,6 +5121,10 @@
           "storage": {
             "type": "string",
             "description": "Its storage backend (`memory` or `cassandra`)."
+          },
+          "cluster_tls": {
+            "type": "boolean",
+            "description": "It has a certificate for the cluster port ([cluster.tls] set), needed to join a cluster that uses mutual TLS."
           }
         }
       },

@@ -2248,6 +2248,7 @@ pre {
   color: var(--kx-text);
 }
 .kx-step-dot {
+  flex: none;
   width: 24px;
   height: 24px;
   border-radius: 50%;

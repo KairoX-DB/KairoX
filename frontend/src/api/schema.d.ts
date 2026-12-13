@@ -1666,6 +1666,8 @@ export interface components {
             waiting_since_ms: number;
             /** @description Its storage backend (`memory` or `cassandra`). */
             storage: string;
+            /** @description It has a certificate for the cluster port ([cluster.tls] set), needed to join a cluster that uses mutual TLS. */
+            cluster_tls?: boolean;
         };
         /** @enum {string} */
         CheckKind: "user" | "api_key" | "anonymous";
