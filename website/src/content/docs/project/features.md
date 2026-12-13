@@ -25,8 +25,8 @@ description: Every planned KairoX feature with its phase and current status.
 | `filter`, `gaps`, `save_as`, `score`, `sma`, `trim` (all 21 of KairosDB 1.3) | 2 | <span class="kx-ok">Done</span> |
 | Rollups (API and UI) | 2 | <span class="kx-ok">Done</span> |
 | Metadata and features APIs | 2 | <span class="kx-ok">Done</span> |
-| Query cache, kill query | 2 | <span class="kx-plan">Planned</span> |
-| Import from an existing KairosDB keyspace | 2 | <span class="kx-plan">Planned</span> |
+| Query cache, kill query | 2 | <span class="kx-ok">Done</span> |
+| Import from an existing KairosDB keyspace | 2 | <span class="kx-ok">Done</span> |
 | Export to JSON lines (KairosDB export format), CSV or Parquet as a background job | 2 | <span class="kx-ok">Done</span> |
 | Import KairoX and KairosDB export files, write bodies, CSV and Parquet, with dry run | 2 | <span class="kx-ok">Done</span> |
 | Graphite ingest | — | Dropped |
@@ -40,7 +40,7 @@ description: Every planned KairoX feature with its phase and current status.
 | Cassandra 5.0.7+ backend with roaring-bitmap tag index | 1 | <span class="kx-ok">Done</span> |
 | Binary WAL: CRC, group commit, circuit breaker, replay, backpressure | 1 | <span class="kx-ok">Done</span> |
 | Compressed point blocks (Gorilla) | 1 | <span class="kx-plan">Planned</span> |
-| Separate `dc_write` / `dc_read` datacenters | 3 | <span class="kx-plan">Planned</span> |
+| Separate `dc_write` / `dc_read` datacenters | 3 | <span class="kx-ok">Done</span> |
 | Postgres backend | 4 | <span class="kx-plan">Planned</span> |
 
 ## Web UI
@@ -52,8 +52,9 @@ description: Every planned KairoX feature with its phase and current status.
 | Setup, login, API key and password pages | 1 | <span class="kx-ok">Done</span> |
 | Jobs page: export, import, backup, progress, downloads | 2 | <span class="kx-ok">Done</span> |
 | Rollups pages | 2 | <span class="kx-ok">Done</span> |
-| Settings and connectors pages | 2 | <span class="kx-plan">Planned</span> |
-| Cluster page (nodes, shards, buffers) | 3 | <span class="kx-plan">Planned</span> |
+| Settings page | 2 | <span class="kx-ok">Done</span> |
+| Connectors page | 2 | <span class="kx-plan">Planned</span> |
+| Cluster pages (servers, shards, backlogs, Cassandra storage) | 3 | <span class="kx-ok">Done</span> |
 
 ## Security
 
@@ -63,19 +64,23 @@ description: Every planned KairoX feature with its phase and current status.
 | Mandatory admin password (Argon2id), setup token | 1 | <span class="kx-ok">Done</span> |
 | API keys (Bearer or Basic on REST) | 1 | <span class="kx-ok">Done</span> |
 | HTTPS, Cassandra TLS with optional client certificate | 1 | <span class="kx-ok">Done</span> |
-| Users, groups, per-metric ACL | 2 | <span class="kx-wip">In progress</span> (pattern matcher) |
-| Audit log | 2 | <span class="kx-plan">Planned</span> |
-| Node-to-node mTLS, client-certificate login | 3–4 | <span class="kx-plan">Planned</span> |
+| Users, groups, per-metric ACL | 2 | <span class="kx-ok">Done</span> |
+| Audit log | 2 | <span class="kx-ok">Done</span> |
+| Node-to-node mTLS | 3 | <span class="kx-ok">Done</span> |
+| Client-certificate login | 4 | <span class="kx-plan">Planned</span> |
 
 ## Cluster
 
 | Feature | Phase | Status |
 |---|---|---|
-| Node roles | 3 | <span class="kx-wip">In progress</span> (config only) |
-| Discovery: seeds, DNS, Kubernetes, mDNS, Cassandra registry | 3 | <span class="kx-plan">Planned</span> |
-| Gossip membership | 3 | <span class="kx-plan">Planned</span> |
-| 4,096 virtual shards, rendezvous hashing, gRPC forwarding | 3 | <span class="kx-plan">Planned</span> |
-| Optional Kafka / Redpanda tier | 3 | <span class="kx-plan">Planned</span> |
+| Node roles: ingest, query, coordinator | 3 | <span class="kx-ok">Done</span> |
+| Discovery: seeds, DNS, Kubernetes, mDNS | 3 | <span class="kx-ok">Done</span> |
+| Gossip membership and leader election | 3 | <span class="kx-ok">Done</span> |
+| 4,096 virtual shards, rendezvous hashing, gRPC forwarding | 3 | <span class="kx-ok">Done</span> |
+| Separate read and write datacenters | 3 | <span class="kx-ok">Done</span> |
+| Cluster and Cassandra topology pages with scaling advice | 3 | <span class="kx-ok">Done</span> |
+| Multi-server and failure tests on real servers | 3 | <span class="kx-ok">Done</span> ([report](../test-report/)) |
+| Optional Kafka / Redpanda tier | 3 | <span class="kx-ok">Done</span> |
 | WAL replication to a peer | 4 | <span class="kx-plan">Planned</span> |
 
 ## Industrial historian
@@ -83,14 +88,14 @@ description: Every planned KairoX feature with its phase and current status.
 | Feature | Phase | Status |
 |---|---|---|
 | Data quality per value (OPC UA severities) | 1–2 | <span class="kx-ok">Done</span> (stored, returned on raw queries, bad values left out of aggregates) |
-| Source and server timestamps | 2 | <span class="kx-plan">Planned</span> |
-| Corrections that keep originals | 2 | <span class="kx-plan">Planned</span> |
-| Annotations | 2 | <span class="kx-plan">Planned</span> |
-| Historian aggregates: `twa`, `interpolate`, `at_time`, `duration_in_state` | 2 | <span class="kx-plan">Planned</span> |
-| String, boolean and state values | 2 | <span class="kx-plan">Planned</span> |
-| Connector gRPC interface and SDK | 2 | <span class="kx-wip">In progress</span> (types only) |
-| Deadband and swinging-door compression | 3 | <span class="kx-plan">Planned</span> |
-| ISA-95 asset hierarchy | 3 | <span class="kx-plan">Planned</span> |
+| Source and server timestamps | 2 | <span class="kx-ok">Done</span> |
+| Corrections that keep originals | 2 | <span class="kx-ok">Done</span> |
+| Annotations | 2 | <span class="kx-ok">Done</span> |
+| Historian aggregates: `twa`, `interpolate`, `at_time`, `duration_in_state` | 2 | <span class="kx-ok">Done</span> ([guide](../../guides/historian/)) |
+| String, boolean and state values | 2 | <span class="kx-ok">Done</span> |
+| Connector gRPC interface and SDK | 2 | <span class="kx-ok">Done</span> |
+| Deadband and swinging-door compression, also of stored data | 3 | <span class="kx-ok">Done</span> ([guide](../../guides/compression/)) |
+| ISA-95 asset hierarchy | 3 | <span class="kx-ok">Done</span> ([guide](../../guides/assets/)) |
 | Clock drift warnings | 1 | <span class="kx-ok">Done</span> |
 
 ## Operations
@@ -105,6 +110,6 @@ description: Every planned KairoX feature with its phase and current status.
 | Query slots so heavy queries never hold up writes; optional separate UI/admin port | 1 | <span class="kx-ok">Done</span> |
 | Encrypted configuration and security backup, with preview and restore | 2 | <span class="kx-ok">Done</span> |
 | Scheduled exports and backups | 2 | <span class="kx-ok">Done</span> |
-| Job files in S3, Azure or GCS | 2 | <span class="kx-plan">Planned</span> |
+| Job files in S3, Azure or GCS | 2 | <span class="kx-ok">Done</span> |
 | Cassandra snapshot backup and restore from the UI | 3 | <span class="kx-plan">Planned</span> |
-| Helm chart | 3 | <span class="kx-plan">Planned</span> |
+| Helm chart | 3 | <span class="kx-ok">Done</span> |

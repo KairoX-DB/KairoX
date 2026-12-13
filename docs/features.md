@@ -78,6 +78,8 @@ level), 🚧 in progress, ⏳ planned.
 | 4,096 virtual shards, rendezvous hashing, gRPC forwarding, local fallback | 3 | ✅ |
 | Leader election (Cassandra lease) for roll-ups and schedules | 3 | ✅ |
 | Separate read datacenter with its own consistency | 3 | ✅ |
+| Cassandra topology and scaling advice: snitch, datacenters, racks, replication, disk use per server (`/api/v1/cluster/storage`, Cluster > Storage) | 3 | ✅ |
+| Multi-server and failure tests on real servers ([report](https://bisudw.github.io/KairoX/project/test-report/)) | 3 | ✅ |
 | Query nodes reading unflushed WAL tails | 4 | ⏳ |
 | Optional Kafka / Redpanda tier (`[kafka]`: produce, consume or both; pure-Rust client; ack after the brokers, offsets committed after the store write; `kairox_kafka_*` metrics; [ADR 0015](adr/0015-kafka-tier.md)) | 3 | ✅ (no broker TLS/SASL, static partition assignment) |
 | WAL replication to a peer | 4 | ⏳ |
@@ -95,6 +97,7 @@ level), 🚧 in progress, ⏳ planned.
 | Connector gRPC interface (`kairox.connector.v1`: handshake, health, streaming write with acks and backpressure) and `kairox-connector-sdk` client with retries and reconnect ([docs/connectors.md](connectors.md)) | 2 | ✅ (store-and-forward on disk and the Connectors page to come) |
 | Deadband and swinging-door compression per metric or prefix, at ingest, with stats and a preview on stored data (`/api/v1/compression`, Assets > Compression) | 3 | ✅ |
 | ISA-95 asset hierarchy with metric bindings and live values (`/api/v1/assets`, Assets > Asset tree) | 3 | ✅ |
+| Compressing stored data with a deadband or swinging-door rule (job `compress`, Assets > Compression), with a dry run | 3 | ✅ |
 | Clock drift warnings (`max_clock_drift_secs`, `kairox_future_points_total`) | 1 | ✅ |
 
 ## Connectors (separate releases)
@@ -117,4 +120,4 @@ Historical Access server, Modbus TCP.
 | Job files in S3 (and MinIO, Ceph, R2), Azure Blob, GCS or a mounted directory (`[jobs] storage`), with a connection test | 2 | ✅ |
 | Cassandra snapshot backup and restore from the UI | 3 | ⏳ |
 | Helm chart (`deploy/helm/kairox`): `all` StatefulSet or ingest StatefulSet + query Deployment + coordinator StatefulSet, headless cluster Service, PDBs, probes, non-root read-only pods | 3 | ✅ (cluster keys forward-looking) |
-| Load generator (`tools/loadgen`) with exact stored-count check, 1 billion points/hour test ([benchmarks](benchmarks.md#load-test-1-billion-points-per-hour)) | 3 | 🚧 (single node measured; cluster run pending) |
+| Load generator (`tools/loadgen`) with exact stored-count check, 1 billion points/hour test ([benchmarks](benchmarks.md#load-test-1-billion-points-per-hour)) | 3 | 🚧 (cluster run at 150k points/s; 280k needs a bigger Cassandra) |
