@@ -32,7 +32,8 @@ use utoipa::{OpenApi, ToSchema};
         create_group, update_group, delete_group, list_rules, create_rule, delete_rule, check_access, audit_log,
         get_settings, update_settings, reset_settings, settings_action, asset_levels, list_assets, create_asset,
         get_asset, update_asset, delete_asset, asset_values, compression_rules, put_compression_rule,
-        delete_compression_rule, compression_stats, compression_preview
+        delete_compression_rule, compression_stats, compression_preview, list_alerts, acknowledge_alert,
+        get_alert_rules, put_alert_rules, reset_alert_rules
     ),
     components(schemas(
         Metric, DataPoint, Quality, QueryRequest, MetricQuery, RelativeTime, TimeUnit, GroupBy, Aggregator,
@@ -48,7 +49,10 @@ use utoipa::{OpenApi, ToSchema};
         kairox_cluster::NodeStats, kairox_cluster::NodeRole,
         AssetLevel, AssetLevelList, Binding, AssetInput, Asset, AssetList, AssetChild, AssetDetail,
         AssetDeleted, LatestValue, AssetValue, AssetValues, CompressionMode, CompressionRule, CompressionRules,
-        CompressionMetricStats, CompressionStats, CompressionPreview, CompressionSample, CompressionPreviewResult
+        CompressionMetricStats, CompressionStats, CompressionPreview, CompressionSample, CompressionPreviewResult,
+        crate::alerts::Alert, crate::alerts::AlertEvent, crate::alerts::AlertState, crate::alerts::AlertRule,
+        crate::alerts::Reading, crate::alerts::Severity, crate::alerts::Acknowledge, crate::alerts::RulesChange,
+        AlertList, AlertRules
     )),
     modifiers(&Security),
     tags(
@@ -60,7 +64,8 @@ use utoipa::{OpenApi, ToSchema};
         (name = "settings", description = "Server settings, viewable and editable by the admin"),
         (name = "cluster", description = "Cluster members, shard owners and routing counters"),
         (name = "assets", description = "ISA-95 asset hierarchy and the series bound to each asset"),
-        (name = "compression", description = "Deadband and swinging-door compression of incoming values")
+        (name = "compression", description = "Deadband and swinging-door compression of incoming values"),
+        (name = "alerts", description = "In-app alerts on server readings (disk, memory, CPU, WAL backlog, database, cluster members)")
     )
 )]
 pub struct ApiDoc;
@@ -1852,3 +1857,61 @@ fn compression_stats() {}
     responses((status = 200, body = CompressionPreviewResult), (status = 400, body = Errors)),
     security((), ("bearer" = []), ("basic" = [])))]
 fn compression_preview() {}
+
+// ---- alerts ----------------------------------------------------------------
+
+/// Alerts, newest first, with the counts of unresolved ones.
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct AlertList {
+    pub alerts: Vec<crate::alerts::Alert>,
+    /// Unresolved and not acknowledged.
+    pub firing: usize,
+    pub acknowledged: usize,
+    /// Parts that could not be read (the database is down).
+    pub warnings: Vec<String>,
+}
+
+/// The alert rules in force.
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct AlertRules {
+    pub rules: Vec<crate::alerts::AlertRule>,
+    /// True while the built-in rules are used.
+    pub builtin: bool,
+}
+
+/// Alerts. `state=active` (default) lists unresolved alerts, `history` resolved ones (newest first, at most
+/// `limit`), `all` both. `since` keeps alerts that changed at or after that time (ms since the epoch).
+#[utoipa::path(get, path = "/api/v1/alerts", tag = "alerts",
+    params(
+        ("state" = Option<String>, Query, description = "active (default), history or all"),
+        ("limit" = Option<usize>, Query, description = "Most resolved alerts to return (default 200, at most 1000)"),
+        ("since" = Option<i64>, Query, description = "Only alerts changed at or after this time, ms since the epoch")
+    ),
+    responses((status = 200, body = AlertList), (status = 400, body = Errors), (status = 401, body = Errors)),
+    security(("bearer" = []), ("basic" = [])))]
+fn list_alerts() {}
+
+/// Acknowledge an unresolved alert with a note (audited as `alert.acknowledge`).
+#[utoipa::path(post, path = "/api/v1/alerts/{id}/acknowledge", tag = "alerts",
+    params(("id" = String, Path, description = "Alert id")),
+    request_body = crate::alerts::Acknowledge,
+    responses((status = 200, body = crate::alerts::Alert), (status = 400, body = Errors), (status = 404, body = Errors),
+        (status = 409, description = "Already acknowledged or resolved", body = Errors)),
+    security(("bearer" = []), ("basic" = [])))]
+fn acknowledge_alert() {}
+
+/// The alert rules (the built-in ones until an administrator changes them).
+#[utoipa::path(get, path = "/api/v1/alerts/rules", tag = "alerts",
+    responses((status = 200, body = AlertRules)), security(("bearer" = []), ("basic" = [])))]
+fn get_alert_rules() {}
+
+/// Replace every alert rule (administrators).
+#[utoipa::path(put, path = "/api/v1/alerts/rules", tag = "alerts", request_body = crate::alerts::RulesChange,
+    responses((status = 200, body = AlertRules), (status = 400, body = Errors), (status = 403, body = Errors)),
+    security(("basic" = [])))]
+fn put_alert_rules() {}
+
+/// Go back to the built-in alert rules (administrators).
+#[utoipa::path(post, path = "/api/v1/alerts/rules/reset", tag = "alerts",
+    responses((status = 200, body = AlertRules), (status = 403, body = Errors)), security(("basic" = [])))]
+fn reset_alert_rules() {}

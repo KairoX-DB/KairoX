@@ -159,6 +159,273 @@
         ]
       }
     },
+    "/api/v1/alerts": {
+      "get": {
+        "tags": [
+          "alerts"
+        ],
+        "summary": "Alerts. `state=active` (default) lists unresolved alerts, `history` resolved ones (newest first, at most\n`limit`), `all` both. `since` keeps alerts that changed at or after that time (ms since the epoch).",
+        "operationId": "list_alerts",
+        "parameters": [
+          {
+            "name": "state",
+            "in": "query",
+            "description": "active (default), history or all",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Most resolved alerts to return (default 200, at most 1000)",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "since",
+            "in": "query",
+            "description": "Only alerts changed at or after this time, ms since the epoch",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AlertList"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "basic": []
+          }
+        ]
+      }
+    },
+    "/api/v1/alerts/rules": {
+      "get": {
+        "tags": [
+          "alerts"
+        ],
+        "summary": "The alert rules (the built-in ones until an administrator changes them).",
+        "operationId": "get_alert_rules",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AlertRules"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "basic": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "alerts"
+        ],
+        "summary": "Replace every alert rule (administrators).",
+        "operationId": "put_alert_rules",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RulesChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AlertRules"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "basic": []
+          }
+        ]
+      }
+    },
+    "/api/v1/alerts/rules/reset": {
+      "post": {
+        "tags": [
+          "alerts"
+        ],
+        "summary": "Go back to the built-in alert rules (administrators).",
+        "operationId": "reset_alert_rules",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AlertRules"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "basic": []
+          }
+        ]
+      }
+    },
+    "/api/v1/alerts/{id}/acknowledge": {
+      "post": {
+        "tags": [
+          "alerts"
+        ],
+        "summary": "Acknowledge an unresolved alert with a note (audited as `alert.acknowledge`).",
+        "operationId": "acknowledge_alert",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Alert id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Acknowledge"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Alert"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Already acknowledged or resolved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "basic": []
+          }
+        ]
+      }
+    },
     "/api/v1/annotations": {
       "post": {
         "tags": [
@@ -3919,6 +4186,18 @@
           "authenticated"
         ]
       },
+      "Acknowledge": {
+        "type": "object",
+        "required": [
+          "note"
+        ],
+        "properties": {
+          "note": {
+            "type": "string",
+            "description": "What is being done about it (required, up to 1,000 characters)."
+          }
+        }
+      },
       "AclRule": {
         "type": "object",
         "description": "A grant: the subject may read and/or write the metrics matching the\npattern. In mixed mode a metric named by any rule is protected; in\nauthenticated mode users get only what rules grant.",
@@ -4148,6 +4427,237 @@
             "description": "`duration_in_state`: the state to time: a number, boolean or string."
           }
         }
+      },
+      "Alert": {
+        "type": "object",
+        "description": "One alert: a rule whose condition held on one node.",
+        "required": [
+          "id",
+          "rule_id",
+          "rule_name",
+          "reading",
+          "severity",
+          "node",
+          "threshold",
+          "value",
+          "last_value",
+          "state",
+          "started",
+          "updated",
+          "message"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Start time (15 digits) and a random part: sorts oldest first."
+          },
+          "rule_id": {
+            "type": "string"
+          },
+          "rule_name": {
+            "type": "string"
+          },
+          "reading": {
+            "$ref": "#/components/schemas/Reading"
+          },
+          "severity": {
+            "$ref": "#/components/schemas/Severity"
+          },
+          "node": {
+            "type": "string",
+            "description": "The server it is about (`local` on a single server)."
+          },
+          "threshold": {
+            "type": "number",
+            "format": "double"
+          },
+          "value": {
+            "type": "number",
+            "format": "double",
+            "description": "The reading when the alert fired."
+          },
+          "last_value": {
+            "type": "number",
+            "format": "double",
+            "description": "The newest reading (saved at most once a minute)."
+          },
+          "state": {
+            "$ref": "#/components/schemas/AlertState"
+          },
+          "started": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When it fired, ms since the epoch."
+          },
+          "updated": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Last change, ms since the epoch (for `?since=`)."
+          },
+          "resolved": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "acknowledged_by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "acknowledged_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "ack_note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "message": {
+            "type": "string",
+            "description": "Plain-English summary, e.g. \"Disk on kairox-1 is 93% full (limit 85%)\"."
+          },
+          "events": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AlertEvent"
+            },
+            "description": "Every state change, oldest first."
+          }
+        }
+      },
+      "AlertEvent": {
+        "type": "object",
+        "description": "One change of an alert's state.",
+        "required": [
+          "time",
+          "state"
+        ],
+        "properties": {
+          "time": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Milliseconds since the epoch."
+          },
+          "state": {
+            "$ref": "#/components/schemas/AlertState"
+          },
+          "by": {
+            "type": "string",
+            "description": "Who acknowledged (`user:<name>`, `admin`); empty for the server."
+          },
+          "note": {
+            "type": "string"
+          }
+        }
+      },
+      "AlertList": {
+        "type": "object",
+        "description": "Alerts, newest first, with the counts of unresolved ones.",
+        "required": [
+          "alerts",
+          "firing",
+          "acknowledged",
+          "warnings"
+        ],
+        "properties": {
+          "alerts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Alert"
+            }
+          },
+          "firing": {
+            "type": "integer",
+            "description": "Unresolved and not acknowledged.",
+            "minimum": 0
+          },
+          "acknowledged": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Parts that could not be read (the database is down)."
+          }
+        }
+      },
+      "AlertRule": {
+        "type": "object",
+        "description": "A threshold rule.",
+        "required": [
+          "id",
+          "name",
+          "reading",
+          "severity"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Letters, digits, `-` and `_`; unique."
+          },
+          "name": {
+            "type": "string"
+          },
+          "reading": {
+            "$ref": "#/components/schemas/Reading"
+          },
+          "threshold": {
+            "type": "number",
+            "format": "double",
+            "description": "Fires when the reading is above this (ignored for `storage_down` and `node_down`)."
+          },
+          "for_secs": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How long the condition must hold before the alert fires.",
+            "minimum": 0
+          },
+          "severity": {
+            "$ref": "#/components/schemas/Severity"
+          },
+          "enabled": {
+            "type": "boolean"
+          }
+        }
+      },
+      "AlertRules": {
+        "type": "object",
+        "description": "The alert rules in force.",
+        "required": [
+          "rules",
+          "builtin"
+        ],
+        "properties": {
+          "rules": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AlertRule"
+            }
+          },
+          "builtin": {
+            "type": "boolean",
+            "description": "True while the built-in rules are used."
+          }
+        }
+      },
+      "AlertState": {
+        "type": "string",
+        "enum": [
+          "firing",
+          "acknowledged",
+          "resolved"
+        ]
       },
       "Annotation": {
         "type": "object",
@@ -6590,6 +7100,16 @@
             "type": "integer",
             "format": "int64",
             "minimum": 0
+          },
+          "cpu": {
+            "type": "number",
+            "format": "double",
+            "description": "Host CPU use, percent (for alerts)."
+          },
+          "memory": {
+            "type": "number",
+            "format": "double",
+            "description": "Host memory use, percent (for alerts)."
           }
         }
       },
@@ -6829,6 +7349,18 @@
             }
           }
         }
+      },
+      "Reading": {
+        "type": "string",
+        "description": "What a rule watches.",
+        "enum": [
+          "disk_percent",
+          "memory_percent",
+          "cpu_percent",
+          "wal_backlog",
+          "storage_down",
+          "node_down"
+        ]
       },
       "RelativeTime": {
         "type": "object",
@@ -7081,6 +7613,20 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/AclRule"
+            }
+          }
+        }
+      },
+      "RulesChange": {
+        "type": "object",
+        "required": [
+          "rules"
+        ],
+        "properties": {
+          "rules": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AlertRule"
             }
           }
         }
@@ -7711,6 +8257,13 @@
           }
         }
       },
+      "Severity": {
+        "type": "string",
+        "enum": [
+          "warning",
+          "critical"
+        ]
+      },
       "StorageNode": {
         "type": "object",
         "required": [
@@ -8034,6 +8587,10 @@
     {
       "name": "compression",
       "description": "Deadband and swinging-door compression of incoming values"
+    },
+    {
+      "name": "alerts",
+      "description": "In-app alerts on server readings (disk, memory, CPU, WAL backlog, database, cluster members)"
     }
   ]
 }

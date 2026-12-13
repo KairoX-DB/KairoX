@@ -70,6 +70,10 @@ path = "api/assets.rs"
 name = "kafka"
 path = "api/kafka.rs"
 
+[[test]]
+name = "alerts"
+path = "api/alerts.rs"
+
 [dependencies]
 axum.workspace = true
 http-body-util.workspace = true

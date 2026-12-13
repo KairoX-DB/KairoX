@@ -67,6 +67,8 @@ pub fn node_stats(api: &Api) -> NodeStats {
         leader: api.cluster().is_some_and(|c| c.is_leader()),
         disk_used: host.disk_used,
         disk_total: host.disk_total,
+        cpu: host.cpu,
+        memory: if host.memory_total > 0 { host.memory_used as f64 * 100.0 / host.memory_total as f64 } else { 0.0 },
         ..NodeStats::default()
     }
 }

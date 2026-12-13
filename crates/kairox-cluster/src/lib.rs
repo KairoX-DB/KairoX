@@ -287,6 +287,12 @@ pub struct NodeStats {
     pub disk_used: u64,
     #[serde(default)]
     pub disk_total: u64,
+    /// Host CPU use, percent (for alerts).
+    #[serde(default)]
+    pub cpu: f64,
+    /// Host memory use, percent (for alerts).
+    #[serde(default)]
+    pub memory: f64,
 }
 
 /// One node as this node sees it.

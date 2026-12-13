@@ -85,7 +85,10 @@ pub fn need_for(method: &Method, path: &str) -> Need {
     ) {
         return Need::Admin;
     }
-    if matches!(first, "jobs" | "stats") {
+    if first == "alerts" && method != Method::GET && api.starts_with("alerts/rules") {
+        return Need::Admin;
+    }
+    if matches!(first, "jobs" | "stats" | "alerts") {
         // Endpoints only the web UI uses: a sign-in in every access mode,
         // like the UI itself. The jobs handlers check the rest.
         return Need::SignedIn;
@@ -162,6 +165,9 @@ pub fn audit_action(method: &Method, path: &str) -> Option<(String, String)> {
         ["compression", ..] => Some(("compression.update".into(), String::new())),
         ["queries", id] => Some(("query.kill".into(), id.to_string())),
         ["config", "restore"] => Some(("config.restore".into(), String::new())),
+        ["alerts", "rules"] => Some(("alert_rules.update".into(), String::new())),
+        ["alerts", "rules", "reset"] => Some(("alert_rules.reset".into(), String::new())),
+        ["alerts", id, "acknowledge"] => Some(("alert.acknowledge".into(), id.to_string())),
         // Anything else that changes something (settings and future admin
         // endpoints) is recorded with its method and path.
         _ => Some((format!("{} /api/v1/{api}", method.as_str().to_lowercase()), String::new())),
@@ -651,6 +657,11 @@ mod tests {
         assert_eq!(need_for(&Method::POST, "/api/v1/settings/reset"), Need::Admin);
         assert_eq!(need_for(&Method::GET, "/api/v1/stats"), Need::SignedIn);
         assert_eq!(need_for(&Method::GET, "/api/v1/jobs"), Need::SignedIn);
+        assert_eq!(need_for(&Method::GET, "/api/v1/alerts"), Need::SignedIn);
+        assert_eq!(need_for(&Method::POST, "/api/v1/alerts/x/acknowledge"), Need::SignedIn);
+        assert_eq!(need_for(&Method::GET, "/api/v1/alerts/rules"), Need::SignedIn);
+        assert_eq!(need_for(&Method::PUT, "/api/v1/alerts/rules"), Need::Admin);
+        assert_eq!(need_for(&Method::POST, "/api/v1/alerts/rules/reset"), Need::Admin);
         assert_eq!(need_for(&Method::POST, "/api/v1/jobs/import"), Need::SignedIn);
     }
 
@@ -675,6 +686,8 @@ mod tests {
         assert_eq!(a(Method::PUT, "/api/v1/assets/ab").as_deref(), Some("asset.update ab"));
         assert_eq!(a(Method::DELETE, "/api/v1/compression/rules/m").as_deref(), Some("compression.delete m"));
         assert_eq!(a(Method::POST, "/api/v1/compression/preview"), None);
+        assert_eq!(a(Method::POST, "/api/v1/alerts/a1/acknowledge").as_deref(), Some("alert.acknowledge a1"));
+        assert_eq!(a(Method::PUT, "/api/v1/alerts/rules").as_deref(), Some("alert_rules.update"));
     }
 
     #[test]

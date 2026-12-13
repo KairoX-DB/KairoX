@@ -15,6 +15,7 @@
 //! | `GET    /api/v1/health/status`         | JSON list of status lines                      |
 //! | `GET    /api/v1/stats`                 | load history for the UI ([`stats`]); sign-in   |
 //! | `GET    /api/v1/settings`              | server settings, admin only ([`settings`])     |
+//! | `/api/v1/alerts...`                    | in-app alerts ([`alerts`]); sign-in            |
 //! | `/api/v1/assets...`                    | ISA-95 asset hierarchy ([`assets`])            |
 //! | `/api/v1/compression...`               | deadband / swinging door rules ([`compression`]) |
 //! | `GET    /metrics`                      | Prometheus text format                         |
@@ -29,6 +30,7 @@
 //! `GET /api/v1/openapi.json`.
 
 pub mod accounts;
+pub mod alerts;
 pub mod annotations;
 pub mod assets;
 pub mod auth;
@@ -143,6 +145,8 @@ pub struct Api {
     compression_rules: tokio::sync::Mutex<Vec<kairox_ingest::compression::Rule>>,
     /// Asset changes on this node, one at a time.
     asset_lock: tokio::sync::Mutex<()>,
+    /// Alert rule evaluation ([`alerts`]).
+    alerts: alerts::Engine,
 }
 
 impl Api {
@@ -170,6 +174,7 @@ impl Api {
             compression_hold_ms: AtomicU64::new(limits.compression_hold.as_millis() as u64),
             compression_rules: Default::default(),
             asset_lock: Default::default(),
+            alerts: Default::default(),
         })
     }
 
@@ -223,6 +228,16 @@ impl Api {
                 Err(e)
             }
         }
+    }
+
+    /// The alert evaluator of this node.
+    pub fn alerts(&self) -> &alerts::Engine {
+        &self.alerts
+    }
+
+    /// The storage this node uses.
+    pub fn store(&self) -> &AppState {
+        &self.store
     }
 
     pub fn metrics(&self) -> &Metrics {
@@ -316,9 +331,12 @@ pub fn router(store: AppState) -> Router {
 pub fn router_with(api: Arc<Api>, opts: ApiOptions) -> Router {
     let auth_state = auth::AuthState::new(opts.security.clone(), opts.secure_cookie);
     let settings = api.settings.get().cloned();
-    let mut app = data_routes(api);
+    let mut app = data_routes(api.clone());
     if opts.admin {
-        app = app.merge(auth::routes(auth_state.clone())).merge(accounts::routes(auth_state.clone()));
+        app = app
+            .merge(auth::routes(auth_state.clone()))
+            .merge(accounts::routes(auth_state.clone()))
+            .merge(alerts::routes(api));
         if let Some(s) = settings {
             app = app.merge(settings::routes(s));
         }

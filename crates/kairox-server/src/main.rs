@@ -386,6 +386,10 @@ async fn main() -> ExitCode {
     wire_live_settings(&api, &settings);
     api.set_settings(Arc::new(settings));
     kairox_api::stats::spawn_sampler(api.clone(), cfg.node.data_dir.clone());
+    // Alert rules are evaluated on one node: the coordinator lease holder.
+    if coordinates {
+        kairox_api::alerts::spawn(api.clone(), leader.clone());
+    }
     kairox_api::compression::spawn(api.clone());
     if let Some(dir) = &cfg.http.ui_dir {
         tracing::info!(ui_dir = %dir.display(), "serving the web ui");

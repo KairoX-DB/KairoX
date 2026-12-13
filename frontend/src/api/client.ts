@@ -128,6 +128,11 @@ export type CompressionStats = Schemas['CompressionStats']
 export type CompressionPreview = Schemas['CompressionPreview']
 export type CompressionPreviewResult = Schemas['CompressionPreviewResult']
 export type NewAnnotation = Schemas['NewAnnotation']
+export type Alert = Schemas['Alert']
+export type AlertRule = Schemas['AlertRule']
+export type AlertList = Schemas['AlertList']
+export type AlertRules = Schemas['AlertRules']
+export type AlertReading = Schemas['Reading']
 
 /** GET /api/v1/stats: host resources and load history (see crates/kairox-api/src/stats.rs). */
 export interface StatsSample {
@@ -326,6 +331,14 @@ export const api = {
   deleteCompressionRule: (metric: string) =>
     request<void>(`/api/v1/compression/rules/${encodeURIComponent(metric)}`, { method: 'DELETE' }),
   compressionStats: () => request<CompressionStats>('/api/v1/compression/stats'),
+  alerts: (state: 'active' | 'history' | 'all' = 'active', limit = 200) =>
+    request<AlertList>(`/api/v1/alerts?state=${state}&limit=${limit}`),
+  acknowledgeAlert: (id: string, note: string) =>
+    request<Alert>(`/api/v1/alerts/${encodeURIComponent(id)}/acknowledge`, post({ note })),
+  alertRules: () => request<AlertRules>('/api/v1/alerts/rules'),
+  putAlertRules: (rules: AlertRule[]) =>
+    request<AlertRules>('/api/v1/alerts/rules', { method: 'PUT', body: JSON.stringify({ rules }) }),
+  resetAlertRules: () => request<AlertRules>('/api/v1/alerts/rules/reset', post({})),
   compressionPreview: (p: CompressionPreview) =>
     request<CompressionPreviewResult>('/api/v1/compression/preview', post(p)),
 }
