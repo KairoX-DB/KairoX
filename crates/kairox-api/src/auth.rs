@@ -230,6 +230,69 @@ impl Access {
     pub fn unrestricted(&self, perm: Permission) -> bool {
         self.security.unrestricted(&self.principal, perm)
     }
+
+    /// 401 or 403 naming the first series (metric and tags) `perm` is
+    /// refused on: rules with tag conditions allow only some series.
+    pub fn check_series<'a>(
+        &self,
+        series: impl IntoIterator<Item = (&'a str, &'a kairox_core::Tags)>,
+        perm: Permission,
+    ) -> Result<(), Response> {
+        self.security.check_series(&self.principal, series, perm).map_err(auth_error)
+    }
+
+    /// Some of the caller's rules have tag conditions: reads, writes and
+    /// deletes must go through [`Access::store`].
+    pub fn by_series(&self) -> bool {
+        self.security.has_tag_conditions(&self.principal)
+    }
+
+    /// `inner` as the caller may see it: limited to the series its rules
+    /// allow when they have tag conditions, else `inner` itself.
+    pub fn store(&self, inner: &crate::AppState) -> crate::AppState {
+        if self.by_series() { self.scoped(inner) } else { inner.clone() }
+    }
+
+    /// `inner` limited to the series the caller may use, always (listings
+    /// of tag names and values, which span every metric).
+    pub fn scoped(&self, inner: &crate::AppState) -> crate::AppState {
+        let acl = Arc::new(SeriesAccess { security: self.security.clone(), principal: self.principal.clone() });
+        Arc::new(kairox_storage::scope::ScopedStore::new(inner.clone(), acl))
+    }
+}
+
+/// A caller's rules as the storage layer applies them.
+struct SeriesAccess {
+    security: Arc<Security>,
+    principal: Principal,
+}
+
+impl kairox_storage::scope::SeriesAcl for SeriesAccess {
+    fn scope(&self, metric: &str, write: bool) -> kairox_auth::SeriesScope {
+        let perm = if write { Permission::Write } else { Permission::Read };
+        self.security.series_scope(&self.principal, metric, perm)
+    }
+}
+
+/// [`Access::check_series`] when the auth layer is present.
+pub fn check_series<'a>(
+    access: &Option<axum::Extension<Access>>,
+    series: impl IntoIterator<Item = (&'a str, &'a kairox_core::Tags)>,
+    perm: Permission,
+) -> Result<(), Response> {
+    match access {
+        Some(a) => a.check_series(series, perm),
+        None => Ok(()),
+    }
+}
+
+/// The store a handler reads and deletes through: [`Access::store`] when
+/// the auth layer is present.
+pub fn store_for(access: &Option<axum::Extension<Access>>, inner: &crate::AppState) -> crate::AppState {
+    match access {
+        Some(a) => a.store(inner),
+        None => inner.clone(),
+    }
 }
 
 /// [`Access::check`] when the auth layer is present.
@@ -528,8 +591,9 @@ struct CreateKeyBody {
     /// Metric patterns the key is limited to; empty or absent: every metric.
     #[serde(default)]
     metrics: Vec<String>,
-    /// Pattern and permission pairs (`metric1` read, `metric2` write);
-    /// replaces `permission` and `metrics`.
+    /// Pattern and permission pairs (`metric1` read, `metric2` write),
+    /// each optionally limited to tag values; replaces `permission` and
+    /// `metrics`.
     #[serde(default)]
     rules: Vec<KeyRule>,
 }
@@ -549,18 +613,24 @@ async fn create_key(State(st): State<AuthState>, body: Bytes) -> Response {
         };
         let metrics: Vec<String> = b.metrics.iter().map(|m| m.trim().to_string()).filter(|m| !m.is_empty()).collect();
         if metrics.is_empty() {
-            vec![KeyRule { pattern: "*".into(), permission }]
+            vec![KeyRule::new("*", permission)]
         } else {
-            metrics.into_iter().map(|pattern| KeyRule { pattern, permission }).collect()
+            metrics.into_iter().map(|pattern| KeyRule::new(pattern, permission)).collect()
         }
     } else {
         b.rules
             .into_iter()
-            .map(|r| KeyRule { pattern: r.pattern.trim().to_string(), permission: r.permission })
+            .map(|r| KeyRule { pattern: r.pattern.trim().to_string(), permission: r.permission, tags: r.tags })
             .collect()
     };
+    for r in &mut rules {
+        match kairox_auth::acl::check_tags(&r.tags) {
+            Ok(t) => r.tags = t,
+            Err(e) => return bad_request(e),
+        }
+    }
     let mut seen = std::collections::HashSet::new();
-    rules.retain(|r| seen.insert((r.pattern.clone(), r.permission)));
+    rules.retain(|r| seen.insert((r.pattern.clone(), r.permission, r.tags.clone())));
     if rules.len() > 100 {
         return bad_request("a key may have at most 100 rules".into());
     }

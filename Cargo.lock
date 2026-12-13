@@ -1649,6 +1649,7 @@ dependencies = [
  "async-trait",
  "base64 0.22.1",
  "kairox-core",
+ "kairox-storage",
  "serde",
  "serde_json",
  "sha2",
@@ -1870,6 +1871,7 @@ name = "kairox-storage"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "futures",
  "kairox-core",
  "kairox-wal",
  "serde",

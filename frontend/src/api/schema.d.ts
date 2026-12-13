@@ -1217,10 +1217,28 @@ export interface components {
         AccessCheck: {
             subject: components["schemas"]["CheckSubject"];
             metric: string;
+            /**
+             * @description The tags of one series (`{"site": "plant1"}`), to check that series;
+             *     left out: what the subject may do with the metric at all.
+             */
+            tags?: {
+                [key: string]: string;
+            } | null;
         };
         AccessCheckResult: {
+            /** @description Without `tags`: some or all series may be read. */
             read: boolean;
             write: boolean;
+            /**
+             * @description Reading is limited to the series meeting one of these tag conditions;
+             *     `null` when every series (or none) may be read.
+             */
+            read_tags?: {
+                [key: string]: string[];
+            }[] | null;
+            write_tags?: {
+                [key: string]: string[];
+            }[] | null;
             /** @description Why, in plain words. */
             reason: string;
         };
@@ -1237,6 +1255,14 @@ export interface components {
             /** @description Exact name, `prefix.*` or a glob with `*`. */
             pattern: string;
             permission: components["schemas"]["Permission"];
+            /**
+             * @description Only series with these tag values: for every tag listed, a series
+             *     must carry one of its values (`{"site": ["plant1"]}`). Empty or left
+             *     out: every series of the matching metrics.
+             */
+            tags?: {
+                [key: string]: string[];
+            };
             /**
              * Format: int64
              * @description Milliseconds since the epoch.
@@ -1885,6 +1911,14 @@ export interface components {
         KeyRule: {
             pattern: string;
             permission: components["schemas"]["Permission"];
+            /**
+             * @description Only series with these tag values: for every tag listed, a series
+             *     must carry one of its values (`{"site": ["plant1"]}`). Empty or left
+             *     out: every series of the matching metrics.
+             */
+            tags?: {
+                [key: string]: string[];
+            };
         };
         KeyspaceReplication: {
             name: string;
@@ -2153,6 +2187,14 @@ export interface components {
             subject: components["schemas"]["Subject"];
             pattern: string;
             permission: components["schemas"]["Permission"];
+            /**
+             * @description Only series with these tag values: for every tag listed, a series
+             *     must carry one of its values (`{"site": ["plant1"]}`). Empty or left
+             *     out: every series of the matching metrics.
+             */
+            tags?: {
+                [key: string]: string[];
+            };
         };
         NewSchedule: {
             name: string;

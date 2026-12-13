@@ -3888,6 +3888,19 @@
           },
           "metric": {
             "type": "string"
+          },
+          "tags": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "The tags of one series (`{\"site\": \"plant1\"}`), to check that series;\nleft out: what the subject may do with the metric at all.",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
           }
         }
       },
@@ -3900,10 +3913,48 @@
         ],
         "properties": {
           "read": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Without `tags`: some or all series may be read."
           },
           "write": {
             "type": "boolean"
+          },
+          "read_tags": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "propertyNames": {
+                "type": "string"
+              }
+            },
+            "description": "Reading is limited to the series meeting one of these tag conditions;\n`null` when every series (or none) may be read."
+          },
+          "write_tags": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "propertyNames": {
+                "type": "string"
+              }
+            }
           },
           "reason": {
             "type": "string",
@@ -3942,6 +3993,19 @@
           },
           "permission": {
             "$ref": "#/components/schemas/Permission"
+          },
+          "tags": {
+            "type": "object",
+            "description": "Only series with these tag values: for every tag listed, a series\nmust carry one of its values (`{\"site\": [\"plant1\"]}`). Empty or left\nout: every series of the matching metrics.",
+            "additionalProperties": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "propertyNames": {
+              "type": "string"
+            }
           },
           "created": {
             "type": "integer",
@@ -5704,6 +5768,19 @@
           },
           "permission": {
             "$ref": "#/components/schemas/Permission"
+          },
+          "tags": {
+            "type": "object",
+            "description": "Only series with these tag values: for every tag listed, a series\nmust carry one of its values (`{\"site\": [\"plant1\"]}`). Empty or left\nout: every series of the matching metrics.",
+            "additionalProperties": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "propertyNames": {
+              "type": "string"
+            }
           }
         }
       },
@@ -6452,6 +6529,19 @@
           },
           "permission": {
             "$ref": "#/components/schemas/Permission"
+          },
+          "tags": {
+            "type": "object",
+            "description": "Only series with these tag values: for every tag listed, a series\nmust carry one of its values (`{\"site\": [\"plant1\"]}`). Empty or left\nout: every series of the matching metrics.",
+            "additionalProperties": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "propertyNames": {
+              "type": "string"
+            }
           }
         }
       },

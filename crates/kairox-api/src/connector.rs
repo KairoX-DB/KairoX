@@ -364,7 +364,7 @@ impl ConnectorService {
         // metrics may write only those.
         let refused = batches.iter().find_map(|b| kairox_query::corrections::check_name(&b.name).err()).or_else(|| {
             self.security
-                .check_metrics(principal, batches.iter().map(|b| b.name.as_str()), Permission::Write)
+                .check_series(principal, batches.iter().map(|b| (b.name.as_str(), &b.tags)), Permission::Write)
                 .err()
                 .map(|e| match e {
                     AuthError::Unauthenticated(m) | AuthError::Forbidden(m) => m,

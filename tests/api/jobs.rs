@@ -361,3 +361,56 @@ async fn encrypted_export_in_object_storage() {
     assert_eq!(s, 204);
     assert!(!bucket.join(&id).join(&name).exists());
 }
+
+#[tokio::test]
+async fn exports_stay_inside_tag_conditions() {
+    let n = node(AccessMode::Authenticated).await;
+    n.security.setup(&n.security.setup_token().unwrap(), PASSWORD).await.unwrap();
+    let admin = basic("admin", PASSWORD);
+    let body = json!([
+        {"name": "plant.temp", "tags": {"site": "p1"}, "datapoints": [[1000, 1]]},
+        {"name": "plant.temp", "tags": {"site": "p2"}, "datapoints": [[1000, 2]]},
+        {"name": "plant.flow", "tags": {"site": "p1"}, "datapoints": [[1000, 3]]}
+    ]);
+    assert_eq!(send_full(&n.app, req("POST", "/api/v1/datapoints", Some(&admin), Some(body))).await.0, 204);
+    let key = |tags: Value| json!({"name": "k", "rules": [{"pattern": "plant.*", "permission": "read", "tags": tags}]});
+    let (_, _, k) =
+        send_full(&n.app, req("POST", "/api/v1/apikeys", Some(&admin), Some(key(json!({"site": ["p1"]}))))).await;
+    let p1 = format!("Bearer {}", k["secret"].as_str().unwrap());
+
+    // One condition: the export is narrowed to it.
+    let spec = json!({"type": "export", "metrics": ["plant.temp", "plant.flow"], "start": 0, "end": 10_000, "format": "jsonl", "compression": "none"});
+    let (s, _, job) = send_full(&n.app, req("POST", "/api/v1/jobs", Some(&p1), Some(spec))).await;
+    assert_eq!(s, 202, "{job}");
+    assert_eq!(job["spec"]["tags"], json!({"site": ["p1"]}));
+    let job = wait_done(&n.app, job["id"].as_str().unwrap(), Some(&p1)).await;
+    assert_eq!(job["progress"]["points"], 2, "{job}");
+    // Asking for another site is refused.
+    let spec =
+        json!({"type": "export", "metrics": ["plant.temp"], "tags": {"site": ["p2"]}, "start": 0, "end": 10_000});
+    let (s, _, e) = send_full(&n.app, req("POST", "/api/v1/jobs", Some(&p1), Some(spec))).await;
+    assert_eq!(s, 403, "{e}");
+
+    // Two conditions: the export must pick one.
+    let (_, _, k) = send_full(
+        &n.app,
+        req(
+            "POST",
+            "/api/v1/apikeys",
+            Some(&admin),
+            Some(json!({"name": "k2", "rules": [
+                {"pattern": "plant.*", "permission": "read", "tags": {"site": ["p1"]}},
+                {"pattern": "plant.*", "permission": "read", "tags": {"site": ["p2"], "line": ["a"]}}
+            ]})),
+        ),
+    )
+    .await;
+    let two = format!("Bearer {}", k["secret"].as_str().unwrap());
+    let spec = json!({"type": "export", "metrics": ["plant.temp"], "start": 0, "end": 10_000});
+    let (s, _, e) = send_full(&n.app, req("POST", "/api/v1/jobs", Some(&two), Some(spec))).await;
+    assert_eq!(s, 403, "{e}");
+    assert!(e["errors"][0].as_str().unwrap().contains("site=p1 or"), "{e}");
+    let spec =
+        json!({"type": "export", "metrics": ["plant.temp"], "tags": {"site": ["p1"]}, "start": 0, "end": 10_000});
+    assert_eq!(send_full(&n.app, req("POST", "/api/v1/jobs", Some(&two), Some(spec))).await.0, 202);
+}

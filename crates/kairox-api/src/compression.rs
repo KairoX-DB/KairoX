@@ -258,7 +258,8 @@ pub async fn preview(State(api): State<Ctx>, access: AccessExt, body: Bytes) -> 
         Ok(s) => s,
         Err(r) => return r,
     };
-    let found = match api.store.scan(&p.metric, p.start_absolute, end, &filter).await {
+    let store = auth::store_for(&access, &api.store);
+    let found = match store.scan(&p.metric, p.start_absolute, end, &filter).await {
         Ok(f) => f,
         Err(e) => return storage_error(e),
     };

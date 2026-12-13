@@ -13,9 +13,9 @@
 //! | `PUT    /api/v1/groups/{name}` | `{description}`                                         |
 //! | `DELETE /api/v1/groups/{name}` | also deletes its rules and memberships                  |
 //! | `GET    /api/v1/acl`           | `{rules: [...]}`                                        |
-//! | `POST   /api/v1/acl`           | `{subject: {kind, name}, pattern, permission}`          |
+//! | `POST   /api/v1/acl`           | `{subject: {kind, name}, pattern, permission, tags?}`   |
 //! | `DELETE /api/v1/acl/{id}`      |                                                         |
-//! | `POST   /api/v1/acl/check`     | `{subject: {kind: user/api_key/anonymous, name}, metric}` -> `{read, write, reason}` |
+//! | `POST   /api/v1/acl/check`     | `{subject: {kind: user/api_key/anonymous, name}, metric, tags?}` -> `{read, write, read_tags, write_tags, reason}` |
 //! | `GET    /api/v1/audit`         | `?from=&to=&limit=&actor=&action=&outcome=` newest first |
 
 use crate::auth::{AuthState, bad_request, internal, noted, parse};
@@ -27,7 +27,10 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{delete, get, post},
 };
-use kairox_auth::{AuditQuery, ManageError, NewUser, Outcome, Permission, Principal, Subject, UserUpdate};
+use kairox_auth::acl::tags_text;
+use kairox_auth::{
+    AclRule, AuditQuery, ManageError, NewUser, Outcome, Permission, Principal, Subject, TagConditions, UserUpdate,
+};
 use serde::Deserialize;
 use serde_json::json;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -171,10 +174,14 @@ struct RuleBody {
     subject: Subject,
     pattern: String,
     permission: Permission,
+    /// Only series with these tag values; absent or empty: every series.
+    #[serde(default)]
+    tags: TagConditions,
 }
 
-fn rule_text(subject: &Subject, pattern: &str, p: Permission) -> String {
-    format!("{subject} may {} '{pattern}'", perm_text(p))
+fn rule_text(r: &AclRule) -> String {
+    let cond = if r.tags.is_empty() { String::new() } else { format!(" ({})", tags_text(&r.tags)) };
+    format!("{} may {} '{}'{cond}", r.subject, perm_text(r.permission), r.pattern)
 }
 
 fn perm_text(p: Permission) -> &'static str {
@@ -190,9 +197,9 @@ async fn create_rule(State(st): State<AuthState>, body: Bytes) -> Response {
         Ok(b) => b,
         Err(r) => return r,
     };
-    match st.security.create_rule(b.subject, &b.pattern, b.permission).await {
+    match st.security.create_rule_with_tags(b.subject, &b.pattern, b.permission, b.tags).await {
         Ok(r) => {
-            let detail = rule_text(&r.subject, &r.pattern, r.permission);
+            let detail = rule_text(&r);
             noted((StatusCode::CREATED, Json(&r)).into_response(), Some(r.id.clone()), detail)
         }
         Err(e) => manage_error(e),
@@ -201,7 +208,7 @@ async fn create_rule(State(st): State<AuthState>, body: Bytes) -> Response {
 
 async fn delete_rule(State(st): State<AuthState>, Path(id): Path<String>) -> Response {
     match st.security.delete_rule(&id).await {
-        Ok(r) => noted(StatusCode::NO_CONTENT.into_response(), None, rule_text(&r.subject, &r.pattern, r.permission)),
+        Ok(r) => noted(StatusCode::NO_CONTENT.into_response(), None, rule_text(&r)),
         Err(e) => manage_error(e),
     }
 }
@@ -218,6 +225,9 @@ enum CheckSubject {
 struct CheckBody {
     subject: CheckSubject,
     metric: String,
+    /// The tags of one series, to check that series; absent: the metric.
+    #[serde(default)]
+    tags: Option<kairox_core::Tags>,
 }
 
 /// What a user, key or anonymous client may do with one metric, and why.
@@ -238,14 +248,16 @@ async fn check(State(st): State<AuthState>, body: Bytes) -> Response {
     if metric.is_empty() {
         return bad_request("name a metric".into());
     }
-    let (read, write, mut reason) = st.security.explain(&p, metric);
+    let tags = b.tags.filter(|t| !t.is_empty());
+    let mut e = st.security.explain(&p, metric, tags.as_ref());
     if let CheckSubject::User(n) = &b.subject
         && st.security.get_user(n).is_some_and(|u| u.disabled)
     {
-        reason = format!("the user is disabled and cannot sign in; if enabled: {reason}");
-        return Json(json!({ "read": false, "write": false, "reason": reason })).into_response();
+        e.reason = format!("the user is disabled and cannot sign in; if enabled: {}", e.reason);
+        e.read = false;
+        e.write = false;
     }
-    Json(json!({ "read": read, "write": write, "reason": reason })).into_response()
+    Json(e).into_response()
 }
 
 #[derive(Deserialize)]

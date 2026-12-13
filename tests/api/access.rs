@@ -234,3 +234,106 @@ async fn failed_logins_are_audited() {
     assert_eq!((ev[1]["outcome"].clone(), ev[1]["actor"].clone()), (json!("denied"), json!("anonymous")));
     assert_eq!(ev[1]["target"], "admin");
 }
+
+fn site_points(metric: &str, site: &str, v: i64) -> Value {
+    json!([{"name": metric, "tags": {"site": site, "line": "a"}, "datapoints": [[1000, v]]}])
+}
+
+#[tokio::test]
+async fn rules_with_tag_conditions_limit_series() {
+    let t = T::new(AccessMode::Authenticated).await;
+    for (m, site, v) in [("temp", "plant1", 1), ("temp", "plant2", 2), ("speed", "plant2", 3), ("secret", "plant1", 4)]
+    {
+        assert_eq!(t.admin("POST", "/api/v1/datapoints", Some(site_points(m, site, v))).await.0, 204);
+    }
+    let body = json!({"name": "ann", "password": USER_PW});
+    assert_eq!(t.admin("POST", "/api/v1/users", Some(body)).await.0, 201);
+    let bad =
+        json!({"subject": {"kind": "user", "name": "ann"}, "pattern": "*", "permission": "read", "tags": {"site": []}});
+    assert_eq!(t.admin("POST", "/api/v1/acl", Some(bad)).await.0, 400, "a tag needs a value");
+    let rule = json!({"subject": {"kind": "user", "name": "ann"}, "pattern": "temp", "permission": "read_write",
+        "tags": {"site": ["plant1"]}});
+    let (s, r) = t.admin("POST", "/api/v1/acl", Some(rule)).await;
+    assert_eq!(s, 201, "{r}");
+    assert_eq!(r["tags"], json!({"site": ["plant1"]}));
+    let rule = json!({"subject": {"kind": "user", "name": "ann"}, "pattern": "speed", "permission": "read",
+        "tags": {"site": ["plant1"]}});
+    assert_eq!(t.admin("POST", "/api/v1/acl", Some(rule)).await.0, 201);
+    let ann = basic("ann", USER_PW);
+
+    // The admin fills the query cache with every series first.
+    let cached = json!({"start_absolute": 0, "cache_time": 60, "metrics": [{"name": "temp"}]});
+    let (_, q) = t.admin("POST", "/api/v1/datapoints/query", Some(cached.clone())).await;
+    assert_eq!(q["queries"][0]["sample_size"], 2);
+    // Ann sees only plant1, cache or not, and whatever she filters on.
+    let (s, q) = t.call("POST", "/api/v1/datapoints/query", Some(&ann), Some(cached)).await;
+    assert_eq!(s, 200, "{q}");
+    assert_eq!(q["queries"][0]["sample_size"], 1);
+    assert_eq!(q["queries"][0]["results"][0]["tags"]["site"], json!(["plant1"]));
+    let q2 = json!({"start_absolute": 0, "metrics": [{"name": "temp", "tags": {"site": "plant2"}}]});
+    let (_, q) = t.call("POST", "/api/v1/datapoints/query", Some(&ann), Some(q2)).await;
+    assert_eq!(q["queries"][0]["sample_size"], 0);
+    let grouped =
+        json!({"start_absolute": 0, "metrics": [{"name": "temp", "group_by": [{"name": "tag", "tags": ["site"]}]}]});
+    let (_, q) = t.call("POST", "/api/v1/datapoints/query", Some(&ann), Some(grouped)).await;
+    assert_eq!(q["queries"][0]["results"].as_array().unwrap().len(), 1);
+    let (_, q) = t.call("POST", "/api/v1/datapoints/query/tags", Some(&ann), Some(query("temp"))).await;
+    assert_eq!(q["queries"][0]["results"][0]["tags"]["site"], json!(["plant1"]));
+    assert_eq!(t.call("POST", "/api/v1/datapoints/query", Some(&ann), Some(query("secret"))).await.0, 403);
+
+    // Listings: speed has no plant1 series, secret is not granted.
+    let (_, names) = t.call("GET", "/api/v1/metricnames", Some(&ann), None).await;
+    assert_eq!(names["results"], json!(["temp"]));
+    let (_, vals) = t.call("GET", "/api/v1/tagvalues", Some(&ann), None).await;
+    assert_eq!(vals["results"], json!(["a", "plant1"]));
+    let (_, keys) = t.call("GET", "/api/v1/tagnames", Some(&ann), None).await;
+    assert_eq!(keys["results"], json!(["line", "site"]));
+    let (_, vals) = t.admin("GET", "/api/v1/tagvalues", None).await;
+    assert_eq!(vals["results"], json!(["a", "plant1", "plant2"]));
+
+    // Writes: points outside the allowed tags are refused, the whole batch.
+    assert_eq!(t.call("POST", "/api/v1/datapoints", Some(&ann), Some(site_points("temp", "plant1", 5))).await.0, 204);
+    let (s, e) = t.call("POST", "/api/v1/datapoints", Some(&ann), Some(site_points("temp", "plant2", 5))).await;
+    assert_eq!(s, 403);
+    assert!(e["errors"][0].as_str().unwrap().contains("site=plant2"), "{e}");
+    let untagged = json!([{"name": "temp", "tags": {"line": "a"}, "datapoints": [[1000, 1]]}]);
+    assert_eq!(t.call("POST", "/api/v1/datapoints", Some(&ann), Some(untagged)).await.0, 403);
+    assert_eq!(
+        t.call("POST", "/api/v1/datapoints", Some(&ann), Some(site_points("speed", "plant1", 5))).await.0,
+        403,
+        "read only"
+    );
+
+    // Deletes touch only the allowed series; a whole metric cannot go.
+    assert_eq!(t.call("DELETE", "/api/v1/metric/temp", Some(&ann), None).await.0, 403);
+    assert_eq!(t.call("POST", "/api/v1/datapoints/delete", Some(&ann), Some(query("temp"))).await.0, 204);
+    let (_, q) = t.admin("POST", "/api/v1/datapoints/query", Some(query("temp"))).await;
+    assert_eq!(q["queries"][0]["sample_size"], 1);
+    assert_eq!(q["queries"][0]["results"][0]["tags"]["site"], json!(["plant2"]), "plant2 kept");
+
+    // The check tool explains the metric and single series.
+    let check = |tags: Value| json!({"subject": {"kind": "user", "name": "ann"}, "metric": "temp", "tags": tags});
+    let (_, c) = t.admin("POST", "/api/v1/acl/check", Some(check(Value::Null))).await;
+    assert_eq!((c["read"].as_bool(), c["write"].as_bool()), (Some(true), Some(true)), "{c}");
+    assert_eq!(c["read_tags"], json!([{"site": ["plant1"]}]));
+    assert!(c["reason"].as_str().unwrap().contains("site=plant1"), "{c}");
+    let (_, c) = t.admin("POST", "/api/v1/acl/check", Some(check(json!({"site": "plant2"})))).await;
+    assert_eq!((c["read"].as_bool(), c["write"].as_bool()), (Some(false), Some(false)), "{c}");
+    let (_, c) = t.admin("POST", "/api/v1/acl/check", Some(check(json!({"site": "plant1", "line": "b"})))).await;
+    assert_eq!(c["write"], true, "{c}");
+
+    // A key limited by tags writes only its own site.
+    let key = json!({"name": "plant1 collector", "rules": [{"pattern": "temp", "permission": "write", "tags": {"site": ["plant1"]}}]});
+    let (s, k) = t.admin("POST", "/api/v1/apikeys", Some(key)).await;
+    assert_eq!(s, 201, "{k}");
+    assert_eq!(k["key"]["rules"][0]["tags"], json!({"site": ["plant1"]}));
+    let bearer = format!("Bearer {}", k["secret"].as_str().unwrap());
+    assert_eq!(
+        t.call("POST", "/api/v1/datapoints", Some(&bearer), Some(site_points("temp", "plant1", 6))).await.0,
+        204
+    );
+    assert_eq!(
+        t.call("POST", "/api/v1/datapoints", Some(&bearer), Some(site_points("temp", "plant2", 6))).await.0,
+        403
+    );
+}

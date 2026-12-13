@@ -250,8 +250,9 @@ export const api = {
   rules: () => request<{ rules: AclRule[] }>('/api/v1/acl').then((r) => r.rules),
   createRule: (r: NewRule) => request<AclRule>('/api/v1/acl', post(r)),
   deleteRule: (id: string) => request<void>(`/api/v1/acl/${encodeURIComponent(id)}`, { method: 'DELETE' }),
-  checkAccess: (subject: CheckSubject, metric: string) =>
-    request<AccessCheckResult>('/api/v1/acl/check', post({ subject, metric })),
+  /** `tags`: one series of the metric; leave out to check the metric. */
+  checkAccess: (subject: CheckSubject, metric: string, tags?: Record<string, string>) =>
+    request<AccessCheckResult>('/api/v1/acl/check', post({ subject, metric, tags })),
   audit: (f: AuditFilter) => {
     const q = new URLSearchParams()
     for (const [k, v] of Object.entries(f)) if (v !== undefined && v !== '') q.set(k, String(v))

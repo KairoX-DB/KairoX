@@ -452,8 +452,9 @@ async fn write(State(api): State<Ctx>, access: AccessExt, body: Bytes) -> Respon
         m.write_rejected.fetch_add(1, Relaxed);
         return errors(StatusCode::BAD_REQUEST, vec![e]);
     }
-    // The whole batch is refused if any metric in it is (nothing is half written).
-    if let Err(r) = auth::check_access(&access, batches.iter().map(|b| b.name.as_str()), Permission::Write) {
+    // The whole batch is refused if any series in it is (nothing is half
+    // written); rules with tag conditions allow only some series.
+    if let Err(r) = auth::check_series(&access, batches.iter().map(|b| (b.name.as_str(), &b.tags)), Permission::Write) {
         m.write_rejected.fetch_add(1, Relaxed);
         return r;
     }
@@ -592,7 +593,12 @@ async fn query(
         return errors(StatusCode::FORBIDDEN, vec!["save_as needs write access".into()]);
     }
     let info = QueryInfo::new("query", &req, caller);
-    match run_query(&api, info, kairox_query::execute_with(api.store.as_ref(), req, now_ms(), api.env())).await {
+    // A caller limited to some series reads through its rules, past the
+    // query cache (which holds what other callers read).
+    let by_series = access.as_ref().is_some_and(|a| a.by_series());
+    let store = auth::store_for(&access, &api.store);
+    let env = if by_series { kairox_query::QueryEnv::default() } else { api.env() };
+    match run_query(&api, info, kairox_query::execute_with(store.as_ref(), req, now_ms(), env)).await {
         Ok(v) => Json(v).into_response(),
         Err(r) => r,
     }
@@ -607,7 +613,8 @@ async fn query_tags(State(api): State<Ctx>, caller: Caller, access: AccessExt, b
         return r;
     }
     let info = QueryInfo::new("query_tags", &req, caller);
-    match run_query(&api, info, kairox_query::query_tags(api.store.as_ref(), req, now_ms())).await {
+    let store = auth::store_for(&access, &api.store);
+    match run_query(&api, info, kairox_query::query_tags(store.as_ref(), req, now_ms())).await {
         Ok(v) => Json(v).into_response(),
         Err(r) => r,
     }
@@ -627,7 +634,9 @@ async fn delete_points(State(api): State<Ctx>, caller: Caller, access: AccessExt
     }
     let names: Vec<String> = req.metrics.iter().map(|m| m.name.clone()).collect();
     let info = QueryInfo::new("delete", &req, caller);
-    match run_query(&api, info, kairox_query::delete_with(api.store.as_ref(), req, now_ms(), api.env())).await {
+    // Rules with tag conditions: only the series they allow are deleted.
+    let store = auth::store_for(&access, &api.store);
+    match run_query(&api, info, kairox_query::delete_with(store.as_ref(), req, now_ms(), api.env())).await {
         Ok(()) => auth::noted(StatusCode::NO_CONTENT.into_response(), Some(names.join(", ")), ""),
         Err(r) => r,
     }
@@ -636,6 +645,16 @@ async fn delete_points(State(api): State<Ctx>, caller: Caller, access: AccessExt
 async fn delete_metric(State(api): State<Ctx>, access: AccessExt, Path(name): Path<String>) -> Response {
     if let Err(r) = auth::check_access(&access, [name.as_str()], Permission::Write) {
         return r;
+    }
+    if let Some(a) = &access
+        && !a.security.series_scope(&a.principal, &name, Permission::Write).is_all()
+    {
+        return errors(
+            StatusCode::FORBIDDEN,
+            vec![format!(
+                "your rules allow only some series of '{name}': delete those with POST /api/v1/datapoints/delete and tags"
+            )],
+        );
     }
     match api.store.delete_metric(&name).await {
         Ok(()) => {
@@ -654,7 +673,10 @@ fn results(r: kairox_core::Result<Vec<String>>) -> Response {
 }
 
 async fn metric_names(State(api): State<Ctx>, access: AccessExt, Query(q): Query<HashMap<String, String>>) -> Response {
-    let r = api.store.metric_names().await.map(|mut names| {
+    // With tag conditions, a metric is listed only if the caller may see
+    // one of its series.
+    let store = auth::store_for(&access, &api.store);
+    let r = store.metric_names().await.map(|mut names| {
         match q.get("prefix") {
             Some(prefix) => names.retain(|n| n.starts_with(prefix.as_str())),
             // KairoX's own metrics (correction history) only when asked for.
@@ -715,12 +737,21 @@ async fn meta_delete(State(api): State<Ctx>, Path((service, key, name)): Path<(S
     }
 }
 
-async fn tag_names(State(api): State<Ctx>) -> Response {
-    results(api.store.tag_names().await)
+/// The store tag listings read: a caller who may not read every series
+/// sees only the tags of the series it may read.
+fn listing_store(api: &Api, access: &AccessExt) -> AppState {
+    match access {
+        Some(a) if !a.unrestricted(Permission::Read) => a.scoped(&api.store),
+        _ => api.store.clone(),
+    }
 }
 
-async fn tag_values(State(api): State<Ctx>) -> Response {
-    results(api.store.tag_values().await)
+async fn tag_names(State(api): State<Ctx>, access: AccessExt) -> Response {
+    results(listing_store(&api, &access).tag_names().await)
+}
+
+async fn tag_values(State(api): State<Ctx>, access: AccessExt) -> Response {
+    results(listing_store(&api, &access).tag_values().await)
 }
 
 async fn openapi_json() -> impl IntoResponse {

@@ -343,6 +343,11 @@ pub enum Principal {
 pub struct KeyRule {
     pub pattern: String,
     pub permission: Permission,
+    /// Only series with these tag values: for every tag listed, a series
+    /// must carry one of its values (`{"site": ["plant1"]}`). Empty or left
+    /// out: every series of the matching metrics.
+    #[serde(default)]
+    pub tags: std::collections::BTreeMap<String, Vec<String>>,
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -484,6 +489,11 @@ pub struct AclRule {
     /// Exact name, `prefix.*` or a glob with `*`.
     pub pattern: String,
     pub permission: Permission,
+    /// Only series with these tag values: for every tag listed, a series
+    /// must carry one of its values (`{"site": ["plant1"]}`). Empty or left
+    /// out: every series of the matching metrics.
+    #[serde(default)]
+    pub tags: std::collections::BTreeMap<String, Vec<String>>,
     /// Milliseconds since the epoch.
     pub created: i64,
 }
@@ -493,6 +503,11 @@ pub struct NewRule {
     pub subject: Subject,
     pub pattern: String,
     pub permission: Permission,
+    /// Only series with these tag values: for every tag listed, a series
+    /// must carry one of its values (`{"site": ["plant1"]}`). Empty or left
+    /// out: every series of the matching metrics.
+    #[serde(default)]
+    pub tags: std::collections::BTreeMap<String, Vec<String>>,
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -521,12 +536,21 @@ pub enum CheckKind {
 pub struct AccessCheck {
     pub subject: CheckSubject,
     pub metric: String,
+    /// The tags of one series (`{"site": "plant1"}`), to check that series;
+    /// left out: what the subject may do with the metric at all.
+    #[serde(default)]
+    pub tags: Option<std::collections::BTreeMap<String, String>>,
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
 pub struct AccessCheckResult {
+    /// Without `tags`: some or all series may be read.
     pub read: bool,
     pub write: bool,
+    /// Reading is limited to the series meeting one of these tag conditions;
+    /// `null` when every series (or none) may be read.
+    pub read_tags: Option<Vec<std::collections::BTreeMap<String, Vec<String>>>>,
+    pub write_tags: Option<Vec<std::collections::BTreeMap<String, Vec<String>>>>,
     /// Why, in plain words.
     pub reason: String,
 }
