@@ -18,8 +18,11 @@ export function useAuth() {
     signedIn: p?.kind === 'admin' || p?.kind === 'user',
     /** Display name of whoever is signed in. */
     userName: p?.kind === 'admin' ? 'admin' : p?.kind === 'user' ? p.name : undefined,
-    /** Data pages need a login: authenticated mode and not logged in. */
-    needsLogin: status?.access_mode === 'authenticated' && p?.kind === 'anonymous',
+    /**
+     * Every page needs a sign-in, whatever the access mode: the mode only
+     * decides what anonymous API clients may do with data (KairosDB style).
+     */
+    needsLogin: status !== undefined && p?.kind !== 'admin' && p?.kind !== 'user',
     refresh: () => client.invalidateQueries(),
   }
 }

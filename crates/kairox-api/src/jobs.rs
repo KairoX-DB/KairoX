@@ -16,7 +16,9 @@
 //! | `POST   /api/v1/schedules/{id}/run`       | admin | start its job now                          |
 //! | `POST   /api/v1/config/restore`           | admin | `{file, passphrase, confirm}`; preview unless `confirm` is `RESTORE` |
 //!
-//! "Read" is checked by the middleware; the handlers add the rest: a job
+//! The middleware asks for a signed-in user or an API key in every access
+//! mode (the web UI needs a sign-in, so its endpoints do too); the
+//! handlers check read, write and admin and add the rest: a job
 //! belongs to whoever started it, and only an admin sees other people's.
 //!
 //! Passphrases (encrypted exports, encrypted imports, backups) travel in

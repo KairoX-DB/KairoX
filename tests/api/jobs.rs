@@ -75,6 +75,11 @@ async fn wait_done(app: &Router, id: &str, auth: Option<&str>) -> Value {
 #[tokio::test]
 async fn export_download_and_import() {
     let a = node(AccessMode::Passwordless).await;
+    a.security.setup(&a.security.setup_token().unwrap(), PASSWORD).await.unwrap();
+    let admin = basic("admin", PASSWORD);
+    // Data is open in passwordless mode, the UI's job endpoints are not.
+    let (s, _, _) = send_full(&a.app, req("GET", "/api/v1/jobs", None, None)).await;
+    assert_eq!(s, 401);
     let body = json!([
         {"name": "plant.temp", "tags": {"site": "p1"}, "datapoints": [[1000, 1.5], [2000, 2, "bad"]]},
         {"name": "plant.flow", "tags": {"site": "p2"}, "datapoints": [[1000, 7]]}
@@ -83,34 +88,37 @@ async fn export_download_and_import() {
     assert_eq!(s, 204);
 
     let spec = json!({"type": "export", "metrics": ["plant.*"], "start": 0, "end": 10_000, "format": "jsonl", "compression": "none"});
-    let (s, _, job) = send_full(&a.app, req("POST", "/api/v1/jobs", None, Some(spec))).await;
+    let (s, _, job) = send_full(&a.app, req("POST", "/api/v1/jobs", Some(&admin), Some(spec))).await;
     assert_eq!(s, 202, "{job}");
     let id = job["id"].as_str().unwrap().to_string();
-    let job = wait_done(&a.app, &id, None).await;
+    let job = wait_done(&a.app, &id, Some(&admin)).await;
     assert_eq!(job["status"], "succeeded", "{job}");
     assert_eq!(job["progress"]["points"], 3);
     assert!(job["expires"].as_i64().unwrap() > job["finished"].as_i64().unwrap());
 
-    let (s, _, list) = send_full(&a.app, req("GET", "/api/v1/jobs", None, None)).await;
+    let (s, _, list) = send_full(&a.app, req("GET", "/api/v1/jobs", Some(&admin), None)).await;
     assert_eq!(s, 200);
     assert_eq!(list["jobs"].as_array().unwrap().len(), 1);
 
-    let (s, h, file) = raw(&a.app, req("GET", &format!("/api/v1/jobs/{id}/files/data.jsonl"), None, None)).await;
+    let (s, h, file) =
+        raw(&a.app, req("GET", &format!("/api/v1/jobs/{id}/files/data.jsonl"), Some(&admin), None)).await;
     assert_eq!(s, 200);
     assert!(h["content-disposition"].to_str().unwrap().contains("data.jsonl"));
     assert_eq!(String::from_utf8_lossy(&file).lines().count(), 2);
-    let (s, _, _) = raw(&a.app, req("GET", &format!("/api/v1/jobs/{id}/files/..%2Fx"), None, None)).await;
+    let (s, _, _) = raw(&a.app, req("GET", &format!("/api/v1/jobs/{id}/files/..%2Fx"), Some(&admin), None)).await;
     assert_eq!(s, 404);
 
     // Import the file into another node: dry run first, then for real.
     let b = node(AccessMode::Passwordless).await;
+    b.security.setup(&b.security.setup_token().unwrap(), PASSWORD).await.unwrap();
     for dry in [true, false] {
         let r = Request::post(format!("/api/v1/jobs/import?dry_run={dry}&file_name=data.jsonl"))
+            .header("authorization", &admin)
             .body(Body::from(file.clone()))
             .unwrap();
         let (s, _, job) = send_full(&b.app, r).await;
         assert_eq!(s, 202, "{job}");
-        let job = wait_done(&b.app, job["id"].as_str().unwrap(), None).await;
+        let job = wait_done(&b.app, job["id"].as_str().unwrap(), Some(&admin)).await;
         assert_eq!(job["status"], "succeeded", "{job}");
         assert_eq!(job["summary"]["points"], 3);
         assert_eq!(job["spec"]["file_name"], "data.jsonl");
@@ -119,18 +127,22 @@ async fn export_download_and_import() {
     let (_, _, res) = send_full(&b.app, req("POST", "/api/v1/datapoints/query", None, Some(q))).await;
     assert_eq!(res["queries"][0]["results"][0]["values"], json!([[1000, 1.5, "good"], [2000, 2, "bad"]]));
 
-    let (s, _, e) = send_full(&b.app, Request::post("/api/v1/jobs/import").body(Body::empty()).unwrap()).await;
+    let (s, _, e) = send_full(
+        &b.app,
+        Request::post("/api/v1/jobs/import").header("authorization", &admin).body(Body::empty()).unwrap(),
+    )
+    .await;
     assert_eq!(s, 400, "{e}");
     let (s, _, _) = send_full(
         &a.app,
-        req("POST", "/api/v1/jobs", None, Some(json!({"type": "export", "metrics": [], "start": 0}))),
+        req("POST", "/api/v1/jobs", Some(&admin), Some(json!({"type": "export", "metrics": [], "start": 0}))),
     )
     .await;
     assert_eq!(s, 400);
 
-    let (s, _, _) = send_full(&a.app, req("DELETE", &format!("/api/v1/jobs/{id}"), None, None)).await;
+    let (s, _, _) = send_full(&a.app, req("DELETE", &format!("/api/v1/jobs/{id}"), Some(&admin), None)).await;
     assert_eq!(s, 204);
-    let (s, _, _) = send_full(&a.app, req("GET", &format!("/api/v1/jobs/{id}"), None, None)).await;
+    let (s, _, _) = send_full(&a.app, req("GET", &format!("/api/v1/jobs/{id}"), Some(&admin), None)).await;
     assert_eq!(s, 404);
 }
 
@@ -295,11 +307,11 @@ async fn encrypted_export_in_object_storage() {
     assert_eq!(s, 204);
     let pass = "a long export passphrase";
     let spec = json!({"type": "export", "metrics": ["plant.*"], "start": 0, "end": 10_000, "passphrase": pass});
-    let (s, _, job) = send_full(&app, req("POST", "/api/v1/jobs", None, Some(spec))).await;
+    let (s, _, job) = send_full(&app, req("POST", "/api/v1/jobs", Some(&admin), Some(spec))).await;
     assert_eq!(s, 202, "{job}");
     assert!(!job.to_string().contains(pass));
     let id = job["id"].as_str().unwrap().to_string();
-    let job = wait_done(&app, &id, None).await;
+    let job = wait_done(&app, &id, Some(&admin)).await;
     assert_eq!(job["status"], "succeeded", "{job}");
     assert_eq!(job["spec"]["encrypted"], true);
     assert_eq!(job["location"], bucket.to_string_lossy().as_ref());
@@ -307,37 +319,45 @@ async fn encrypted_export_in_object_storage() {
     assert_eq!(name, "data.jsonl.zst.kxenc");
 
     // Downloaded from the bucket.
-    let (s, h, file) = raw(&app, req("GET", &format!("/api/v1/jobs/{id}/files/{name}"), None, None)).await;
+    let (s, h, file) = raw(&app, req("GET", &format!("/api/v1/jobs/{id}/files/{name}"), Some(&admin), None)).await;
     assert_eq!(s, 200);
     assert_eq!(h["content-length"].to_str().unwrap(), file.len().to_string());
     assert_eq!(file, std::fs::read(bucket.join(&id).join(&name)).unwrap());
 
     // Import: the passphrase goes in a header; a wrong one is refused.
     let upload = |p: &str| {
-        Request::post("/api/v1/jobs/import").header("x-passphrase", p).body(Body::from(file.clone())).unwrap()
+        Request::post("/api/v1/jobs/import")
+            .header("authorization", &admin)
+            .header("x-passphrase", p)
+            .body(Body::from(file.clone()))
+            .unwrap()
     };
     let (s, _, e) = send_full(&app, upload("not the passphrase")).await;
     assert_eq!(s, 400);
     assert!(e["errors"][0].as_str().unwrap().contains("wrong passphrase"), "{e}");
-    let (s, _, e) = send_full(&app, Request::post("/api/v1/jobs/import").body(Body::from(file.clone())).unwrap()).await;
+    let (s, _, e) = send_full(
+        &app,
+        Request::post("/api/v1/jobs/import").header("authorization", &admin).body(Body::from(file.clone())).unwrap(),
+    )
+    .await;
     assert_eq!(s, 400);
     assert!(e["errors"][0].as_str().unwrap().contains("encrypted"), "{e}");
     let (s, _, j) = send_full(&app, upload(pass)).await;
     assert_eq!(s, 202, "{j}");
-    let j = wait_done(&app, j["id"].as_str().unwrap(), None).await;
+    let j = wait_done(&app, j["id"].as_str().unwrap(), Some(&admin)).await;
     assert_eq!(j["status"], "succeeded", "{j}");
     assert_eq!(j["summary"]["points"], 2);
 
     // Or straight from the bucket by name.
     let spec = json!({"type": "import", "source": format!("{id}/{name}"), "passphrase": pass, "dry_run": true});
-    let (s, _, j) = send_full(&app, req("POST", "/api/v1/jobs", None, Some(spec))).await;
+    let (s, _, j) = send_full(&app, req("POST", "/api/v1/jobs", Some(&admin), Some(spec))).await;
     assert_eq!(s, 202, "{j}");
-    let j = wait_done(&app, j["id"].as_str().unwrap(), None).await;
+    let j = wait_done(&app, j["id"].as_str().unwrap(), Some(&admin)).await;
     assert_eq!(j["summary"]["points"], 2, "{j}");
-    let (s, _, _) = send_full(&app, req("POST", "/api/v1/jobs", None, Some(json!({"type": "import"})))).await;
+    let (s, _, _) = send_full(&app, req("POST", "/api/v1/jobs", Some(&admin), Some(json!({"type": "import"})))).await;
     assert_eq!(s, 400);
 
-    let (s, _, _) = send_full(&app, req("DELETE", &format!("/api/v1/jobs/{id}"), None, None)).await;
+    let (s, _, _) = send_full(&app, req("DELETE", &format!("/api/v1/jobs/{id}"), Some(&admin), None)).await;
     assert_eq!(s, 204);
     assert!(!bucket.join(&id).join(&name).exists());
 }

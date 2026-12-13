@@ -1,7 +1,6 @@
-import { IconArrowLeft, IconArrowRight, IconKey, IconLock, IconUser } from '@tabler/icons-react'
+import { IconArrowRight, IconKey, IconLock, IconUser } from '@tabler/icons-react'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { type ReactNode, useState } from 'react'
-import { Link, useNavigate } from 'react-router'
 import { api } from '../api/client.ts'
 import { useAuth } from '../auth.tsx'
 import Logo from './Logo.tsx'
@@ -115,19 +114,16 @@ function StorageLine() {
   )
 }
 
-/** Sign in as admin or a local user. `optional` adds a way back when the data pages are open without a login. */
-export function LoginScreen({ optional = false }: { optional?: boolean }) {
+/** Sign in as admin or a local user. Every page needs a sign-in, so this stands in for the page asked for until then. */
+export function LoginScreen() {
   const { refresh } = useAuth()
-  const navigate = useNavigate()
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
   const [show, setShow] = useState(false)
   const login = useMutation({
     mutationFn: () => api.login(password, username.trim()),
-    onSuccess: async () => {
-      await refresh()
-      navigate('/')
-    },
+    // The page asked for shows once the session is known (see Layout).
+    onSuccess: () => refresh(),
   })
   return (
     <AuthScreen>
@@ -184,11 +180,6 @@ export function LoginScreen({ optional = false }: { optional?: boolean }) {
           <IconArrowRight size={18} stroke={2.4} />
         </button>
         <StorageLine />
-        {optional && (
-          <Link to="/" className="kx-auth-back">
-            <IconArrowLeft size={15} /> Back without signing in
-          </Link>
-        )}
       </form>
     </AuthScreen>
   )
