@@ -1,0 +1,63 @@
+# KairoX single-server install: one KairoX node and one Cassandra node.
+# Managed by install.sh and the `kairoxctl` command. Settings live in .env
+# next to this file; KairoX's own settings are in /etc/kairox/kairox.toml.
+name: kairox
+
+services:
+  cassandra:
+    image: ${CASSANDRA_IMAGE:-cassandra:5.0}
+    restart: unless-stopped
+    environment:
+      CASSANDRA_CLUSTER_NAME: kairox
+      CASSANDRA_DC: dc_write
+      CASSANDRA_ENDPOINT_SNITCH: GossipingPropertyFileSnitch
+      MAX_HEAP_SIZE: ${CASSANDRA_HEAP:-1G}
+      HEAP_NEWSIZE: ${CASSANDRA_HEAP_NEW:-256M}
+    volumes:
+      - ${KAIROX_DATA_DIR:-/var/lib/kairox}/cassandra:/var/lib/cassandra
+    # Cassandra is only reachable from KairoX, never from the network.
+    networks: [kairox]
+    healthcheck:
+      test: ["CMD-SHELL", "cqlsh -e 'describe keyspaces' >/dev/null 2>&1 || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 40
+      start_period: 60s
+    logging:
+      driver: json-file
+      options: { max-size: "20m", max-file: "3" }
+
+  kairox:
+    image: ${KAIROX_IMAGE:?KAIROX_IMAGE is not set}
+    restart: unless-stopped
+    environment:
+      RUST_LOG: ${KAIROX_LOG:-info}
+      NO_COLOR: "1"
+      KAIROX_CASSANDRA: cassandra:9042
+      KAIROX_ACCESS_MODE: ${KAIROX_ACCESS_MODE:-passwordless}
+    ports:
+      - "${KAIROX_PORT:-8080}:8080"
+    volumes:
+      - ${KAIROX_CONFIG_DIR:-/etc/kairox}/kairox.toml:/etc/kairox/kairox.toml:ro
+      - ${KAIROX_DATA_DIR:-/var/lib/kairox}/kairox:/var/lib/kairox
+    networks: [kairox]
+    depends_on:
+      cassandra:
+        condition: service_healthy
+    healthcheck:
+      # The image has bash but no curl: ask /api/v1/health/check over /dev/tcp.
+      test:
+        - CMD
+        - bash
+        - -c
+        - exec 3<>/dev/tcp/127.0.0.1/8080 && printf 'GET /api/v1/health/check HTTP/1.0\r\n\r\n' >&3 && head -n1 <&3 | grep -q ' 204 '
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 20s
+    logging:
+      driver: json-file
+      options: { max-size: "20m", max-file: "5" }
+
+networks:
+  kairox: {}

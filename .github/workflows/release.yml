@@ -1,150 +1,184 @@
 name: Release
 
+# Publishing a GitHub Release builds it. Create the release on GitHub
+# (Releases > Draft a new release, tag vX.Y.Z, Publish) or from a shell:
+#   gh release create v0.3.0 --generate-notes
+# The tag is the version: it is stamped into the binaries, the image and the
+# install bundles, and every file is attached to that release. Pushing a tag
+# on its own does nothing; "Run workflow" rebuilds an existing release.
 on:
-  push:
-    tags: ["v*"]
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag to (re)build, e.g. v0.3.0
+        required: true
 
 permissions:
   contents: write
   packages: write
 
+concurrency:
+  group: release-${{ github.event.release.tag_name || inputs.tag }}
+  cancel-in-progress: false
+
 env:
   CARGO_TERM_COLOR: always
+  TAG: ${{ github.event.release.tag_name || inputs.tag }}
 
 jobs:
-  check:
-    name: Check tag matches version
+  version:
+    name: Version from tag
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.v.outputs.version }}
       prerelease: ${{ steps.v.outputs.prerelease }}
     steps:
-      - uses: actions/checkout@v7
       - id: v
-        env:
-          TAG: ${{ github.ref_name }}
         run: |
           version="${TAG#v}"
-          cargo_version=$(grep -m1 -E '^version = "' Cargo.toml | sed -E 's/version = "(.*)"/\1/')
-          if [ "$version" != "$cargo_version" ]; then
-            echo "Tag $TAG does not match Cargo version $cargo_version" >&2
-            exit 1
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Release tag '$TAG' is not vX.Y.Z (or vX.Y.Z-suffix)"; exit 1
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
-          case "$version" in *-*) echo "prerelease=true" >> "$GITHUB_OUTPUT" ;; *) echo "prerelease=false" >> "$GITHUB_OUTPUT" ;; esac
+          case "$version" in *-*) echo "prerelease=true" ;; *) echo "prerelease=false" ;; esac >> "$GITHUB_OUTPUT"
 
   ui:
     name: Build UI
-    needs: check
+    needs: version
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with: { ref: "${{ env.TAG }}" }
       - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: npm
           cache-dependency-path: frontend/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+      - run: scripts/release/set-version.sh "${{ needs.version.outputs.version }}"
       - run: npm ci && npm run build
         working-directory: frontend
       - uses: actions/upload-artifact@v4
-        with:
-          name: ui
-          path: frontend/dist
+        with: { name: ui, path: frontend/dist }
 
   binaries:
-    name: Build ${{ matrix.target }}
-    needs: [check, ui]
+    name: Binary ${{ matrix.target }}
+    needs: [version, ui]
     strategy:
       matrix:
         include:
-          - target: x86_64-unknown-linux-gnu
-            runner: ubuntu-latest
-          - target: aarch64-unknown-linux-gnu
-            runner: ubuntu-24.04-arm
+          - { target: x86_64-unknown-linux-gnu, runner: ubuntu-latest }
+          - { target: aarch64-unknown-linux-gnu, runner: ubuntu-24.04-arm }
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v7
+        with: { ref: "${{ env.TAG }}" }
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-        with:
-          key: ${{ matrix.target }}
+        with: { key: "${{ matrix.target }}" }
+      - run: scripts/release/set-version.sh "${{ needs.version.outputs.version }}"
       - run: cargo build --release --locked -p kairox-server
       - uses: actions/download-artifact@v4
-        with:
-          name: ui
-          path: ui
+        with: { name: ui, path: ui }
       - name: Package
         env:
-          VERSION: ${{ needs.check.outputs.version }}
+          VERSION: ${{ needs.version.outputs.version }}
           TARGET: ${{ matrix.target }}
         run: |
           name="kairox-${VERSION}-${TARGET}"
           mkdir -p "dist/$name"
           cp target/release/kairox "dist/$name/"
           cp -r ui "dist/$name/ui"
-          cp deploy/config/kairox.toml deploy/systemd/kairox.service README.md CHANGELOG.md "dist/$name/"
+          cp deploy/config/kairox.toml deploy/systemd/kairox.service README.md CHANGELOG.md LICENSE "dist/$name/"
           tar -C dist -czf "dist/$name.tar.gz" "$name"
           (cd dist && sha256sum "$name.tar.gz" > "$name.tar.gz.sha256")
       - uses: actions/upload-artifact@v4
-        with:
-          name: bin-${{ matrix.target }}
-          path: dist/*.tar.gz*
+        with: { name: "bin-${{ matrix.target }}", path: "dist/*.tar.gz*" }
 
-  docker:
-    name: Docker image
-    needs: check
-    runs-on: ubuntu-latest
+  # Image and install bundle per architecture, each built on its own native
+  # runner (no QEMU: emulated Rust builds take hours).
+  bundle:
+    name: Image and install bundle (${{ matrix.arch }})
+    needs: version
+    strategy:
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-latest }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      IMAGE: ghcr.io/${{ github.repository_owner }}/kairox
     steps:
       - uses: actions/checkout@v7
-      - uses: docker/setup-qemu-action@v3
+        with: { ref: "${{ env.TAG }}" }
+      - uses: dtolnay/rust-toolchain@stable
+      - run: scripts/release/set-version.sh "$VERSION"
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: deploy/docker/Dockerfile
+          platforms: linux/${{ matrix.arch }}
+          load: true
+          tags: kairox:${{ env.VERSION }}
+          labels: |
+            org.opencontainers.image.version=${{ env.VERSION }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          cache-from: type=gha,scope=release-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=release-${{ matrix.arch }}
+      - name: Install bundle
+        run: scripts/release/build-bundle.sh "$VERSION" "${{ matrix.arch }}" "kairox:$VERSION" dist
+      - name: Install the bundle on this runner and check it
+        run: scripts/release/smoke-test.sh "dist/kairox-$VERSION-linux-${{ matrix.arch }}.zip" "$VERSION"
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Push image ${{ env.IMAGE }}:${{ env.VERSION }}-${{ matrix.arch }}
+        run: |
+          docker tag "kairox:$VERSION" "$IMAGE:$VERSION-${{ matrix.arch }}"
+          docker push "$IMAGE:$VERSION-${{ matrix.arch }}"
+      - uses: actions/upload-artifact@v4
+        with: { name: "bundle-${{ matrix.arch }}", path: "dist/kairox-*" }
+
+  image:
+    name: Multi-arch image tags
+    needs: [version, bundle]
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      IMAGE: ghcr.io/${{ github.repository_owner }}/kairox
+    steps:
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - id: meta
-        uses: docker/metadata-action@v5
-        with:
-          images: ghcr.io/${{ github.repository_owner }}/kairox
-          tags: |
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-          flavor: |
-            latest=${{ needs.check.outputs.prerelease == 'false' }}
-      - uses: docker/build-push-action@v7
-        with:
-          context: .
-          file: deploy/docker/Dockerfile
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
+      - name: Tag version, major.minor and latest
+        run: |
+          tags=(-t "$IMAGE:$VERSION")
+          if [ "${{ needs.version.outputs.prerelease }}" = false ]; then
+            tags+=(-t "$IMAGE:${VERSION%.*}" -t "$IMAGE:latest")
+          fi
+          docker buildx imagetools create "${tags[@]}" "$IMAGE:$VERSION-amd64" "$IMAGE:$VERSION-arm64"
 
-  release:
-    name: GitHub Release
-    needs: [check, binaries, docker]
+  publish:
+    name: Attach files to the release
+    needs: [version, binaries, bundle, image]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
       - uses: actions/download-artifact@v4
-        with:
-          pattern: bin-*
-          path: dist
-          merge-multiple: true
-      - name: Release notes from CHANGELOG
+        with: { pattern: "*-*", path: dist, merge-multiple: true }
+      - name: Upload
         env:
-          VERSION: ${{ needs.check.outputs.version }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          awk -v v="$VERSION" '
-            $0 ~ "^## \\[" v "\\]" {found=1; next}
-            found && /^## \[/ {exit}
-            found {print}
-          ' CHANGELOG.md > notes.md
-          if [ ! -s notes.md ]; then echo "No CHANGELOG section for $VERSION" >&2; exit 1; fi
-      - uses: softprops/action-gh-release@v3
-        with:
-          name: KairoX v${{ needs.check.outputs.version }}
-          body_path: notes.md
-          prerelease: ${{ needs.check.outputs.prerelease == 'true' }}
-          files: dist/*
+          rm -rf dist/index.html dist/assets   # the ui artifact is not a release file
+          ls -l dist
+          gh release upload "$TAG" dist/kairox-* --clobber --repo "${{ github.repository }}"

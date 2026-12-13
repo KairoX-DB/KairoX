@@ -1,0 +1,47 @@
+name: Install bundle
+
+# Pull requests that touch packaging build the image and the Linux install
+# bundle, install it on the runner and check it works. Nothing is published.
+on:
+  pull_request:
+    paths:
+      - deploy/**
+      - scripts/release/**
+      - .github/workflows/bundle.yml
+      - .github/workflows/release.yml
+  workflow_dispatch:
+
+concurrency:
+  group: bundle-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    name: Shellcheck and compose config
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: shellcheck -S warning deploy/bundle/install.sh deploy/bundle/uninstall.sh deploy/bundle/kairoxctl scripts/release/*.sh
+      - run: KAIROX_IMAGE=kairox:check docker compose -f deploy/bundle/docker-compose.yml config -q
+
+  bundle:
+    name: Build and install the bundle (amd64)
+    needs: lint
+    runs-on: ubuntu-latest
+    env:
+      VERSION: 0.0.0-pr.${{ github.event.pull_request.number || github.run_number }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - run: scripts/release/set-version.sh "$VERSION"
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: deploy/docker/Dockerfile
+          platforms: linux/amd64
+          load: true
+          tags: kairox:${{ env.VERSION }}
+          cache-from: type=gha,scope=release-amd64
+      - run: scripts/release/build-bundle.sh "$VERSION" amd64 "kairox:$VERSION" dist
+      - run: scripts/release/smoke-test.sh "dist/kairox-$VERSION-linux-amd64.zip" "$VERSION"

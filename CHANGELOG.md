@@ -77,6 +77,14 @@ All notable changes to KairoX are recorded here. The format follows
   `docs/benchmarks.md`.
 - `KAIROX_CASSANDRA_PASSWORD` sets the Cassandra password (for Kubernetes
   Secrets); `KAIROX_KAFKA_BROKERS` and `KAIROX_KAFKA_CONSUMER_INDEX`.
+- One-step Linux install: each release has `kairox-<version>-linux-<arch>.zip`
+  with the KairoX image, a Compose file and `install.sh`, which installs
+  Docker when missing, starts KairoX with Cassandra 5.0, waits until both are
+  healthy, sets a generated admin password, creates an API key and prints
+  the address and credentials. `kairoxctl` manages the install; running a
+  newer `install.sh` upgrades in place.
+- Releases are built by publishing a GitHub Release: the tag is the version,
+  stamped into the binaries, image and bundles at build time.
 - Annotations: notes on a moment or span, on one metric or all, with labels
   and series tags (`/api/v1/annotations`); the Explorer draws them on the
   chart, has a Note button, and its table shows text and boolean values.

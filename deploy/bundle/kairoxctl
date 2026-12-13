@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# kairoxctl: manage a KairoX install made by install.sh.
+set -euo pipefail
+APP_DIR="${KAIROX_APP_DIR:-/opt/kairox}"
+[ -f "$APP_DIR/.env" ] || { echo "KairoX is not installed in $APP_DIR (set KAIROX_APP_DIR)." >&2; exit 1; }
+if [ "$(id -u)" -ne 0 ]; then exec sudo KAIROX_APP_DIR="$APP_DIR" "$0" "$@"; fi
+compose() { docker compose --project-directory "$APP_DIR" -f "$APP_DIR/docker-compose.yml" --env-file "$APP_DIR/.env" "$@"; }
+val() { sed -n "s/^$1=//p" "$APP_DIR/.env" | tail -n1; }
+
+case "${1:-help}" in
+  status)  compose ps ;;
+  logs)    shift; svc="${1:-kairox}"; [ $# -gt 0 ] && shift; compose logs --tail 200 -f "$@" "$svc" ;;
+  start)   compose up -d ;;
+  stop)    compose stop ;;
+  restart) compose up -d && compose restart ;;
+  info)
+    cfg="$(val KAIROX_CONFIG_DIR)"
+    ip=$( { ip -4 -o addr show scope global 2>/dev/null || true; } | awk '$2 !~ /^(docker|br-|veth)/ {sub(/\/.*/, "", $4); print $4; exit}')
+    [ -n "$ip" ] || ip=$(hostname -I 2>/dev/null | awk '{print $1}' || true)
+    echo "KairoX $(cat "$APP_DIR/VERSION" 2>/dev/null)"
+    echo "  URL          http://${ip:-127.0.0.1}:$(val KAIROX_PORT)"
+    echo "  Access mode  $(val KAIROX_ACCESS_MODE)"
+    echo "  Credentials  $cfg/credentials.txt"
+    [ -f "$cfg/credentials.txt" ] && sed -n 's/^\(admin_user\|admin_password\|api_key\)=/    \1: /p' "$cfg/credentials.txt"
+    echo "  Settings     $cfg/kairox.toml"
+    echo "  Data         $(val KAIROX_DATA_DIR)"
+    ;;
+  uninstall) shift; exec "$APP_DIR/uninstall.sh" "$@" ;;
+  *)
+    cat <<USAGE
+Usage: kairoxctl <command>
+  status            show the containers and their health
+  logs [kairox|cassandra]   follow the log (Ctrl+C to leave)
+  start | stop | restart
+  info              URL, credentials and where files are
+  uninstall [--purge]   remove KairoX (--purge also deletes all data)
+USAGE
+    ;;
+esac

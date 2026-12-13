@@ -35,23 +35,50 @@ node scripts/github/seed-planning.mjs # safe to re-run
 
 ## Cutting a release
 
+The git tag is the version. Nothing in the repository needs a version bump:
+the release workflow stamps the tag's version into `Cargo.toml`,
+`Cargo.lock` and `frontend/package.json` before it builds.
+
 1. Make sure `main` is green in CI.
-2. Move the `[Unreleased]` items in `CHANGELOG.md` under a new heading
-   `## [0.1.0] - YYYY-MM-DD` and add the compare link at the bottom.
-3. Bump `version` in the root `Cargo.toml` (`[workspace.package]`) and
-   `frontend/package.json`; run `cargo build` to refresh `Cargo.lock`.
-4. Commit: `Release v0.1.0`.
-5. Tag and push:
+2. Optionally move the `[Unreleased]` items in `CHANGELOG.md` under
+   `## [0.3.0] - YYYY-MM-DD` and merge that.
+3. Publish a GitHub Release from `main` with a new tag `v0.3.0`
+   (Releases > Draft a new release > choose a tag > Publish), or:
    ```sh
-   git tag -a v0.1.0 -m "KairoX v0.1.0"
-   git push origin v0.1.0
+   gh release create v0.3.0 --target main --generate-notes
    ```
-6. The [release workflow](../.github/workflows/release.yml) then:
-   - checks the tag matches the Cargo version,
-   - builds the UI and the `kairox` binary for `x86_64` and `aarch64` Linux,
-   - packages `kairox-<version>-<target>.tar.gz` with the UI, default config,
-     systemd unit and docs, plus SHA-256 checksums,
-   - pushes the Docker image `ghcr.io/bisudw/kairox:<version>` (and `latest`
-     for non-pre-releases),
-   - creates the GitHub Release with that version's CHANGELOG section as notes.
-7. Close the milestone if the release finishes a phase.
+   A tag with a suffix (`v0.3.0-rc.1`) should be marked as a pre-release.
+4. Publishing starts the [release workflow](../.github/workflows/release.yml), which:
+   - stamps the version from the tag,
+   - builds the UI and the `kairox` binary for `x86_64` and `aarch64` Linux and
+     packages `kairox-<version>-<target>.tar.gz` (binary, UI, config, systemd unit),
+   - builds the Docker image natively on an amd64 and an arm64 runner,
+   - packages the one-step install bundles `kairox-<version>-linux-<arch>.zip`
+     (and `.tar.gz`): the image as a tar, the Compose file, `install.sh`,
+     `uninstall.sh`, `kairoxctl` and the default config,
+   - installs each bundle on its runner and checks it (`scripts/release/smoke-test.sh`):
+     health, admin login, a write and a read back, and a second install as an upgrade,
+   - pushes `ghcr.io/bisudw/kairox:<version>` (multi-arch; plus `<major>.<minor>`
+     and `latest` for non-pre-releases),
+   - attaches every file and its `.sha256` to the release.
+
+   Pushing a tag without a release does nothing. To rebuild an existing
+   release, run the workflow by hand (Actions > Release > Run workflow) with its tag.
+5. Close the milestone if the release finishes a phase.
+
+## Checks on pull requests
+
+The [CI workflow](../.github/workflows/ci.yml) runs on every pull request.
+Pull requests that touch `deploy/`, `scripts/release/` or the release
+workflows also run the [install bundle workflow](../.github/workflows/bundle.yml):
+shellcheck, then a full bundle build and install on the runner. Nothing is
+published from a pull request.
+
+## Building a bundle by hand
+
+With a KairoX image already in the local Docker:
+
+```sh
+scripts/release/build-bundle.sh 0.3.0 amd64 kairox:0.3.0 dist
+scripts/release/smoke-test.sh dist/kairox-0.3.0-linux-amd64.zip 0.3.0
+```
