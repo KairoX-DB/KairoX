@@ -80,7 +80,7 @@ jobs:
         with: { key: "${{ matrix.target }}" }
       - run: scripts/release/set-version.sh "${{ needs.version.outputs.version }}"
       - run: cargo build --release --locked -p kairox-server
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with: { name: ui, path: ui }
       - name: Package
         env:
@@ -173,7 +173,7 @@ jobs:
     needs: [version, binaries, bundle, image]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with: { pattern: "*-*", path: dist, merge-multiple: true }
       - name: Upload
         env:
