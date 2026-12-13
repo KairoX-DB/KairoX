@@ -74,6 +74,11 @@ pub fn need_for(method: &Method, path: &str) -> Need {
     if api == "version" || api == "openapi.json" || api.starts_with("health/") {
         return Need::Nothing;
     }
+    // A server waiting to join answers these to anyone: the answers are
+    // proved and sealed with the join key, and nothing else is reachable.
+    if api == "cluster/joining/hello" || api == "cluster/joining/accept" {
+        return Need::Nothing;
+    }
     if api.starts_with("auth/") {
         // `auth/password` checks that the caller signed in.
         return Need::Nothing;

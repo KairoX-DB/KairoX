@@ -2,7 +2,10 @@
 //   /cluster          overview: members alive, leader, shard spread, routing counters
 //   /cluster/nodes    every node with role, version, load and write-ahead log
 //   /cluster/shards   which node owns each of the 4,096 shards
-//   /cluster/storage  the Cassandra cluster: snitch, datacenters, racks, copies, and advice
+//   /cluster/sync     is every server caught up: alive, log backlog drained, storage reachable, clock agreeing
+//   /cluster/shards   (Advanced) which node owns each of the 4,096 shards
+//   /cluster/storage  (Advanced) the Cassandra cluster: snitch, datacenters, racks, copies, and advice
+//   /cluster/settings (Advanced) the [cluster] settings, moved here from Settings
 
 import { useQuery } from '@tanstack/react-query'
 import { type ReactNode, useMemo, useState } from 'react'
@@ -11,6 +14,7 @@ import { Link } from 'react-router'
 import { ApiError, type ClusterMember, type ClusterView, type StorageView, api } from '../api/client.ts'
 import { useAuth } from '../auth.tsx'
 import { SubPageHeader } from '../components/SectionLayout.tsx'
+import { SettingsPanel } from './Settings.tsx'
 import { bytes } from '../jobs/util.ts'
 import { palette, useThemeName } from '../theme.ts'
 
@@ -120,9 +124,8 @@ function OverviewBody({ v }: { v: ClusterView }) {
     <>
       {!v.enabled && (
         <Alert variant="info" className="flex-none">
-          This server works alone and stores everything it receives. To add servers, turn on{' '}
-          <Link to="/settings/cluster">Join a cluster</Link> on every server, with the same cluster name and secret,
-          and Cassandra storage.
+          This server works alone and stores everything it receives. <Link to="/cluster/add">Start a cluster here</Link>{' '}
+          and add servers to it, or <Link to="/cluster/join">join a cluster</Link> that already runs.
         </Alert>
       )}
       <div className="kx-sec-counts mb-3">
@@ -492,4 +495,119 @@ function StorageBody({ s }: { s: StorageView }) {
       )}
     </div>
   )
+}
+
+// ---------------------------------------------------------------- sync
+
+/** A clock this far from this server's gets a warning. */
+const CLOCK_WARN_MS = 1000
+
+type SyncState = { ok: boolean; text: string }
+
+function syncOf(m: ClusterMember): SyncState[] {
+  const off = m.clock_offset_ms
+  return [
+    m.alive ? { ok: true, text: 'Connected' } : { ok: false, text: `Not heard for ${ago(m.last_seen_ms)}` },
+    m.stats.storage_ok ? { ok: true, text: 'Storage reachable' } : { ok: false, text: 'Cannot reach storage' },
+    m.stats.wal_backlog === 0
+      ? { ok: true, text: 'Everything written to storage' }
+      : { ok: false, text: `${count(m.stats.wal_backlog)} records waiting (${bytes(m.stats.wal_bytes)})` },
+    off == null
+      ? { ok: true, text: 'Clock not measured yet' }
+      : Math.abs(off) < CLOCK_WARN_MS
+        ? { ok: true, text: `Clock within ${Math.max(1, Math.abs(off))} ms` }
+        : { ok: false, text: `Clock ${off > 0 ? 'ahead' : 'behind'} by ${(Math.abs(off) / 1000).toFixed(1)} s` },
+  ]
+}
+
+export function ClusterSync() {
+  return (
+    <>
+      <SubPageHeader title="Sync">
+        Whether every server is caught up: connected, its incoming data all written to storage, and its clock agreeing
+        with this server.
+      </SubPageHeader>
+      <Gate>{(v) => <SyncBody v={v} />}</Gate>
+    </>
+  )
+}
+
+function SyncBody({ v }: { v: ClusterView }) {
+  const rows = v.members.map((m) => ({ m, checks: syncOf(m) }))
+  const behind = rows.filter((r) => r.checks.some((c) => !c.ok))
+  return (
+    <div className="d-flex flex-column gap-3" style={{ minHeight: 0, flex: 1 }}>
+      <div className="kx-sec-counts">
+        <Tile
+          label="In sync"
+          value={`${rows.length - behind.length} / ${rows.length}`}
+          hint={behind.length ? `${behind.length} catching up or down` : 'every server is caught up'}
+        />
+        <Tile
+          label="Waiting to be stored"
+          value={count(rows.reduce((a, r) => a + (r.m.alive ? r.m.stats.wal_backlog : 0), 0))}
+          hint="records, all servers"
+        />
+        <Tile
+          label="Largest clock difference"
+          value={(() => {
+            const o = rows.map((r) => Math.abs(r.m.clock_offset_ms ?? 0))
+            const max = Math.max(0, ...o)
+            return max < 1000 ? `${max} ms` : `${(max / 1000).toFixed(1)} s`
+          })()}
+          hint={`warning past ${CLOCK_WARN_MS / 1000} s`}
+        />
+      </div>
+      <Card style={{ minHeight: 0, flex: 1 }}>
+        <div className="table-responsive" style={{ overflowY: 'auto' }}>
+          <Table className="card-table mb-0 kx-num">
+            <thead>
+              <tr>
+                <th>Server</th>
+                <th>State</th>
+                <th>Connection</th>
+                <th>Storage</th>
+                <th>Write-ahead log</th>
+                <th>Clock</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map(({ m, checks }) => {
+                const ok = checks.every((c) => c.ok)
+                return (
+                  <tr key={m.id}>
+                    <td>
+                      <strong>{m.id}</strong>
+                      {m.id === v.node_id && <span className="text-secondary"> (this server)</span>}
+                      <div className="text-secondary small">{m.http || m.rpc}</div>
+                    </td>
+                    <td>
+                      <Badge bg={ok ? 'success' : m.alive ? 'warning' : 'danger'}>
+                        {ok ? 'In sync' : m.alive ? 'Catching up' : 'Down'}
+                      </Badge>
+                    </td>
+                    {checks.map((c) => (
+                      <td key={c.text} className={c.ok ? 'text-secondary' : undefined} style={c.ok ? undefined : { color: 'var(--kx-warn)' }}>
+                        {c.text}
+                      </td>
+                    ))}
+                  </tr>
+                )
+              })}
+            </tbody>
+          </Table>
+        </div>
+      </Card>
+      <div className="text-secondary small flex-none">
+        Clocks are compared on the messages servers already exchange. KairoX stores every time in UTC, so time zones
+        never matter; keep time sync (NTP) on for every server.
+      </div>
+    </div>
+  )
+}
+
+// ---------------------------------------------------------------- settings
+
+export function ClusterSettings() {
+  return <SettingsPanel section="cluster" title="Cluster settings" />
 }

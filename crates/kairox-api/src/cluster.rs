@@ -98,6 +98,7 @@ pub async fn get(State(api): State<Ctx>) -> Json<ClusterView> {
             last_seen_ms: 0,
             shards: VIRTUAL_SHARDS as usize,
             stats,
+            clock_offset_ms: Some(0),
         };
         return Json(ClusterView {
             enabled: false,

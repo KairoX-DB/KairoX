@@ -206,6 +206,12 @@ impl SettingsService {
         Some(Ok(f(tree).await))
     }
 
+    /// The value in effect for `key` (secrets included), or `None` for an unknown key.
+    pub fn value(&self, key: &str) -> Option<Value> {
+        let d = self.registry.get(key)?;
+        Some(self.effective(d, &self.overrides().clone()).0)
+    }
+
     pub fn registry(&self) -> &Registry {
         &self.registry
     }

@@ -1,5 +1,5 @@
 import type { Icon } from '@tabler/icons-react'
-import type { ReactNode } from 'react'
+import { Fragment, type ReactNode } from 'react'
 import { NavLink, Outlet } from 'react-router'
 import { useAuth } from '../auth.tsx'
 
@@ -12,6 +12,8 @@ export interface SectionItem {
   adminOnly?: boolean
   /** Small text under the label, e.g. a count. */
   hint?: ReactNode
+  /** Heading shown above the first item of a group, e.g. 'Advanced'. */
+  group?: string
 }
 
 /**
@@ -41,14 +43,17 @@ export default function SectionLayout({
     <div className="kx-section">
       <nav className="kx-side kx-glass" aria-label={`${title} menu`}>
         <div className="kx-side-title">{title}</div>
-        {visible.map(({ to, label, icon: Icon, hint }) => (
-          <NavLink key={to} to={to ? `${base}/${to}` : base} end={!to} className="kx-side-item">
-            <Icon size={18} stroke={1.9} aria-hidden="true" />
-            <span className="kx-side-label">
-              {label}
-              {hint && <span className="kx-side-hint">{hint}</span>}
-            </span>
-          </NavLink>
+        {visible.map(({ to, label, icon: Icon, hint, group }, i) => (
+          <Fragment key={to}>
+            {group && group !== visible[i - 1]?.group && <div className="kx-side-group">{group}</div>}
+            <NavLink to={to ? `${base}/${to}` : base} end={!to} className="kx-side-item">
+              <Icon size={18} stroke={1.9} aria-hidden="true" />
+              <span className="kx-side-label">
+                {label}
+                {hint && <span className="kx-side-hint">{hint}</span>}
+              </span>
+            </NavLink>
+          </Fragment>
         ))}
         {description && <div className="kx-side-note">{description}</div>}
       </nav>

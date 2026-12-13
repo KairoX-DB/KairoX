@@ -105,6 +105,11 @@ async fn members_routing_and_failover() {
     assert_eq!(m[0].shards, 0, "query nodes own no shards");
     assert_eq!(m.iter().map(|m| m.shards).sum::<usize>(), 4096);
     assert_eq!(n1.cluster.routing().map, q.cluster.routing().map, "every node computes the same map");
+    // Clocks are measured on direct exchanges; one host, so they agree.
+    until("clock measured", || q.cluster.members().iter().filter(|m| m.clock_offset_ms.is_some()).count() >= 2).await;
+    for m in q.cluster.members() {
+        assert!(m.clock_offset_ms.is_none_or(|o| o.abs() < 500), "{}: {:?}", m.id, m.clock_offset_ms);
+    }
 
     // A query node stores nothing itself: every series goes to its owner.
     let batches: Vec<WriteBatch> = (0..300).map(batch).collect();

@@ -38,6 +38,7 @@ pub mod connector;
 pub mod corrections;
 pub mod features;
 pub mod jobs;
+pub mod join;
 pub mod metrics;
 pub mod openapi;
 pub mod rollups;
@@ -143,6 +144,11 @@ pub struct Api {
     compression_rules: tokio::sync::Mutex<Vec<kairox_ingest::compression::Rule>>,
     /// Asset changes on this node, one at a time.
     asset_lock: tokio::sync::Mutex<()>,
+    /// Join keys and joining mode ([`join`]).
+    join: join::JoinState,
+    /// Set when the process should start again after shutting down.
+    restart: std::sync::atomic::AtomicBool,
+    restart_now: tokio::sync::Notify,
 }
 
 impl Api {
@@ -161,6 +167,9 @@ impl Api {
             last_drift_log: Default::default(),
             running: Default::default(),
             connectors: Default::default(),
+            join: Default::default(),
+            restart: Default::default(),
+            restart_now: Default::default(),
             cluster: Default::default(),
             compressor: {
                 let c = kairox_ingest::compression::Compressor::new(limits.compression_max_series);
@@ -390,6 +399,13 @@ fn data_routes(api: Ctx) -> Router {
         .route("/api/v1/stats", get(stats::get))
         .route("/api/v1/cluster", get(cluster::get))
         .route("/api/v1/cluster/storage", get(cluster::storage))
+        .route("/api/v1/cluster/start", post(join::start))
+        .route("/api/v1/cluster/join-key", get(join::get_key).post(join::issue_key))
+        .route("/api/v1/cluster/find", post(join::find))
+        .route("/api/v1/cluster/add", post(join::add))
+        .route("/api/v1/cluster/joining", get(join::joining).post(join::wait).delete(join::stop_waiting))
+        .route("/api/v1/cluster/joining/hello", post(join::hello))
+        .route("/api/v1/cluster/joining/accept", post(join::accept))
         .route("/api/v1/queries", get(running::list))
         .route("/api/v1/queries/{id}", delete(running::kill))
         .route("/metrics", get(prometheus))

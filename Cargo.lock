@@ -1615,6 +1615,8 @@ dependencies = [
 name = "kairox-api"
 version = "0.1.0"
 dependencies = [
+ "aes-gcm",
+ "argon2",
  "axum",
  "base64 0.22.1",
  "futures",
@@ -1627,9 +1629,12 @@ dependencies = [
  "kairox-jobs",
  "kairox-query",
  "kairox-storage",
+ "reqwest",
  "rustls",
  "serde",
  "serde_json",
+ "sha2",
+ "socket2",
  "sysinfo",
  "tempfile",
  "tokio",
