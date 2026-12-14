@@ -89,6 +89,8 @@ tower-http = { version = "0.7.1", features = ["decompression-gzip", "fs", "set-h
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 url = "2.5"
+# Client-certificate login: subject, alternative names and fingerprint.
+x509-parser = { version = "0.18.1", default-features = false }
 
 # Test and bench only
 http-body-util = "0.1.5"

@@ -1616,6 +1616,7 @@ name = "kairox-api"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "axum-server",
  "base64 0.22.1",
  "futures",
  "jiff",
@@ -1650,6 +1651,7 @@ dependencies = [
  "base64 0.22.1",
  "kairox-core",
  "kairox-storage",
+ "rcgen",
  "serde",
  "serde_json",
  "sha2",
@@ -1657,6 +1659,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "tracing",
+ "x509-parser",
 ]
 
 [[package]]

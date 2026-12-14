@@ -1072,6 +1072,198 @@
         }
       }
     },
+    "/api/v1/certauth": {
+      "get": {
+        "tags": [
+          "security"
+        ],
+        "summary": "Client-certificate login: mode, trusted CA, mappings.",
+        "operationId": "get_certauth",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CertAuthView"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "basic": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "security"
+        ],
+        "summary": "Change the mode and/or upload the CA (PEM) client certificates must chain\nto. The HTTPS listener of every node applies it within seconds.",
+        "operationId": "update_certauth",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CertAuthUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CertAuthView"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "basic": []
+          }
+        ]
+      }
+    },
+    "/api/v1/certauth/inspect": {
+      "post": {
+        "tags": [
+          "security"
+        ],
+        "summary": "What a certificate (PEM) says, whether the uploaded CA trusts it and whom\nit signs in as.",
+        "operationId": "inspect_certificate",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CertInspect"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CertInspectResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "basic": []
+          }
+        ]
+      }
+    },
+    "/api/v1/certauth/mappings": {
+      "post": {
+        "tags": [
+          "security"
+        ],
+        "summary": "Map certificates (by subject, alternative name or fingerprint) to a user\nor an API key.",
+        "operationId": "create_cert_mapping",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewCertMapping"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CertMapping"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "basic": []
+          }
+        ]
+      }
+    },
+    "/api/v1/certauth/mappings/{id}": {
+      "delete": {
+        "tags": [
+          "security"
+        ],
+        "operationId": "delete_cert_mapping",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "basic": []
+          }
+        ]
+      }
+    },
     "/api/v1/cluster": {
       "get": {
         "tags": [
@@ -4848,6 +5040,238 @@
           }
         }
       },
+      "CertAuthUpdate": {
+        "type": "object",
+        "description": "Fields left out stay as they are; `ca_pem: \"\"` removes the CA.",
+        "properties": {
+          "mode": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CertMode"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "ca_pem": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "PEM text of one or more CA certificates."
+          }
+        }
+      },
+      "CertAuthView": {
+        "type": "object",
+        "required": [
+          "mode",
+          "active",
+          "https",
+          "ca",
+          "updated",
+          "mappings"
+        ],
+        "properties": {
+          "mode": {
+            "$ref": "#/components/schemas/CertMode"
+          },
+          "active": {
+            "type": "boolean",
+            "description": "A mode other than off and a CA: the HTTPS listener asks for certificates."
+          },
+          "https": {
+            "type": "boolean",
+            "description": "This listener serves HTTPS (certificates need it)."
+          },
+          "ca": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CertInfo"
+            },
+            "description": "The uploaded CA certificates."
+          },
+          "updated": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "mappings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CertMapping"
+            }
+          }
+        }
+      },
+      "CertField": {
+        "type": "string",
+        "description": "`subject`: the full distinguished name (`CN=line1, O=Plant`) or, without\n`=`, the common name. `san`: a DNS name, e-mail, URI or IP address.\n`fingerprint`: SHA-256 of the certificate in hex.",
+        "enum": [
+          "subject",
+          "san",
+          "fingerprint"
+        ]
+      },
+      "CertInfo": {
+        "type": "object",
+        "required": [
+          "subject",
+          "common_name",
+          "sans",
+          "issuer",
+          "fingerprint",
+          "not_after",
+          "is_ca"
+        ],
+        "properties": {
+          "subject": {
+            "type": "string"
+          },
+          "common_name": {
+            "type": "string"
+          },
+          "sans": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "issuer": {
+            "type": "string"
+          },
+          "fingerprint": {
+            "type": "string",
+            "description": "Hex SHA-256 of the certificate."
+          },
+          "not_after": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Milliseconds since the epoch."
+          },
+          "is_ca": {
+            "type": "boolean"
+          }
+        }
+      },
+      "CertInspect": {
+        "type": "object",
+        "required": [
+          "pem"
+        ],
+        "properties": {
+          "pem": {
+            "type": "string",
+            "description": "PEM text of a client certificate (and optionally its chain)."
+          }
+        }
+      },
+      "CertInspectResult": {
+        "type": "object",
+        "required": [
+          "certificate",
+          "trusted"
+        ],
+        "properties": {
+          "certificate": {
+            "$ref": "#/components/schemas/CertInfo"
+          },
+          "trusted": {
+            "type": "boolean",
+            "description": "The uploaded CA vouches for it now."
+          },
+          "trust_error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "mapping": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CertMapping"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "signs_in_as": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`user:<name>` or `api_key:<id>`, or null."
+          }
+        }
+      },
+      "CertMapping": {
+        "type": "object",
+        "required": [
+          "id",
+          "field",
+          "value",
+          "target",
+          "created"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "field": {
+            "$ref": "#/components/schemas/CertField"
+          },
+          "value": {
+            "type": "string"
+          },
+          "target": {
+            "$ref": "#/components/schemas/CertTarget"
+          },
+          "target_label": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`user:<name>` or `api_key:<id>`."
+          },
+          "created": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "CertMode": {
+        "type": "string",
+        "description": "`off`: no certificates asked for. `optional`: a mapped certificate signs\nthe client in; passwords and API keys keep working. `required`: every API\nrequest needs a trusted certificate (except from the server itself).",
+        "enum": [
+          "off",
+          "optional",
+          "required"
+        ]
+      },
+      "CertTarget": {
+        "type": "object",
+        "description": "Who a certificate signs in as: `{\"kind\": \"user\", \"name\": \"op\"}` or\n`{\"kind\": \"api_key\", \"name\": \"<key id>\"}`.",
+        "required": [
+          "kind",
+          "name"
+        ],
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/CertTargetKind"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "CertTargetKind": {
+        "type": "string",
+        "enum": [
+          "user",
+          "api_key"
+        ]
+      },
       "CheckKind": {
         "type": "string",
         "enum": [
@@ -6157,6 +6581,25 @@
             "pump": "P3"
           },
           "text": "pump P3 replaced"
+        }
+      },
+      "NewCertMapping": {
+        "type": "object",
+        "required": [
+          "field",
+          "value",
+          "target"
+        ],
+        "properties": {
+          "field": {
+            "$ref": "#/components/schemas/CertField"
+          },
+          "value": {
+            "type": "string"
+          },
+          "target": {
+            "$ref": "#/components/schemas/CertTarget"
+          }
         }
       },
       "NewGroup": {

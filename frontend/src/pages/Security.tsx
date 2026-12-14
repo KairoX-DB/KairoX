@@ -28,7 +28,7 @@ import { SubPageHeader } from '../components/SectionLayout.tsx'
 import { Select } from '../components/Select.tsx'
 import { formatTags, parseSeries, parseTags } from '../security/tags.ts'
 
-const errorText = (e: unknown) => (e instanceof ApiError ? e.errors.join('; ') || e.message : String(e))
+export const errorText = (e: unknown) => (e instanceof ApiError ? e.errors.join('; ') || e.message : String(e))
 
 const PERMISSIONS: { value: Permission; label: string }[] = [
   { value: 'read', label: 'Read' },
@@ -66,7 +66,7 @@ function Dot({ color }: { color: string }) {
 }
 
 /** Renders `children` for administrators only. */
-function AdminOnly({ children }: { children: ReactNode }) {
+export function AdminOnly({ children }: { children: ReactNode }) {
   const auth = useAuth()
   if (!auth.status) return null
   if (auth.isAdmin) return <>{children}</>
@@ -80,7 +80,7 @@ function AdminOnly({ children }: { children: ReactNode }) {
 }
 
 /** A table card on the left and forms stacked on the right; both scroll on their own. */
-function Split({ children, side }: { children: ReactNode; side: ReactNode }) {
+export function Split({ children, side }: { children: ReactNode; side: ReactNode }) {
   return (
     <div className="kx-split">
       <Card className="kx-split-main">{children}</Card>
@@ -1191,6 +1191,10 @@ const ACTIONS: Record<string, string> = {
   'auth.setup': 'Set the admin password',
   'auth.password': 'Changed own password',
   'auth.failed': 'Bad credentials',
+  'auth.certificate': 'Signed in with a certificate',
+  'certauth.update': 'Changed certificate login',
+  'certauth.map': 'Mapped a certificate',
+  'certauth.unmap': 'Removed a certificate mapping',
   'access.denied': 'Refused request',
   'user.create': 'Created user',
   'user.update': 'Changed user',
@@ -1227,6 +1231,7 @@ const CATEGORIES: { value: string; label: string }[] = [
   { value: 'group.', label: 'Groups' },
   { value: 'acl.', label: 'Access rules' },
   { value: 'apikey.', label: 'API keys' },
+  { value: 'certauth.', label: 'Certificate login' },
   { value: 'metric.', label: 'Deleted metrics' },
   { value: 'datapoints.', label: 'Deleted data points' },
   { value: 'job.', label: 'Jobs' },

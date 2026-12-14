@@ -133,7 +133,7 @@ pub struct ApiKey {
 impl ApiKey {
     /// Fill `rules` from `permission` and `metrics` for keys stored before
     /// rules existed.
-    fn normalized(mut self) -> ApiKey {
+    pub(crate) fn normalized(mut self) -> ApiKey {
         if self.rules.is_empty() {
             self.rules = if self.metrics.is_empty() {
                 vec![KeyRule::new("*", self.permission)]
@@ -210,6 +210,9 @@ pub(crate) struct Cache {
     pub users: BTreeMap<String, UserRecord>,
     pub groups: BTreeMap<String, Group>,
     pub rules: Vec<AclRule>,
+    /// Client-certificate login: CA and mode, and the mappings.
+    pub cert: crate::cert::CertAuth,
+    pub cert_maps: Vec<crate::cert::CertMapping>,
     /// Records were read from the store at least once.
     pub loaded: bool,
 }
@@ -270,6 +273,7 @@ pub struct Security {
     argon: Argon2<'static>,
     argon_slots: tokio::sync::Semaphore,
     audit: Arc<dyn AuditStore>,
+    pub(crate) cert_infos: crate::cert::InfoCache,
 }
 
 /// Concurrent Argon2 computations (19 MiB each).
@@ -329,6 +333,7 @@ impl Security {
             argon: Argon2::new(Algorithm::Argon2id, Version::V0x13, params),
             argon_slots: tokio::sync::Semaphore::new(ARGON_PARALLEL),
             audit: Arc::new(MemoryAuditStore::default()),
+            cert_infos: Default::default(),
         }
     }
 
@@ -421,13 +426,16 @@ impl Security {
                 if let Some(g) = parse::<Group>(&k, &v) {
                     cache.groups.insert(g.name.clone(), g);
                 }
-            } else if k.starts_with(KEY_ACL)
-                && let Some(r) = parse::<AclRule>(&k, &v)
-            {
-                cache.rules.push(r);
+            } else if k.starts_with(KEY_ACL) {
+                if let Some(r) = parse::<AclRule>(&k, &v) {
+                    cache.rules.push(r);
+                }
+            } else {
+                crate::cert::load(&mut cache, &k, &v);
             }
         }
         cache.rules.sort_by(|a, b| (a.created, &a.id).cmp(&(b.created, &b.id)));
+        cache.cert_maps.sort_by(|a, b| (a.created, &a.id).cmp(&(b.created, &b.id)));
         let admin_now_set = cache.admin_hash.is_some();
         *self.write() = cache;
         if admin_now_set {
@@ -649,6 +657,9 @@ impl Security {
         }
         self.store.delete(&format!("{KEY_APIKEY}{id}")).await?;
         self.write().keys.retain(|_, k| k.id != id);
+        if let Err(e) = self.delete_cert_mappings_of(&crate::cert::CertTarget::ApiKey(id.to_string())).await {
+            tracing::warn!(error = %e, key = id, "certificate mappings of a revoked key were not deleted");
+        }
         Ok(true)
     }
 

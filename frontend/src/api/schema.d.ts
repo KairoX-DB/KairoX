@@ -318,6 +318,83 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/certauth": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Client-certificate login: mode, trusted CA, mappings. */
+        get: operations["get_certauth"];
+        /**
+         * Change the mode and/or upload the CA (PEM) client certificates must chain
+         *     to. The HTTPS listener of every node applies it within seconds.
+         */
+        put: operations["update_certauth"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/certauth/inspect": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * What a certificate (PEM) says, whether the uploaded CA trusts it and whom
+         *     it signs in as.
+         */
+        post: operations["inspect_certificate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/certauth/mappings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Map certificates (by subject, alternative name or fingerprint) to a user
+         *     or an API key.
+         */
+        post: operations["create_cert_mapping"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/certauth/mappings/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["delete_cert_mapping"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/cluster": {
         parameters: {
             query?: never;
@@ -1550,6 +1627,85 @@ export interface components {
             unit?: string | null;
             description?: string | null;
         };
+        /** @description Fields left out stay as they are; `ca_pem: ""` removes the CA. */
+        CertAuthUpdate: {
+            mode?: components["schemas"]["CertMode"] | null;
+            /** @description PEM text of one or more CA certificates. */
+            ca_pem?: string | null;
+        };
+        CertAuthView: {
+            mode: components["schemas"]["CertMode"];
+            /** @description A mode other than off and a CA: the HTTPS listener asks for certificates. */
+            active: boolean;
+            /** @description This listener serves HTTPS (certificates need it). */
+            https: boolean;
+            /** @description The uploaded CA certificates. */
+            ca: components["schemas"]["CertInfo"][];
+            /** Format: int64 */
+            updated: number;
+            mappings: components["schemas"]["CertMapping"][];
+        };
+        /**
+         * @description `subject`: the full distinguished name (`CN=line1, O=Plant`) or, without
+         *     `=`, the common name. `san`: a DNS name, e-mail, URI or IP address.
+         *     `fingerprint`: SHA-256 of the certificate in hex.
+         * @enum {string}
+         */
+        CertField: "subject" | "san" | "fingerprint";
+        CertInfo: {
+            subject: string;
+            common_name: string;
+            sans: string[];
+            issuer: string;
+            /** @description Hex SHA-256 of the certificate. */
+            fingerprint: string;
+            /**
+             * Format: int64
+             * @description Milliseconds since the epoch.
+             */
+            not_after: number;
+            is_ca: boolean;
+        };
+        CertInspect: {
+            /** @description PEM text of a client certificate (and optionally its chain). */
+            pem: string;
+        };
+        CertInspectResult: {
+            certificate: components["schemas"]["CertInfo"];
+            /** @description The uploaded CA vouches for it now. */
+            trusted: boolean;
+            trust_error?: string | null;
+            mapping?: components["schemas"]["CertMapping"] | null;
+            /** @description `user:<name>` or `api_key:<id>`, or null. */
+            signs_in_as?: string | null;
+        };
+        CertMapping: {
+            id: string;
+            field: components["schemas"]["CertField"];
+            value: string;
+            target: components["schemas"]["CertTarget"];
+            /** @description `user:<name>` or `api_key:<id>`. */
+            target_label?: string | null;
+            /** Format: int64 */
+            created: number;
+        };
+        /**
+         * @description `off`: no certificates asked for. `optional`: a mapped certificate signs
+         *     the client in; passwords and API keys keep working. `required`: every API
+         *     request needs a trusted certificate (except from the server itself).
+         * @enum {string}
+         */
+        CertMode: "off" | "optional" | "required";
+        /**
+         * @description Who a certificate signs in as: `{"kind": "user", "name": "op"}` or
+         *     `{"kind": "api_key", "name": "<key id>"}`.
+         */
+        CertTarget: {
+            kind: components["schemas"]["CertTargetKind"];
+            name: string;
+        };
+        /** @enum {string} */
+        CertTargetKind: "user" | "api_key";
         /** @enum {string} */
         CheckKind: "user" | "api_key" | "anonymous";
         /** @description Whose access to test: a user, an API key (by id) or anonymous clients. */
@@ -2074,6 +2230,11 @@ export interface components {
             tags?: {
                 [key: string]: string;
             } | null;
+        };
+        NewCertMapping: {
+            field: components["schemas"]["CertField"];
+            value: string;
+            target: components["schemas"]["CertTarget"];
         };
         NewGroup: {
             name: string;
@@ -3406,6 +3567,146 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AuthStatus"];
+                };
+            };
+        };
+    };
+    get_certauth: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CertAuthView"];
+                };
+            };
+        };
+    };
+    update_certauth: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CertAuthUpdate"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CertAuthView"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Errors"];
+                };
+            };
+        };
+    };
+    inspect_certificate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CertInspect"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CertInspectResult"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Errors"];
+                };
+            };
+        };
+    };
+    create_cert_mapping: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewCertMapping"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CertMapping"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Errors"];
+                };
+            };
+        };
+    };
+    delete_cert_mapping: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Errors"];
                 };
             };
         };

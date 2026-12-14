@@ -90,6 +90,12 @@ export type NewRule = Schemas['NewRule']
 export type CheckSubject = Schemas['CheckSubject']
 export type AccessCheckResult = Schemas['AccessCheckResult']
 export type AuditEvent = Schemas['AuditEvent']
+export type CertMode = Schemas['CertMode']
+export type CertField = Schemas['CertField']
+export type CertAuthView = Schemas['CertAuthView']
+export type CertMapping = Schemas['CertMapping']
+export type NewCertMapping = Schemas['NewCertMapping']
+export type CertInspectResult = Schemas['CertInspectResult']
 export type AuditOutcome = Schemas['AuditOutcome']
 export interface AuditFilter {
   from?: number
@@ -258,6 +264,13 @@ export const api = {
     for (const [k, v] of Object.entries(f)) if (v !== undefined && v !== '') q.set(k, String(v))
     return request<{ events: AuditEvent[] }>(`/api/v1/audit?${q}`).then((r) => r.events)
   },
+  certAuth: () => request<CertAuthView>('/api/v1/certauth'),
+  updateCertAuth: (u: { mode?: CertMode; ca_pem?: string }) =>
+    request<CertAuthView>('/api/v1/certauth', { method: 'PUT', body: JSON.stringify(u) }),
+  createCertMapping: (m: NewCertMapping) => request<CertMapping>('/api/v1/certauth/mappings', post(m)),
+  deleteCertMapping: (id: string) =>
+    request<void>(`/api/v1/certauth/mappings/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  inspectCertificate: (pem: string) => request<CertInspectResult>('/api/v1/certauth/inspect', post({ pem })),
   revokeApiKey: (id: string) => request<void>(`/api/v1/apikeys/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 
   jobs: () => request<{ jobs: Job[] }>('/api/v1/jobs').then((r) => r.jobs),

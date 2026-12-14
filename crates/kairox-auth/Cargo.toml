@@ -19,8 +19,10 @@ sha2.workspace = true
 subtle.workspace = true
 tokio.workspace = true
 tracing.workspace = true
+x509-parser.workspace = true
 
 [dev-dependencies]
+rcgen.workspace = true
 tempfile.workspace = true
 
 [lints]

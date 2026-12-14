@@ -14,6 +14,7 @@ import {
   IconDatabaseExport,
   IconDatabaseImport,
   IconFileText,
+  IconCertificate,
   IconKey,
   IconLock,
   IconShield,
@@ -45,6 +46,7 @@ import {
   SecurityOverview,
   UsersPage,
 } from './pages/Security.tsx'
+import CertificatesPage from './pages/SecurityCertificates.tsx'
 import SettingsSection, { SettingsGroup, SettingsIndex } from './pages/Settings.tsx'
 
 /** Pages that are lists and forms scroll inside the main area; the window itself never scrolls. */
@@ -76,6 +78,7 @@ const SECURITY: SectionItem[] = [
   { to: 'groups', label: 'Groups', icon: IconUsersGroup, adminOnly: true },
   { to: 'rules', label: 'Metric access', icon: IconLock, adminOnly: true },
   { to: 'keys', label: 'API keys', icon: IconKey, adminOnly: true },
+  { to: 'certificates', label: 'Certificates', icon: IconCertificate, adminOnly: true },
   { to: 'audit', label: 'Audit log', icon: IconFileText, adminOnly: true },
   { to: 'account', label: 'Your account', icon: IconUser },
 ]
@@ -127,6 +130,7 @@ export default function App() {
           <Route path="groups" element={<GroupsPage />} />
           <Route path="rules" element={<RulesPage />} />
           <Route path="keys" element={<KeysPage />} />
+          <Route path="certificates" element={<CertificatesPage />} />
           <Route path="audit" element={<AuditPage />} />
           <Route path="account" element={<AccountPage />} />
         </Route>

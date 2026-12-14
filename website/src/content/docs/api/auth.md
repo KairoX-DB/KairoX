@@ -51,3 +51,33 @@ curl -u admin:"$ADMIN_PASSWORD" -X POST localhost:8080/api/v1/apikeys \
 
 The response contains the key (`kx_...`) **once**. Store it safely; KairoX
 keeps only its SHA-256 hash. See [API keys](../../security/api-keys/).
+
+## Client certificates
+
+With HTTPS on, clients can sign in with a certificate instead of a password
+or key. Set it up under **Security → Certificates**:
+
+1. Upload the CA that signs your client certificates (PEM).
+2. Map certificates to a user or an API key, by subject (`line1-collector`
+   or `CN=line1-collector, O=Plant`), by an alternative name (DNS name,
+   e-mail, URI, IP) or by SHA-256 fingerprint. Paste a certificate into
+   **Check a certificate** to see its fields and whom it would sign in as.
+3. Choose the mode:
+   - **Optional**: a mapped certificate signs the client in; passwords and
+     API keys keep working.
+   - **Required**: every API request must carry a certificate the CA
+     trusts (requests from the server itself excepted). The UI only lets
+     you require certificates from a browser that sent one, so you cannot
+     lock yourself out.
+
+A certificate from another CA, or an expired one, fails the TLS handshake.
+Each node applies a changed CA or mode within seconds. Certificate sign-ins
+appear in the audit log as `auth.certificate` (once an hour per certificate
+and client address; refusals too).
+
+```sh
+curl --cert line1.pem --key line1.key https://kairox:8443/api/v1/auth/status
+```
+
+API: `GET/PUT /api/v1/certauth`, `POST /api/v1/certauth/mappings`,
+`DELETE /api/v1/certauth/mappings/{id}`, `POST /api/v1/certauth/inspect`.

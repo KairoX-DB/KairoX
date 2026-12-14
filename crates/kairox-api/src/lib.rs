@@ -32,6 +32,7 @@ pub mod accounts;
 pub mod annotations;
 pub mod assets;
 pub mod auth;
+pub mod certauth;
 pub mod cluster;
 pub mod compression;
 pub mod connector;
@@ -318,7 +319,10 @@ pub fn router_with(api: Arc<Api>, opts: ApiOptions) -> Router {
     let settings = api.settings.get().cloned();
     let mut app = data_routes(api);
     if opts.admin {
-        app = app.merge(auth::routes(auth_state.clone())).merge(accounts::routes(auth_state.clone()));
+        app = app
+            .merge(auth::routes(auth_state.clone()))
+            .merge(accounts::routes(auth_state.clone()))
+            .merge(certauth::routes(auth_state.clone()));
         if let Some(s) = settings {
             app = app.merge(settings::routes(s));
         }

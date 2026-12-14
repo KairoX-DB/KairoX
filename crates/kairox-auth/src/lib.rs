@@ -10,6 +10,7 @@
 pub mod accounts;
 pub mod acl;
 pub mod audit;
+pub mod cert;
 pub mod security;
 pub mod store;
 

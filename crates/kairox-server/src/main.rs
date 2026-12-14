@@ -174,8 +174,12 @@ impl SecretStore for CassandraJobs {
     }
 }
 
-fn tls_config(files: &TlsFiles, alpn: &[&[u8]]) -> Result<Arc<kairox_api::tls::ServerConfig>, String> {
-    kairox_api::tls::server_config(&files.cert_file, &files.key_file, alpn)
+/// The HTTPS config: the certificate files, and the CA client certificates
+/// must chain to when client-certificate login is on (Security page).
+fn http_tls_config(files: &TlsFiles, security: &Security) -> Result<Arc<kairox_api::tls::ServerConfig>, String> {
+    let c = security.cert_auth();
+    let cas = if c.active() { c.ca_ders() } else { vec![] };
+    kairox_api::tls::server_config_with_clients(&files.cert_file, &files.key_file, HTTP_ALPN, &cas)
 }
 
 const HTTP_ALPN: &[&[u8]] = &[b"h2", b"http/1.1"];
@@ -317,7 +321,7 @@ async fn main() -> ExitCode {
         jobs.set_kairosdb(Arc::new(KairosDbOnCassandra(c)));
     }
 
-    let http_tls = match cfg.http.tls.as_ref().map(|f| tls_config(f, HTTP_ALPN)).transpose() {
+    let http_tls = match cfg.http.tls.as_ref().map(|f| http_tls_config(f, &security)).transpose() {
         Ok(t) => t,
         Err(e) => {
             tracing::error!("http tls: {e}");
@@ -410,7 +414,10 @@ async fn main() -> ExitCode {
 
     let rustls = http_tls.map(axum_server::tls_rustls::RustlsConfig::from_config);
     if let Some(r) = &rustls {
-        spawn_cert_reload(cfg.http.tls.clone(), r.clone());
+        spawn_cert_reload(cfg.http.tls.clone(), r.clone(), security.clone());
+        spawn_client_ca_watch(cfg.http.tls.clone(), r.clone(), security.clone());
+    } else if security.cert_auth().active() {
+        tracing::warn!("client-certificate login is on but [http] tls is not set: certificates need HTTPS");
     }
     let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
     let mut servers = tokio::task::JoinSet::new();
@@ -611,14 +618,50 @@ async fn serve_https(
         .map_err(|e| e.to_string())
 }
 
+/// Apply a changed client-certificate CA or mode (made on the Security page
+/// of any node) to the HTTPS listener within seconds.
+fn spawn_client_ca_watch(
+    files: Option<TlsFiles>,
+    rustls: axum_server::tls_rustls::RustlsConfig,
+    security: Arc<Security>,
+) {
+    let Some(files) = files else { return };
+    tokio::spawn(async move {
+        let key = |s: &Security| {
+            let c = s.cert_auth();
+            (c.active(), c.ca_pem)
+        };
+        let mut last = key(&security);
+        loop {
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            security.reload_if_stale().await;
+            let now = key(&security);
+            if now == last {
+                continue;
+            }
+            match http_tls_config(&files, &security) {
+                Ok(c) => {
+                    rustls.reload_from_config(c);
+                    tracing::info!(client_certificates = now.0, "https: client certificate settings applied");
+                    last = now;
+                }
+                Err(e) => {
+                    tracing::error!("https: client certificate settings not applied, keeping the old ones: {e}");
+                    last = now;
+                }
+            }
+        }
+    });
+}
+
 /// Reload the HTTPS certificate on SIGHUP (after renewal).
-fn spawn_cert_reload(files: Option<TlsFiles>, rustls: axum_server::tls_rustls::RustlsConfig) {
+fn spawn_cert_reload(files: Option<TlsFiles>, rustls: axum_server::tls_rustls::RustlsConfig, security: Arc<Security>) {
     #[cfg(unix)]
     tokio::spawn(async move {
         let Some(files) = files else { return };
         let Ok(mut hup) = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::hangup()) else { return };
         while hup.recv().await.is_some() {
-            match tls_config(&files, HTTP_ALPN) {
+            match http_tls_config(&files, &security) {
                 Ok(c) => {
                     rustls.reload_from_config(c);
                     tracing::info!("https certificate reloaded");
@@ -628,7 +671,7 @@ fn spawn_cert_reload(files: Option<TlsFiles>, rustls: axum_server::tls_rustls::R
         }
     });
     #[cfg(not(unix))]
-    let _ = (files, rustls);
+    let _ = (files, rustls, security);
 }
 
 /// SIGTERM (systemd, Docker, Kubernetes) or Ctrl-C.

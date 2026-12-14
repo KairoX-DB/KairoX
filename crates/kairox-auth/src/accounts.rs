@@ -170,6 +170,7 @@ impl Security {
             return Err(no_user(name));
         }
         self.delete_rules_of(&Subject::User(name.to_string())).await?;
+        self.delete_cert_mappings_of(&crate::cert::CertTarget::User(name.to_string())).await?;
         self.store.delete(&format!("{KEY_USER}{name}")).await?;
         self.write().users.remove(name);
         self.end_logins(name);
