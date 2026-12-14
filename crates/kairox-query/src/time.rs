@@ -102,6 +102,10 @@ impl Step {
         if rel.value <= 0 {
             return Err("sampling value must be greater than 0".into());
         }
+        // Longer steps leave the calendar (years 1 to 9999) after one step.
+        if rel.millis() > kairox_core::time::MAX_TIME - kairox_core::time::MIN_TIME {
+            return Err("sampling must be shorter than 10,000 years".into());
+        }
         let utc = tz.is_utc();
         let cal = |unit| Step::Calendar { unit, n: rel.value, tz: tz.clone() };
         Ok(match rel.unit {
@@ -217,11 +221,17 @@ impl Buckets {
                 (s, s.saturating_add(w))
             }
             Step::Calendar { .. } => {
-                let mut k = (ts - self.origin).div_euclid(self.step.approx_ms().max(1));
-                while self.step.add(self.origin, k) > ts {
+                let mut k = ts.saturating_sub(self.origin).div_euclid(self.step.approx_ms().max(1));
+                // `add` saturates at the ends of the calendar: stop when a
+                // step no longer moves, or these loops would never end.
+                while self.step.add(self.origin, k) > ts
+                    && self.step.add(self.origin, k - 1) < self.step.add(self.origin, k)
+                {
                     k -= 1;
                 }
-                while self.step.add(self.origin, k + 1) <= ts {
+                while self.step.add(self.origin, k + 1) <= ts
+                    && self.step.add(self.origin, k + 1) > self.step.add(self.origin, k)
+                {
                     k += 1;
                 }
                 (self.step.add(self.origin, k), self.step.add(self.origin, k + 1))
@@ -240,6 +250,20 @@ mod tests {
 
     fn rel(value: i64, unit: TimeUnit) -> RelTime {
         RelTime { value, unit }
+    }
+
+    #[test]
+    fn steps_beyond_the_calendar_end() {
+        let tz = Tz::utc();
+        assert!(Step::new(rel(253_402_300_800_000, TimeUnit::Months), &tz).is_err());
+        assert!(Step::new(rel(i64::MAX, TimeUnit::Milliseconds), &tz).is_err());
+        // Steps that run off the calendar still give a bucket, without looping.
+        let step = Step::new(rel(9_000, TimeUnit::Years), &tz).unwrap();
+        let b = Buckets::new(step.clone(), step.align(0));
+        let (s, e) = b.bucket(0);
+        assert!(s <= 0 && e > 0);
+        let (s2, e2) = b.bucket(e);
+        assert!(s2 >= s && e2 >= e);
     }
 
     #[test]

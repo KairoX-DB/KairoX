@@ -78,7 +78,7 @@ Per element; "R" = residual risk after the listed controls.
 | Cassandra (F4) | **T**, **I** | DB admin edits audit rows | Signature seal shows edits to signatures; Cassandra auth/TLS | Audit rows can be deleted by a Cassandra superuser (G6) |
 | WAL / local disk (F8) | **T** | Corrupted or crafted segment | CRC per record, torn tails cut on open, fuzz tests (`tests/fuzz`) | Disk not encrypted by KairoX (platform's job, H8) |
 | | **D** | Disk full | WAL budget -> 503 backpressure | |
-| Parsers (ingest JSON, query JSON, WAL codec) | **D** (crash) | Crafted input panics a handler | Fuzz-style property tests; overflow fixed in this review | Fuzzing is short and in-CI only (no corpus, no coverage guidance) |
+| Parsers and query engine (ingest JSON, query JSON, WAL codec) | **D** (crash, hang) | Crafted input panics a handler or loops | Fuzz-style property tests with a 20 s per-request limit; overflow and an endless loop fixed in this review | Fuzzing is short and in-CI only (no corpus, no coverage guidance) |
 | Object store (F6) | **I** | Leaked backup | Backups encrypted with a passphrase | Exports (CSV/Parquet) are not encrypted |
 | Kafka (F7) | **I**, **T** | Sniffing or injecting batches | Network isolation | TLS/SASL pending (Track B) |
 | Supply chain | **T** | Malicious or vulnerable crate | `cargo deny` in CI (advisories, licenses, sources), `Cargo.lock` committed, Dependabot | Unmaintained `chrono`/`humantime` (transitive); CodeQL alerts not reviewed here (G8) |
@@ -91,6 +91,10 @@ Fixed in phase 4:
   milliseconds) or extreme absolute times overflowed (panic in debug builds,
   wrong buckets in release). Query times are now clamped to years 1 to 9999
   and the relative-time arithmetic saturates (`kairox-query`).
+- A `gaps` (or any calendar) aggregator whose sampling ran past the end of
+  the calendar (for example 10^14 months) looped forever on a query thread:
+  a denial of service by one request. Sampling is now limited to less than
+  10,000 years and bucket stepping stops at the calendar's end.
 - A damaged WAL record header could make the reader allocate up to 256 MiB
   before noticing the file is shorter; it now reads at most what the file has.
 - The golden test comparison tolerated 1 ms timestamp differences

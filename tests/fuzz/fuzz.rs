@@ -511,4 +511,13 @@ fn found_by_fuzzing() {
         let (s, body) = post("/api/v1/datapoints/query", &q);
         assert_eq!(s, 200, "{body}\n{q}");
     }
+    // Hung: `gaps` stepping past the end of the calendar never finished.
+    let q = json!({"start_absolute": 0, "time_zone": "Asia/Kolkata", "metrics": [{"name": "fz.text", "aggregators": [
+        {"name": "gaps", "sampling": {"unit": "months", "value": 253_402_300_800_000i64}, "align_start_time": true}]}]});
+    let (s, body) = post("/api/v1/datapoints/query", &q);
+    assert_eq!(s, 400, "{body}");
+    assert!(body.contains("10,000 years"), "{body}");
+    let q = json!({"start_absolute": 0, "metrics": [{"name": "fz.text", "aggregators": [
+        {"name": "gaps", "sampling": {"unit": "years", "value": 9000}}]}]});
+    assert_eq!(post("/api/v1/datapoints/query", &q).0, 200);
 }

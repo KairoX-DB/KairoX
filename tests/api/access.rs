@@ -81,7 +81,10 @@ async fn users_groups_and_rules_in_authenticated_mode() {
 
     let bob = basic("bob", USER_PW);
     let (_, st) = t.call("GET", "/api/v1/auth/status", Some(&bob), None).await;
-    assert_eq!(st["principal"], json!({"kind": "user", "name": "bob", "admin": false, "groups": ["operators"]}));
+    assert_eq!(
+        st["principal"],
+        json!({"kind": "user", "name": "bob", "admin": false, "groups": ["operators"], "full_name": "bob"})
+    );
     assert_eq!(t.call("GET", "/api/v1/users", Some(&bob), None).await.0, 403, "not an administrator");
 
     // Nothing granted yet.
