@@ -20,11 +20,11 @@ It runs unattended, about 50 minutes, in this order:
 
 | Test | What | Pass when |
 |---|---|---|
-| P8 | `scripts/validation/iq.sh` on each server (binary copied out of the container) and `scripts/validation/oq.py` against each | both exit 0 everywhere |
+| P8 | `scripts/validation/iq.sh` on each server (binary copied out of the container; config and data folder read from the install: `KAIROX_CONFIG_DIR` in `/opt/kairox/.env`, `data_dir` in that config, and the host folder mounted there) and `scripts/validation/oq.py` against each | both exit 0 everywhere |
 | P6 | Set `security.signatures.deletes` on the first server; an unsigned delete on every server | 428 everywhere within 60 s; the setting is reset afterwards |
 | P4 | `db_snapshot` on the first server, download from the second, upload and restore into a fresh keyspace on a throwaway KairoX container (port 18080 on the first server) | SHA-256 of the download matches; point counts match |
 | P2 | Stop every Cassandra container for 60 s under load (30,000 points/s) | every query during the outage answers 200 with `X-KairoX-Partial: storage-unavailable`; loadgen's ledger verifies; same count through every server |
-| T13 | Gate: 280,000 points/s for 30 min through all servers but the last; `docker kill` of the last kairox at minute 10 | ledger verifies (no lost or doubled points); at least 95% of the target rate |
+| T13 | Gate: 280,000 points/s for 30 min through all servers but the last; `docker kill` of the last kairox at minute 10, started again when the load ends. The loadgens run detached on the first server (`setsid nohup`, output in `~/kx-cluster-test/gate_*.log`, exit code in `gate_*.rc`); the kill and restart follow the server's clock, so a dropped SSH session changes nothing | ledger verifies (no lost or doubled points); at least 95% of the target rate; every write-ahead backlog back to 0 within `--max-drain` after the load (the drain time is in the summary) |
 
 Results go to `cluster-test-results/<time>/` (or `--out DIR`):
 
@@ -50,6 +50,8 @@ Options:
 | `--password-file` | `admin_password` in `/etc/kairox/credentials.txt` on the first server | admin password |
 | `--loadgen` | `target/release/kairox-loadgen` | copied to the first server |
 | `--out` | `cluster-test-results/<time>` | result folder |
+| `--rf` | `2` | copies of every point (replication factor): set on the cluster's keyspace before the tests (Cluster → Storage) in bundle mode, on the test keyspace in own-process mode |
+| `--max-drain` | `900` | T13: most seconds from the end of the load until every write-ahead backlog is 0 |
 
 Run single tests by name instead of `phase4` (`P2 P6`). Environment:
 `KX_GATE_SECS`, `KX_GATE_RATE`, `KX_GATE_MIN` (share of the rate, 0.95)

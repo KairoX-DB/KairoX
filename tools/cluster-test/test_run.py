@@ -105,3 +105,79 @@ class Commands(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RunTwoFixes(unittest.TestCase):
+    """Run-2 field report: IQ read the wrong data folder, T13's load died
+    with its SSH session, no replication option and no drain time."""
+
+    def test_rf_and_max_drain_options(self):
+        a = parse("--servers", "10.0.0.1", "--ssh-key", "k", "T13")
+        self.assertEqual((a.rf, a.max_drain), (2, 900))
+        a = parse("--servers", "10.0.0.1", "--ssh-key", "k", "T13", "--rf", "3", "--max-drain", "600")
+        self.assertEqual((a.rf, a.max_drain), (3, 600))
+        self.assertIn("--rf", refused("--servers", "10.0.0.1", "--ssh-key", "k", "T13", "--rf", "4"))
+
+    def env(self, d: str, **cfg) -> "run.Env":
+        return run.Env({"ssh_key": "k", "user": "u", "nodes": [{"name": "kx 1", "host": "h1"}], "state_dir": d, **cfg})
+
+    def test_replication_follows_rf(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assertEqual(run.replication(self.env(d, rf=3)), "replication = { dc_write = 3 }\n")
+            self.assertEqual(run.replication(self.env(d, replication={"dc1": 1})), "replication = { dc1 = 1 }\n")
+
+    def test_gate_schedule_follows_server_time(self):
+        st = {"killed": False, "restarted": False, "drain": None, "done": False}
+        self.assertEqual(run.gate_step(st, 100, 1800, 600, 900), [])
+        self.assertEqual(run.gate_step(st, 600, 1800, 600, 900), ["kill"])
+        st["killed"] = True
+        # Nothing restarts it early, however long the client was away.
+        self.assertEqual(run.gate_step(st, 1799, 1800, 600, 900), [])
+        self.assertEqual(run.gate_step(st, 1800, 1800, 600, 900), ["restart", "drain?", "done?"])
+        st["restarted"] = True
+        st["drain"] = 30.0
+        self.assertEqual(run.gate_step(st, 1900, 1800, 600, 900), ["done?"])
+        st["drain"] = None
+        self.assertEqual(run.gate_step(st, 1800 + 961, 1800, 600, 900), ["done?"])
+
+    def test_detached_launcher_writes_log_and_exit_code(self):
+        import os
+        import subprocess
+        with tempfile.TemporaryDirectory() as d:
+            home = Path(d) / "home"
+            (home / run.DIR).mkdir(parents=True)
+            lg = home / run.DIR / "kairox-loadgen"
+            lg.write_text("#!/bin/sh\necho \"args $*\"\necho 'verify             OK: every accepted point is stored (5)'\nexit 3\n")
+            lg.chmod(0o755)
+            base, script = run.launcher(self.env(d), {"name": "kx 1", "host": "h1"}, "gate", 100, 60, 900)
+            self.assertTrue(base.startswith("$HOME/"))
+            path = home / "l.sh"
+            path.write_text(script)
+            subprocess.run(["sh", str(path)], env={**os.environ, "HOME": str(home)}, check=True)
+            stem = base.replace("$HOME", str(home))
+            self.assertEqual(Path(stem + ".rc").read_text().strip(), "3")
+            log = Path(stem + ".log").read_text()
+            self.assertIn("--prefix gate_kx_1 --verify --verify-wait 900", log)
+            self.assertEqual(run.parse_summary(log, 3)["verify"], "OK: every accepted point is stored (5)")
+
+    def test_bundle_paths_read_the_install(self):
+        import os
+        import subprocess
+        with tempfile.TemporaryDirectory() as d:
+            app, conf, bin_ = Path(d) / "app", Path(d) / "conf", Path(d) / "bin"
+            for p in (app, conf, bin_):
+                p.mkdir()
+            (app / ".env").write_text(f"KAIROX_CONFIG_DIR={conf}\nKAIROX_DATA_DIR=/srv/kx\n")
+            (conf / "kairox.toml").write_text('[node]\ndata_dir = "/data/in/container"\n')
+            docker = bin_ / "docker"
+            docker.write_text('#!/bin/sh\ncase "$1" in ps) echo c0ffee ;; inspect) echo "$3" | grep -q /data/in/container && '
+                              'echo /mnt/big/kairox ;; esac\n')
+            docker.chmod(0o755)
+            sh = run.bundle_paths_sh("", "kairox", str(app)) + 'echo "$cfg|$dd"'
+            env = {**os.environ, "PATH": f"{bin_}:{os.environ['PATH']}"}
+            out = subprocess.run(["sh", "-c", sh], env=env, capture_output=True, text=True).stdout.strip()
+            self.assertEqual(out, f"{conf}/kairox.toml|/mnt/big/kairox")
+            # No container to ask: the data folder from the bundle's .env.
+            docker.write_text("#!/bin/sh\nexit 0\n")
+            out = subprocess.run(["sh", "-c", sh], env=env, capture_output=True, text=True).stdout.strip()
+            self.assertEqual(out, f"{conf}/kairox.toml|/srv/kx/kairox")

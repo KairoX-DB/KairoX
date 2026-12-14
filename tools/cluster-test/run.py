@@ -84,6 +84,10 @@ class Env:
         self.first = self.nodes[0]["host"]
         self.sudo = "" if self.user == "root" else "sudo -n "
         self.project = self.cfg.get("project", "kairox")
+        # Copies of every point in the test keyspace (--rf).
+        self.rf = int(self.cfg.get("rf", 2))
+        # Longest drain of the write-ahead logs after T13's load (--max-drain).
+        self.max_drain = float(self.cfg.get("max_drain", 900))
         state = Path(os.path.expanduser(self.cfg.get("state_dir", "~/.kairox-cluster-test")))
         state.mkdir(parents=True, exist_ok=True)
         self.secret = "" if bundle else self._keep(state / "secret", lambda: secrets.token_urlsafe(24))
@@ -166,8 +170,9 @@ def contacts(env: Env) -> list[str]:
 
 
 def replication(env: Env) -> str:
-    """Optional `replication` in the server file, e.g. {"dc_write": 3}."""
-    r = env.cfg.get("replication")
+    """`replication` in the server file, e.g. {"dc_write": 3}; otherwise
+    --rf copies in the write datacenter (`datacenter`, default dc_write)."""
+    r = env.cfg.get("replication") or {env.cfg.get("datacenter", "dc_write"): env.rf}
     return "" if not r else "replication = { " + ", ".join(f"{k} = {v}" for k, v in r.items()) + " }\n"
 
 
@@ -404,32 +409,163 @@ def t8(env: Env):
 
 
 def t13(env: Env):
-    """Gate: 280k points/s for 30 min, one KairoX killed at minute 10; the
-    ledger (every accepted point stored once) checked by loadgen --verify.
-    KX_GATE_SECS shortens it and KX_GATE_RATE lowers it on small test
-    machines; KX_GATE_MIN is the share of the rate that must be reached."""
+    """Gate: 280k points/s for 30 min, one KairoX killed at minute 10 and
+    started again when the load ends; the ledger (every accepted point
+    stored once) checked by loadgen --verify, and the drain (time from the
+    end of the load until every write-ahead backlog is 0) at most
+    --max-drain. The loadgens run on the server detached from SSH, and the
+    kill and restart follow the time elapsed on the server since they
+    started, so a dropped SSH session changes nothing. KX_GATE_SECS
+    shortens it and KX_GATE_RATE lowers it on small test machines;
+    KX_GATE_MIN is the share of the rate that must be reached."""
     secs = int(os.environ.get("KX_GATE_SECS", "1800"))
     rate = int(os.environ.get("KX_GATE_RATE", "280000"))
     floor = float(os.environ.get("KX_GATE_MIN", "0.95"))
     victim = env.nodes[-1]
-    procs = loadgen(env, env.nodes[:-1], "gate", rate, secs, verify_wait=900)
-    time.sleep(secs // 3)
-    stop(env, victim, "KILL")
-    note(f"killed {victim['name']} at {secs // 3} s")
+    kill_at = secs // 3
+    runs = loadgen_detached(env, env.nodes[:-1], "gate", rate, secs, verify_wait=900)
+    note(f"loadgens started on {env.first} at server time {runs['t0']:.1f}: {[r['log'] for r in runs['runs']]}")
+    st = {"killed": False, "restarted": False, "drain": None, "done": False}
+    deadline = secs + 900 + env.max_drain + 600
+    el = 0.0
     try:
-        rows = summary(procs)
+        while True:
+            try:
+                el = server_elapsed(env, runs["t0"])
+            except Exception as e:  # a dropped SSH call: try again
+                note(f"server clock: {e}")
+                time.sleep(5)
+                continue
+            for action in gate_step(st, el, secs, kill_at, env.max_drain):
+                if action == "kill":
+                    stop(env, victim, "KILL")
+                    st["killed"] = True
+                    note(f"killed {victim['name']} at {el:.0f} s")
+                elif action == "restart":
+                    start(env, victim)
+                    st["restarted"] = True
+                    note(f"started {victim['name']} again at {el:.0f} s (load over)")
+                elif action == "drain?":
+                    b = backlogs(env)
+                    if b is not None and not any(b.values()):
+                        st["drain"] = max(0.0, el - secs)
+                        note(f"write-ahead logs drained {st['drain']:.0f} s after the load: {b}")
+                elif action == "done?":
+                    st["done"] = all(rc is not None for rc in loadgen_codes(env, runs))
+            if st["done"] and (st["drain"] is not None or el - secs > env.max_drain + 60):
+                break
+            if el > deadline:
+                raise AssertionError(f"T13 still running after {el:.0f} s; loadgen logs on {env.first}: "
+                                     f"{[r['log'] for r in runs['runs']]}")
+            time.sleep(5)
     finally:
-        start(env, victim)
+        if st["killed"] and not st["restarted"]:
+            start(env, victim)
+    rows = loadgen_rows(env, runs)
     accepted = sum(num(r.get("points accepted")) for r in rows)
     elapsed = max([num(r.get("elapsed")) for r in rows] + [1.0])
     achieved = accepted / elapsed
-    RESULTS["T13"] = {"rate": rate, "secs": secs, "accepted": accepted, "points_per_s": round(achieved),
-                      "killed": victim["name"], "load": rows}
-    msg = (f"{accepted:.0f} points in {elapsed:.0f} s = {achieved:,.0f}/s (target {rate:,}); "
-           f"{victim['name']} killed at {secs // 3} s; latency {[r.get('latency', '?') for r in rows]}")
+    drain = st["drain"]
+    RESULTS["T13"] = {"rate": rate, "secs": secs, "rf": env.rf, "accepted": accepted, "points_per_s": round(achieved),
+                      "killed": victim["name"], "killed_at_s": kill_at, "drain_s": drain,
+                      "max_drain_s": env.max_drain, "load": rows}
+    drained = f"drained in {drain:.0f} s" if drain is not None else f"not drained within {env.max_drain + 60:.0f} s"
+    msg = (f"{accepted:.0f} points in {elapsed:.0f} s = {achieved:,.0f}/s (target {rate:,}, rf {env.rf}); "
+           f"{victim['name']} killed at {kill_at} s, back at {secs} s; {drained} (max {env.max_drain:.0f} s); "
+           f"latency {[r.get('latency', '?') for r in rows]}")
     assert verified(rows), f"ledger mismatch: {msg}; {rows}"
     assert achieved >= floor * rate, f"too slow: {msg}"
+    assert drain is not None and drain <= env.max_drain, f"drain too slow: {msg}"
     return msg + "; ledger verified"
+
+
+def gate_step(st: dict, el: float, secs: int, kill_at: int, max_drain: float) -> list[str]:
+    """What T13 does at `el` seconds of server time since the load started."""
+    out = []
+    if not st["killed"] and el >= kill_at:
+        out.append("kill")
+    if (st["killed"] or "kill" in out) and not st["restarted"] and el >= secs:
+        out.append("restart")
+    if (st["restarted"] or "restart" in out) and st["drain"] is None and el - secs <= max_drain + 60:
+        out.append("drain?")
+    if el >= secs and not st["done"]:
+        out.append("done?")
+    return out
+
+
+def launcher(env: Env, n: dict, prefix: str, per: int, secs: int, verify_wait: int) -> tuple[str, str]:
+    """(file stem on the first host, shell script) of one detached loadgen."""
+    base = f"$HOME/{DIR}/{prefix}_{safe(n['name'])}"
+    script = ("#!/bin/sh\n"
+              f"{loadgen_env(env)}$HOME/{DIR}/kairox-loadgen --url {env.url(n, '')} --series 2000 "
+              f"--rate {per} --duration {secs} --prefix {prefix}_{safe(n['name'])} --verify --verify-wait {verify_wait} "
+              f"> {base}.log 2>&1\n"
+              f"echo $? > {base}.rc.tmp && mv {base}.rc.tmp {base}.rc\n")
+    return base, script
+
+
+def loadgen_detached(env: Env, targets: list[dict], prefix: str, rate: int, secs: int, verify_wait: int) -> dict:
+    """One verifying loadgen per target, started on the first host under
+    setsid/nohup (output, pid and exit code in files), so they outlive the
+    SSH session. Returns the server time they started at and the files."""
+    per = max(1, rate // len(targets))
+    runs, launch = [], []
+    for n in targets:
+        base, script = launcher(env, n, prefix, per, secs, verify_wait)
+        env.ssh(env.first, f"cat > {base}.sh && chmod 700 {base}.sh && rm -f {base}.rc {base}.log", stdin=script, timeout=60)
+        launch.append(f"setsid nohup sh {base}.sh >/dev/null 2>&1 < /dev/null & echo $! > {base}.pid")
+        runs.append({"name": n["name"], "log": f"{base}.log", "rc": f"{base}.rc", "pid": f"{base}.pid"})
+    out = env.ssh(env.first, "date +%s.%N; " + "; ".join(launch), timeout=60)
+    return {"t0": float(out.split()[0]), "runs": runs}
+
+
+def server_elapsed(env: Env, t0: float) -> float:
+    return float(env.ssh(env.first, "date +%s.%N", timeout=30).split()[0]) - t0
+
+
+def loadgen_codes(env: Env, runs: dict) -> list:
+    """Exit code of each detached loadgen, None while it runs."""
+    try:
+        out = env.ssh(env.first, "; ".join(f"cat {r['rc']} 2>/dev/null || echo -" for r in runs["runs"]), timeout=30)
+    except Exception as e:
+        note(f"loadgen status: {e}")
+        return [None] * len(runs["runs"])
+    return [None if x == "-" else int(x) for x in out.split()]
+
+
+def loadgen_rows(env: Env, runs: dict) -> list[dict]:
+    rows = []
+    for r in runs["runs"]:
+        text = env.ssh(env.first, f"tail -c 20000 {r['log']}", check=False, timeout=60)
+        rc = loadgen_codes(env, {"runs": [r]})[0]
+        rows.append(parse_summary(text, rc))
+    return rows
+
+
+def backlogs(env: Env) -> dict | None:
+    """Each server's write-ahead backlog as it reports it; None while one does not answer."""
+    out = {}
+    for n in env.nodes:
+        v = view(env, n)
+        me = [m for m in (v or {}).get("members", []) if m.get("id") == n["name"]]
+        if not me:
+            return None
+        out[n["name"]] = int(me[0].get("stats", {}).get("wal_backlog", 0))
+    return out
+
+
+def apply_rf(env: Env):
+    """Bundle mode: give the cluster's keyspace --rf copies (Cluster → Storage)."""
+    st, _, body = http(env, env.nodes[0], "GET", "/api/v1/cluster/storage")
+    have = None
+    if st == 200 and body and body.get("topology"):
+        ks = body["topology"].get("keyspaces") or []
+        have = max(ks[0].get("replication", {}).values(), default=None) if ks else None
+    if have == env.rf:
+        print(f"replication: {env.rf} copies already", flush=True)
+        return
+    st, _, body = http(env, env.nodes[0], "POST", "/api/v1/cluster/storage/copies", body={"copies": env.rf}, timeout=120)
+    print(f"replication: {have} -> {env.rf} copies: HTTP {st} {body}", flush=True)
 
 
 def num(v) -> float:
@@ -498,14 +634,22 @@ def summary(procs: list[subprocess.Popen]) -> list[dict]:
     out = []
     for p in procs:
         text, _ = p.communicate(timeout=7200)
-        note("loadgen output:\n" + text[-4000:])
-        row = {"exit": p.returncode}
-        for line in text.splitlines():
-            for key in ("elapsed", "points accepted", "points refused", "verify ", "latency", "errors "):
-                if line.startswith(key):
-                    row[key.strip()] = line[len(key):].strip()
-        out.append(row)
+        out.append(parse_summary(text, p.returncode))
     return out
+
+
+def parse_summary(text: str, rc) -> dict:
+    note("loadgen output:\n" + text[-4000:])
+    row = {"exit": rc}
+    for line in text.splitlines():
+        for key in ("elapsed", "points accepted", "points refused", "verify ", "latency", "errors "):
+            if line.startswith(key):
+                # The first verify line is the verdict; later ones are details.
+                if key == "verify " and "verify" in row:
+                    row.setdefault("verify notes", []).append(line[len(key):].strip())
+                    continue
+                row[key.strip()] = line[len(key):].strip()
+    return row
 
 
 def verified(rows: list[dict]) -> bool:
@@ -877,15 +1021,34 @@ def reset_settings(env: Env):
 ROOT = Path(__file__).resolve().parents[2]
 
 
+def bundle_paths_sh(sudo: str, project: str, app_dir: str = "/opt/kairox") -> str:
+    """Shell that sets $cfg (KairoX's config on the host) and $dd (its data
+    folder on the host) for a bundle install: the config folder from the
+    bundle's .env, data_dir from that config, and the host folder mounted
+    there in the kairox container (else KAIROX_DATA_DIR/kairox from .env)."""
+    fmt = "'{{range .Mounts}}{{if eq .Destination \"'\"$cdata\"'\"}}{{.Source}}{{end}}{{end}}'"
+    return (
+        f"envf={app_dir}/.env; "
+        f"cdir=$({sudo}sed -n 's/^KAIROX_CONFIG_DIR=//p' $envf 2>/dev/null | tail -n1); cfg=${{cdir:-/etc/kairox}}/kairox.toml; "
+        f"cdata=$({sudo}sed -n 's/^[[:space:]]*data_dir[[:space:]]*=[[:space:]]*\"\\(.*\\)\".*/\\1/p' $cfg 2>/dev/null | head -n1); "
+        "cdata=${cdata:-/var/lib/kairox}; "
+        f"kx=$({sudo}docker ps -q --filter label=com.docker.compose.project={project} "
+        f"--filter label=com.docker.compose.service=kairox | head -n1); "
+        f"dd=$([ -n \"$kx\" ] && {sudo}docker inspect -f {fmt} \"$kx\" 2>/dev/null); "
+        f"if [ -z \"$dd\" ]; then dd=$({sudo}sed -n 's/^KAIROX_DATA_DIR=//p' $envf 2>/dev/null | tail -n1); "
+        "dd=${dd:-/var/lib/kairox}/kairox; fi; "
+    )
+
+
 def iq_cmd(env: Env, n: dict) -> str:
     """Run scripts/validation/iq.sh (sent on stdin) on the server."""
     s = env.sudo
     if env.bundle:
-        kx = (f"$({s}docker ps -q --filter label=com.docker.compose.project={env.project} "
-              f"--filter label=com.docker.compose.service=kairox | head -n1)")
-        return (f"{s}docker cp {kx}:/usr/bin/kairox /tmp/kx-iq-kairox >/dev/null && "
-                f"{s}bash -s -- --binary /tmp/kx-iq-kairox --config /etc/kairox/kairox.toml "
-                f"--data-dir /var/lib/kairox/kairox --url http://127.0.0.1:{http_port(n)}; rc=$?; "
+        return (bundle_paths_sh(s, env.project) +
+                f"echo \"iq: config $cfg, data folder $dd\" >&2; "
+                f"{s}docker cp $kx:/usr/bin/kairox /tmp/kx-iq-kairox >/dev/null && "
+                f"{s}bash -s -- --binary /tmp/kx-iq-kairox --config \"$cfg\" "
+                f"--data-dir \"$dd\" --url http://127.0.0.1:{http_port(n)}; rc=$?; "
                 f"{s}rm -f /tmp/kx-iq-kairox; exit $rc")
     return (f"bash -s -- --binary ~/{DIR}/kairox --config /home/{env.user}/{d(n)}/kairox.toml "
             f"--data-dir {data_dir(env, n)} --url http://127.0.0.1:{http_port(n)}")
@@ -1008,6 +1171,10 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     ap.add_argument("--loadgen", default=str(Path(__file__).resolve().parents[2] / "target/release/kairox-loadgen"),
                     help="local kairox-loadgen binary, copied to the first server [target/release/kairox-loadgen]")
     ap.add_argument("--out", help="folder for summary.txt and per-test logs [cluster-test-results/<time>]")
+    ap.add_argument("--rf", type=int, default=2, choices=[1, 2, 3],
+                    help="copies of every point in the test keyspace (replication factor) [2]")
+    ap.add_argument("--max-drain", type=float, default=900,
+                    help="T13: most seconds from the end of the load until every write-ahead backlog is 0 [900]")
     a = ap.parse_args(argv)
     if a.hosts and not a.hosts.endswith(".json"):  # bundle mode: the first name is a test
         a.tests.insert(0, a.hosts)
@@ -1051,7 +1218,7 @@ def write_summary(path: Path, lines: list[str]):
 
 def bundle_env(a: argparse.Namespace) -> Env:
     nodes = [{"name": h, "host": h, "http": a.port} for h in a.servers]
-    cfg = {"ssh_key": a.ssh_key, "user": a.user, "nodes": nodes}
+    cfg = {"ssh_key": a.ssh_key, "user": a.user, "nodes": nodes, "rf": a.rf, "max_drain": a.max_drain}
     if a.password_file:
         cfg["password"] = Path(os.path.expanduser(a.password_file)).read_text().strip()
     env = Env(cfg, bundle=True)
@@ -1089,6 +1256,7 @@ def main(argv=None):
     global LOG
     a = parse_args(sys.argv[1:] if argv is None else argv)
     env = bundle_env(a) if a.servers else Env.from_file(a.hosts)
+    env.rf, env.max_drain = a.rf, a.max_drain
     if a.tests == ["setup"]:
         return setup(env)
     if a.tests == ["teardown"]:
@@ -1096,6 +1264,11 @@ def main(argv=None):
     names = test_names(a)
     if env.bundle and OWN_PROCESS_ONLY & set(names):
         raise SystemExit(f"{', '.join(sorted(OWN_PROCESS_ONLY & set(names)))} need own-process mode (hosts.json)")
+    if env.bundle:
+        try:
+            apply_rf(env)
+        except Exception as e:
+            print(f"replication: could not set {env.rf} copies: {e}")
     out = Path(a.out or f"cluster-test-results/{time.strftime('%Y%m%d-%H%M%S')}")
     out.mkdir(parents=True, exist_ok=True)
     lines, failed = [], 0
