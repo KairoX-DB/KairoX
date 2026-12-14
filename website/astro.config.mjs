@@ -20,6 +20,7 @@ export default defineConfig({
         'KairoX is an industrial-grade time-series historian written in Rust, compatible with the KairosDB 1.3 APIs.',
       logo: { src: './src/assets/logo.svg', replacesTitle: false },
       favicon: '/favicon.svg',
+      head: [{ tag: 'script', attrs: { src: `${base}/js/lightbox.js`, defer: true } }],
       social: [{ icon: 'github', label: 'GitHub', href: 'https://github.com/bisudw/KairoX' }],
       editLink: { baseUrl: 'https://github.com/bisudw/KairoX/edit/main/website/' },
       lastUpdated: false,

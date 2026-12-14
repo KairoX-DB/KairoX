@@ -353,3 +353,50 @@ mobile-starlight-toc a[aria-current='true'] {
   background: var(--kx-chip);
   color: var(--kx-muted);
 }
+
+/* Tables: keep the first and last columns off the rounded edge */
+.sl-markdown-content :is(th, td) {
+  padding: 0.6rem 1rem;
+}
+.sl-markdown-content :is(th, td):first-child {
+  padding-inline-start: 1.25rem;
+}
+.sl-markdown-content :is(th, td):last-child {
+  padding-inline-end: 1.25rem;
+}
+
+/* Screenshots: 70% of the column, centred, click to zoom */
+.sl-markdown-content p > img,
+.sl-markdown-content > img {
+  display: block;
+  width: 70%;
+  height: auto;
+  margin-inline: auto;
+  border-radius: 12px;
+  cursor: zoom-in;
+}
+@media (max-width: 50rem) {
+  .sl-markdown-content p > img,
+  .sl-markdown-content > img {
+    width: 100%;
+  }
+}
+.kx-lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2rem;
+  background: rgba(10, 5, 30, 0.85);
+  backdrop-filter: blur(6px);
+  cursor: zoom-out;
+}
+.kx-lightbox img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  border-radius: 12px;
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.5);
+}
