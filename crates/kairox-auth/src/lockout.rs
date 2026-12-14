@@ -129,12 +129,11 @@ impl Security {
             return None;
         }
         let now = now_ms();
-        let until = if self.is_account(user) {
+        if self.is_account(user) {
             self.read().locks.get(user).filter(|l| l.locked(now)).map(|l| l.locked_until)
         } else {
             lock(&self.lockout.unknown).get(user).filter(|l| l.locked(now)).map(|l| l.locked_until)
-        };
-        until
+        }
     }
 
     /// The account's record as stored now (another node may have counted

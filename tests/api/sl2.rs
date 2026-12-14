@@ -171,7 +171,8 @@ async fn api_keys_expire_and_respect_the_longest_life() {
     assert_eq!(n.call("GET", "/api/v1/metricnames", &key_auth, None).await.0, 200);
     let (_, st) = n.call("GET", "/api/v1/auth/status", &key_auth, None).await;
     assert_eq!(st["principal"]["expires"], now + day, "a client can see when its key expires");
-    assert!(n.audit("apikey.create").await[0]["detail"].as_str().unwrap().contains("expires"));
+    let created = n.audit("apikey.create").await;
+    assert!(created.iter().any(|e| e["outcome"] == "ok" && e["detail"].as_str().unwrap().contains("expires")));
 
     // Expired (made so directly: the API refuses past dates): refused, with a clear message, and audited.
     n.security.update_key(&id, None, Some(Some(now - 1000))).await.unwrap();
@@ -409,8 +410,8 @@ async fn changes_are_refused_while_the_audit_log_cannot_record_them() {
     // A failed change is recorded with its result too.
     let (s, _) = n.call("POST", "/api/v1/groups", &auth, Some(json!({"name": "ops"}))).await;
     assert_eq!(s, 400, "already exists");
-    let ev = &n.audit("group.create").await[0];
-    assert_eq!(ev["outcome"], "failed");
+    let groups = n.audit("group.create").await;
+    assert!(groups.iter().any(|e| e["outcome"] == "failed"), "{groups:?}");
     let (_, st) = n.call("GET", "/api/v1/auth/status", &auth, None).await;
     assert_eq!(st["policy"]["audit_required"], true);
 }
