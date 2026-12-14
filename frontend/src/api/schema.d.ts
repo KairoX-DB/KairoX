@@ -619,7 +619,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        get: operations["start_address_get"];
         put?: never;
         post: operations["start"];
         delete?: never;
@@ -3588,6 +3588,27 @@ export interface components {
             /** @description Why (1 to 500 characters). */
             reason: string;
         };
+        /** @description The cluster address "Start a cluster" would give this server, and why. */
+        StartAddress: {
+            /** @description `ip:port` other servers dial. */
+            rpc: string;
+            /**
+             * @description Where it came from: `configured` (the "Cluster address for others"
+             *     setting), `listen` (the cluster port is bound to one address),
+             *     `seeds` (this host's address towards the configured seeds),
+             *     `browser` (the address this page was opened on) or `route` (this
+             *     host's address on its default route).
+             */
+            source: string;
+        };
+        /** @description Optional body of `POST /api/v1/cluster/start`. */
+        StartBody: {
+            /**
+             * @description The cluster address other servers should use, `ip` or `ip:port`.
+             *     Empty: the one `GET /api/v1/cluster/start` suggests.
+             */
+            rpc?: string | null;
+        };
         StartResult: {
             node_id: string;
             /** @description Address other servers use to reach this one. */
@@ -5145,7 +5166,7 @@ export interface operations {
             };
         };
     };
-    start: {
+    start_address_get: {
         parameters: {
             query?: never;
             header?: never;
@@ -5153,6 +5174,30 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description The cluster address Start a cluster would use; the admin may change it */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StartAddress"];
+                };
+            };
+        };
+    };
+    start: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StartBody"];
+            };
+        };
         responses: {
             /** @description Cluster turned on; the server restarts as its first member */
             200: {
@@ -5162,6 +5207,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["StartResult"];
                 };
+            };
+            /** @description The address given is not an IP address */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Already in a cluster, or not on Cassandra storage */
             409: {

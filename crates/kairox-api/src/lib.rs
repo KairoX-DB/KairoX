@@ -442,7 +442,7 @@ fn data_routes(api: Ctx) -> Router {
         .route("/api/v1/stats", get(stats::get))
         .route("/api/v1/cluster", get(cluster::get))
         .route("/api/v1/cluster/storage", get(cluster::storage))
-        .route("/api/v1/cluster/start", post(join::start))
+        .route("/api/v1/cluster/start", get(join::start_address_get).post(join::start))
         .route("/api/v1/cluster/join-key", get(join::get_key).post(join::issue_key))
         .route("/api/v1/cluster/find", post(join::find))
         .route("/api/v1/cluster/add", post(join::add))

@@ -33,6 +33,12 @@ Sign in on the first server and open **Cluster → Add a server**. Choose
 
 ![Start a cluster here, or join one](../../../assets/cluster/01-start-a-cluster.jpg)
 
+Above the button is the **address the other servers use to reach this
+one**. It is **Settings → Cluster → Cluster address for others** when that
+is set; otherwise this server's address towards the seeds, or the address
+you opened the page on. If the server has more than one network, check it
+is the one the other servers are on, and change it if not.
+
 It shows a **join key**. The key works for one server and for 15 minutes.
 Choose **New key** for another one.
 

@@ -91,7 +91,13 @@ export function AddServerPage() {
 /** A server that works alone: become the cluster's first member, or join another. */
 function StartHere() {
   const [restarting, setRestarting] = useState(false)
-  const start = useMutation({ mutationFn: api.clusterStart, onSuccess: () => setRestarting(true) })
+  const suggested = useQuery({ queryKey: ['cluster-start-address'], queryFn: api.clusterStartAddress })
+  const [address, setAddress] = useState<string | null>(null)
+  const rpc = address ?? suggested.data?.rpc ?? ''
+  const start = useMutation({
+    mutationFn: () => api.clusterStart(rpc.trim() || undefined),
+    onSuccess: () => setRestarting(true),
+  })
   useReloadAfterRestart(restarting)
   return (
     <div className="kx-join-choices">
@@ -102,6 +108,20 @@ function StartHere() {
             This server becomes the cluster’s first member and keeps its data and settings. It restarts once, which
             takes a few seconds. Then you can add servers to it.
           </p>
+          <Form.Group className="mb-3" controlId="kx-start-rpc">
+            <Form.Label>Address the other servers use to reach this one</Form.Label>
+            <Form.Control
+              value={rpc}
+              onChange={(e) => setAddress(e.target.value)}
+              placeholder="10.0.0.5:8091"
+              disabled={restarting || start.isPending}
+            />
+            <Form.Text>
+              {suggested.data?.source === 'configured'
+                ? 'From Settings → Cluster → Cluster address for others.'
+                : 'Found automatically. If this server has more than one network, check it is the one the other servers are on.'}
+            </Form.Text>
+          </Form.Group>
           {start.error && <Alert variant="danger">{errorText(start.error)}</Alert>}
           {restarting ? (
             <div>
