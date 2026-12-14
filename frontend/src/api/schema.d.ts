@@ -494,6 +494,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/cluster/storage/control": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["control"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/cluster/storage/copies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["set_copies"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/compression": {
         parameters: {
             query?: never;
@@ -1396,6 +1428,8 @@ export interface components {
         AddResult: {
             /** @description The new server's name in the cluster. */
             node_id: string;
+            /** @description Its own Cassandra joins the storage cluster too. */
+            storage_joins: boolean;
         };
         Advice: {
             /** @description `error`, `warning` or `info`. */
@@ -1700,6 +1734,8 @@ export interface components {
             storage: string;
             /** @description It has a certificate for the cluster port ([cluster.tls] set), needed to join a cluster that uses mutual TLS. */
             cluster_tls?: boolean;
+            /** @description A storage helper runs next to its Cassandra, so that Cassandra can join the storage cluster. */
+            storage_helper?: boolean;
         };
         /** @enum {string} */
         CheckKind: "user" | "api_key" | "anonymous";
@@ -1853,6 +1889,16 @@ export interface components {
              */
             untracked: number;
             metrics: components["schemas"]["CompressionMetricStats"][];
+        };
+        CopiesBody: {
+            /**
+             * Format: int32
+             * @description Copies of every point: 1, 2 or 3.
+             */
+            copies: number;
+        };
+        CopiesResult: {
+            message: string;
         };
         Corrected: {
             /** Format: int64 */
@@ -2795,6 +2841,13 @@ export interface components {
             node_id: string;
             /** @description Address other servers use to reach this one. */
             rpc: string;
+        };
+        StorageControl: {
+            /** @description A storage helper runs next to this server's Cassandra. */
+            helper: boolean;
+            /** @description What the helper reports (address, seeds, nodes, data moving, job). */
+            status: Record<string, never>;
+            problem?: string | null;
         };
         StorageNode: {
             address: string;
@@ -4019,6 +4072,57 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["StorageView"];
                 };
+            };
+        };
+    };
+    control: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description This server's storage helper and what it sees */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StorageControl"];
+                };
+            };
+        };
+    };
+    set_copies: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CopiesBody"];
+            };
+        };
+        responses: {
+            /** @description Changed; the data is being copied or dropped to match */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CopiesResult"];
+                };
+            };
+            /** @description More copies than storage servers */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

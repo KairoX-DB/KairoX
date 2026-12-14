@@ -45,6 +45,7 @@ pub mod rollups;
 pub mod running;
 pub mod settings;
 pub mod stats;
+pub mod storage_join;
 pub mod tls;
 
 use axum::{
@@ -408,6 +409,8 @@ fn data_routes(api: Ctx) -> Router {
         .route("/api/v1/cluster/joining/accept", post(join::accept))
         .route("/api/v1/cluster/members/{id}/remove", post(join::remove_member))
         .route("/api/v1/cluster/members/{id}/role", post(join::change_role))
+        .route("/api/v1/cluster/storage/control", get(storage_join::control))
+        .route("/api/v1/cluster/storage/copies", post(storage_join::set_copies))
         .route("/api/v1/queries", get(running::list))
         .route("/api/v1/queries/{id}", delete(running::kill))
         .route("/metrics", get(prometheus))

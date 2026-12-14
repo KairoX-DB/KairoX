@@ -1452,6 +1452,59 @@
         }
       }
     },
+    "/api/v1/cluster/storage/control": {
+      "get": {
+        "tags": [
+          "cluster"
+        ],
+        "operationId": "control",
+        "responses": {
+          "200": {
+            "description": "This server's storage helper and what it sees",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StorageControl"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/cluster/storage/copies": {
+      "post": {
+        "tags": [
+          "cluster"
+        ],
+        "operationId": "set_copies",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CopiesBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Changed; the data is being copied or dropped to match",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CopiesResult"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "More copies than storage servers"
+          }
+        }
+      }
+    },
     "/api/v1/compression": {
       "get": {
         "tags": [
@@ -4310,12 +4363,17 @@
       "AddResult": {
         "type": "object",
         "required": [
-          "node_id"
+          "node_id",
+          "storage_joins"
         ],
         "properties": {
           "node_id": {
             "type": "string",
             "description": "The new server's name in the cluster."
+          },
+          "storage_joins": {
+            "type": "boolean",
+            "description": "Its own Cassandra joins the storage cluster too."
           }
         }
       },
@@ -5209,6 +5267,10 @@
           "cluster_tls": {
             "type": "boolean",
             "description": "It has a certificate for the cluster port ([cluster.tls] set), needed to join a cluster that uses mutual TLS."
+          },
+          "storage_helper": {
+            "type": "boolean",
+            "description": "A storage helper runs next to its Cassandra, so that Cassandra can join the storage cluster."
           }
         }
       },
@@ -5638,6 +5700,31 @@
             "items": {
               "$ref": "#/components/schemas/CompressionMetricStats"
             }
+          }
+        }
+      },
+      "CopiesBody": {
+        "type": "object",
+        "required": [
+          "copies"
+        ],
+        "properties": {
+          "copies": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Copies of every point: 1, 2 or 3.",
+            "minimum": 0
+          }
+        }
+      },
+      "CopiesResult": {
+        "type": "object",
+        "required": [
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "type": "string"
           }
         }
       },
@@ -8296,6 +8383,29 @@
           "rpc": {
             "type": "string",
             "description": "Address other servers use to reach this one."
+          }
+        }
+      },
+      "StorageControl": {
+        "type": "object",
+        "required": [
+          "helper",
+          "status"
+        ],
+        "properties": {
+          "helper": {
+            "type": "boolean",
+            "description": "A storage helper runs next to this server's Cassandra."
+          },
+          "status": {
+            "type": "object",
+            "description": "What the helper reports (address, seeds, nodes, data moving, job)."
+          },
+          "problem": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },

@@ -207,6 +207,11 @@ impl SettingsService {
     }
 
     /// The value in effect for `key` (secrets included), or `None` for an unknown key.
+    /// Whether an environment variable fixes this setting.
+    pub fn env_locked(&self, key: &str) -> bool {
+        self.layers.env.contains_key(key)
+    }
+
     pub fn value(&self, key: &str) -> Option<Value> {
         let d = self.registry.get(key)?;
         Some(self.effective(d, &self.overrides().clone()).0)

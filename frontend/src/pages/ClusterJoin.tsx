@@ -10,7 +10,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { type ReactNode, useEffect, useState } from 'react'
 import { Alert, Button, Card, Form } from 'react-bootstrap'
 import { Link } from 'react-router'
-import { ApiError, type ClusterView, type JoinCandidate, api } from '../api/client.ts'
+import { ApiError, type ClusterView, type HelperStatus, type JoinCandidate, api } from '../api/client.ts'
 import { useAuth } from '../auth.tsx'
 import { SubPageHeader } from '../components/SectionLayout.tsx'
 import { bytes } from '../jobs/util.ts'
@@ -148,6 +148,7 @@ function AddStepper({ v }: { v: ClusterView }) {
   const [picked, setPicked] = useState<JoinCandidate | null>(null)
   const [role, setRole] = useState('all')
   const [added, setAdded] = useState<string | null>(null)
+  const [storageJoins, setStorageJoins] = useState(false)
   const key = useQuery({
     queryKey: ['join-key'],
     queryFn: async () => {
@@ -167,6 +168,7 @@ function AddStepper({ v }: { v: ClusterView }) {
     mutationFn: () => api.addServer(picked!.address, role),
     onSuccess: (r) => {
       setAdded(r.node_id)
+      setStorageJoins(r.storage_joins)
       qc.removeQueries({ queryKey: ['join-key'] })
     },
   })
@@ -242,6 +244,7 @@ function AddStepper({ v }: { v: ClusterView }) {
             picked={picked}
             role={role}
             added={added}
+            storageJoins={storageJoins}
             pending={add.isPending}
             error={add.error}
             onJoin={() => add.mutate()}
@@ -361,6 +364,7 @@ function JoinStep({
   picked,
   role,
   added,
+  storageJoins,
   pending,
   error,
   onJoin,
@@ -370,6 +374,7 @@ function JoinStep({
   picked: JoinCandidate
   role: string
   added: string | null
+  storageJoins: boolean
   pending: boolean
   error: unknown
   onJoin: () => void
@@ -377,6 +382,12 @@ function JoinStep({
   v: ClusterView
 }) {
   const roleTitle = ROLES.find((r) => r.id === role)?.title
+  const storage = useQuery({
+    queryKey: ['storage-control'],
+    queryFn: api.storageControl,
+    refetchInterval: 4000,
+    enabled: !!added && storageJoins,
+  })
   if (!added)
     return (
       <>
@@ -385,10 +396,18 @@ function JoinStep({
           cluster’s name, secret and storage, so the same logins and API keys work there, and restarts into the
           cluster.
         </p>
-        {picked.storage === 'memory' && (
+        {picked.storage_helper ? (
           <Alert variant="info">
-            {picked.name} keeps its data in memory; what it stored while it ran alone is not moved into the cluster.
+            Its own Cassandra joins the storage cluster too: it starts empty and copies its share from the others, so
+            the cluster gets its disk space. What it stored while it ran alone stays on its disk, set aside. The first
+            time, this server’s Cassandra restarts once so the others can reach it.
           </Alert>
+        ) : (
+          picked.storage === 'memory' && (
+            <Alert variant="info">
+              {picked.name} keeps its data in memory; what it stored while it ran alone is not moved into the cluster.
+            </Alert>
+          )
         )}
         {!!error && <Alert variant="danger">{errorText(error)}</Alert>}
         <div className="d-flex gap-2">
@@ -396,7 +415,7 @@ function JoinStep({
             Back
           </Button>
           <Button onClick={onJoin} disabled={pending}>
-            {pending ? 'Sending the settings…' : `Add ${picked.name}`}
+            {pending ? (picked.storage_helper ? 'Preparing the storage…' : 'Sending the settings…') : `Add ${picked.name}`}
           </Button>
         </div>
       </>
@@ -409,6 +428,7 @@ function JoinStep({
     { ok: !!m?.alive && (!owns || m.shards > 0), text: owns ? 'Takes its share of the writes' : 'Answers queries' },
     { ok: !!m?.alive && m.stats.storage_ok, text: 'Reaches the storage' },
     { ok: !!m?.alive && m.stats.wal_backlog === 0, text: 'Write-ahead log caught up' },
+    ...(storageJoins ? [storageCheck(picked.address, storage.data?.status)] : []),
     {
       ok: m?.clock_offset_ms != null && Math.abs(m.clock_offset_ms) < 1000,
       text: m?.clock_offset_ms != null ? `Clock within 1 second (${Math.abs(m.clock_offset_ms)} ms)` : 'Clock within 1 second',
@@ -433,10 +453,26 @@ function JoinStep({
           </span>
         </Alert>
       ) : (
-        <div className="text-secondary small">This usually takes under a minute.</div>
+        <div className="text-secondary small">
+          {storageJoins
+            ? 'Usually under a minute; copying its share of the stored data can take longer with a lot of data.'
+            : 'This usually takes under a minute.'}
+        </div>
       )}
     </>
   )
+}
+
+/** The new server's Cassandra in the storage cluster: joining (copying its share), then up. */
+function storageCheck(address: string, s: HelperStatus | null | undefined) {
+  const host = address.replace(/^\[/, '').replace(/\]?:\d+$/, '')
+  const n = s?.nodes.find((x) => x.address === host)
+  const st = s?.streams
+  const pct = st && st.send_total > 0 ? Math.min(100, Math.round((st.sent / st.send_total) * 100)) : null
+  if (n?.state === 'UN') return { ok: true, text: `Its Cassandra joined the storage cluster (${n.load})` }
+  if (n?.state === 'UJ')
+    return { ok: false, text: `Its Cassandra copies its share of the data${pct != null ? ` (${pct}%)` : ''}` }
+  return { ok: false, text: 'Its Cassandra joins the storage cluster' }
 }
 
 // ---------------------------------------------------------------- join a cluster (new server)

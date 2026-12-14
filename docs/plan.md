@@ -108,8 +108,10 @@ Node roles, 4,096-shard routing, gossip and discovery, dc_write/dc_read split, c
 - [x] dc_write / dc_read split
 - [x] Cluster management UI
 - [x] Add a server from the web UI with a one-time join key; Sync page with clock check
-- [ ] New server's own Cassandra joins the storage cluster; choosing the number of copies
-- [ ] Remove a server and change its role from the web UI
+- [x] New server's own Cassandra joins the storage cluster; choosing the number of copies (Docker install)
+- [ ] The same storage control on Kubernetes and plain Linux installs
+- [x] Remove a server and change its role from the web UI
+- [x] Set up a cluster guide with screenshots
 - [x] Optional Kafka / Redpanda tier
 - [x] Node-to-node mTLS
 - [ ] Load test at 1 billion points per hour (tool and single-node run in docs/benchmarks.md; the 280k gate needs the multi-server run)

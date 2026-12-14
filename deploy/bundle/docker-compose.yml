@@ -7,22 +7,50 @@ services:
   cassandra:
     image: ${CASSANDRA_IMAGE:-cassandra:5.0}
     restart: unless-stopped
+    # Host network: Cassandra listens only on 127.0.0.1 while the server
+    # works alone. When the server joins a cluster, the storage helper makes it
+    # listen on the server's address so the other Cassandras can reach it.
+    network_mode: host
+    # Its settings are the files in KAIROX_CONFIG_DIR/cassandra (written by
+    # install.sh, changed only by the storage helper), not environment
+    # variables, so they survive restarts without recreating the container.
+    user: "999:999"
+    entrypoint: ["cassandra", "-f"]
     environment:
-      CASSANDRA_CLUSTER_NAME: kairox
-      CASSANDRA_DC: dc_write
-      CASSANDRA_ENDPOINT_SNITCH: GossipingPropertyFileSnitch
       MAX_HEAP_SIZE: ${CASSANDRA_HEAP:-1G}
       HEAP_NEWSIZE: ${CASSANDRA_HEAP_NEW:-256M}
     volumes:
+      - ${KAIROX_CONFIG_DIR:-/etc/kairox}/cassandra:/etc/cassandra
       - ${KAIROX_DATA_DIR:-/var/lib/kairox}/cassandra:/var/lib/cassandra
-    # Cassandra is only reachable from KairoX, never from the network.
-    networks: [kairox]
     healthcheck:
-      test: ["CMD-SHELL", "cqlsh -e 'describe keyspaces' >/dev/null 2>&1 || exit 1"]
+      test: ["CMD-SHELL", "nodetool status >/dev/null 2>&1 || exit 1"]
       interval: 15s
       timeout: 10s
       retries: 40
       start_period: 60s
+    logging:
+      driver: json-file
+      options: { max-size: "20m", max-file: "3" }
+
+  # The storage helper: the only part with access to Docker, and it uses it
+  # only for the Cassandra container above (settings, restart, nodetool).
+  # KairoX asks it over a socket only the two of them share.
+  helper:
+    image: ${KAIROX_IMAGE:?KAIROX_IMAGE is not set}
+    restart: unless-stopped
+    user: "0:0"
+    command: ["helper"]
+    network_mode: none
+    environment:
+      RUST_LOG: ${KAIROX_LOG:-info}
+      NO_COLOR: "1"
+      KAIROX_HELPER_PROJECT: kairox
+      KAIROX_HELPER_SOCKET_OWNER: ${KAIROX_UID:-10001}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ${KAIROX_CONFIG_DIR:-/etc/kairox}/cassandra:/cassandra/conf
+      - ${KAIROX_DATA_DIR:-/var/lib/kairox}/cassandra:/cassandra/data
+      - helper:/run/kairox-helper
     logging:
       driver: json-file
       options: { max-size: "20m", max-file: "3" }
@@ -33,14 +61,17 @@ services:
     environment:
       RUST_LOG: ${KAIROX_LOG:-info}
       NO_COLOR: "1"
-      KAIROX_CASSANDRA: cassandra:9042
+      KAIROX_CASSANDRA: 127.0.0.1:9042
+      KAIROX_LISTEN: 0.0.0.0:${KAIROX_PORT:-8080}
+      KAIROX_PORT: ${KAIROX_PORT:-8080}
       KAIROX_ACCESS_MODE: ${KAIROX_ACCESS_MODE:-passwordless}
-    ports:
-      - "${KAIROX_PORT:-8080}:8080"
+    # Host network: the cluster search (multicast) and the cluster port
+    # (8091) need it, and Cassandra listens on 127.0.0.1.
+    network_mode: host
     volumes:
       - ${KAIROX_CONFIG_DIR:-/etc/kairox}/kairox.toml:/etc/kairox/kairox.toml:ro
       - ${KAIROX_DATA_DIR:-/var/lib/kairox}/kairox:/var/lib/kairox
-    networks: [kairox]
+      - helper:/run/kairox-helper
     depends_on:
       cassandra:
         condition: service_healthy
@@ -50,7 +81,7 @@ services:
         - CMD
         - bash
         - -c
-        - exec 3<>/dev/tcp/127.0.0.1/8080 && printf 'GET /api/v1/health/check HTTP/1.0\r\n\r\n' >&3 && head -n1 <&3 | grep -q ' 204 '
+        - exec 3<>/dev/tcp/127.0.0.1/$$KAIROX_PORT && printf 'GET /api/v1/health/check HTTP/1.0\r\n\r\n' >&3 && head -n1 <&3 | grep -q ' 204 '
       interval: 10s
       timeout: 5s
       retries: 30
@@ -59,5 +90,5 @@ services:
       driver: json-file
       options: { max-size: "20m", max-file: "5" }
 
-networks:
-  kairox: {}
+volumes:
+  helper: {}

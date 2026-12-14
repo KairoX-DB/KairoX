@@ -70,6 +70,7 @@ export default defineConfig({
             { label: 'Historian features', slug: 'guides/historian' },
             { label: 'ISA-95 asset hierarchy', slug: 'guides/assets' },
             { label: 'Compression', slug: 'guides/compression' },
+            { label: 'Set up a cluster', slug: 'guides/cluster' },
           ],
         },
         {

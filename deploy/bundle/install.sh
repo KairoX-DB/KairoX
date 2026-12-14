@@ -112,8 +112,13 @@ port_busy() {
   else (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null; fi
 }
 ours_on_port() {
-  command -v docker >/dev/null 2>&1 &&
-    grep -q ":$1->" <<<"$(docker ps --filter label=com.docker.compose.project=kairox --format '{{.Ports}}' 2>/dev/null)"
+  command -v docker >/dev/null 2>&1 || return 1
+  # Older installs published the port; now KairoX uses the host network and
+  # listens on it itself, with the port in its environment.
+  grep -q ":$1->" <<<"$(docker ps --filter label=com.docker.compose.project=kairox --format '{{.Ports}}' 2>/dev/null)" && return 0
+  local c
+  c=$(docker ps -q --filter label=com.docker.compose.project=kairox --filter label=com.docker.compose.service=kairox 2>/dev/null | head -n1)
+  [ -n "$c" ] && docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$c" 2>/dev/null | grep -qx "KAIROX_PORT=$1"
 }
 if port_busy "$PORT" && ! ours_on_port "$PORT"; then
   die "port $PORT is already used by another program. Pick a free one, for example: sudo ./install.sh --port 8081"
@@ -177,6 +182,29 @@ ok "Cassandra ${cass_ver:-$CASSANDRA_IMAGE}"
 step "Installing to $APP_DIR"
 mkdir -p "$APP_DIR" "$CONFIG_DIR" "$DATA_DIR/kairox" "$DATA_DIR/cassandra"
 chown "$KAIROX_UID:$KAIROX_UID" "$DATA_DIR/kairox"
+
+# Cassandra's settings are files in $CONFIG_DIR/cassandra, copied from its
+# image the first time. Alone, it listens only on 127.0.0.1; joining a cluster
+# (Cluster > Add a server) has the storage helper change these files.
+CASS_CONF="$CONFIG_DIR/cassandra"
+if [ ! -f "$CASS_CONF/cassandra.yaml" ]; then
+  mkdir -p "$CASS_CONF"
+  cid=$(docker create "$CASSANDRA_IMAGE")
+  docker cp "$cid:/etc/cassandra/." "$CASS_CONF/" >/dev/null
+  docker rm "$cid" >/dev/null
+  sed -i -E \
+    -e "s/^cluster_name:.*/cluster_name: 'kairox'/" \
+    -e 's/^listen_address:.*/listen_address: 127.0.0.1/' \
+    -e 's/^rpc_address:.*/rpc_address: 127.0.0.1/' \
+    -e 's/^endpoint_snitch:.*/endpoint_snitch: GossipingPropertyFileSnitch/' \
+    -e 's/^( *- seeds:).*/\1 "127.0.0.1"/' \
+    "$CASS_CONF/cassandra.yaml"
+  # Each server is its own rack, so copies of a point land on different servers.
+  rack=$(hostname -s 2>/dev/null | tr -c 'A-Za-z0-9_\n-' '-')
+  printf 'dc=dc_write\nrack=%s\n' "${rack:-rack1}" > "$CASS_CONF/cassandra-rackdc.properties"
+  ok "Cassandra settings in $CASS_CONF"
+fi
+chown -R 999:999 "$CASS_CONF" "$DATA_DIR/cassandra"
 install -m 0644 "$HERE/docker-compose.yml" "$APP_DIR/docker-compose.yml"
 install -m 0755 "$HERE/install.sh" "$APP_DIR/install.sh"
 install -m 0755 "$HERE/uninstall.sh" "$APP_DIR/uninstall.sh"

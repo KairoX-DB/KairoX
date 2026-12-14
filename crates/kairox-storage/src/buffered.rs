@@ -363,6 +363,10 @@ impl<S: Storage + 'static> MetaStore for BufferedStore<S> {
         self.inner.topology().await
     }
 
+    async fn set_copies(&self, copies: u32) -> Result<Vec<String>> {
+        self.inner.set_copies(copies).await
+    }
+
     // Metadata is small and rarely written: straight to the backend.
     async fn meta_service_keys(&self, service: &str) -> Result<Vec<String>> {
         self.inner.meta_service_keys(service).await

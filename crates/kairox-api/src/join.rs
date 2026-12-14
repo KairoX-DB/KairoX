@@ -141,7 +141,7 @@ async fn proof(key: &str, challenge: &[u8], name: &str) -> Result<String, String
     Ok(hex(&h.finalize()))
 }
 
-fn bad(status: StatusCode, msg: impl Into<String>) -> Response {
+pub(crate) fn bad(status: StatusCode, msg: impl Into<String>) -> Response {
     errors(status, vec![msg.into()])
 }
 
@@ -150,7 +150,7 @@ impl Api {
         self.settings.get().and_then(|s| s.value(key)).unwrap_or(Value::Null)
     }
 
-    fn setting_str(&self, key: &str) -> String {
+    pub(crate) fn setting_str(&self, key: &str) -> String {
         self.setting(key).as_str().unwrap_or_default().to_string()
     }
 
@@ -231,6 +231,9 @@ pub struct Candidate {
     /// It has a certificate for the cluster port ([cluster.tls] set), needed to join a cluster that uses mutual TLS.
     #[serde(default)]
     pub cluster_tls: bool,
+    /// A storage helper runs next to its Cassandra, so that Cassandra can join the storage cluster.
+    #[serde(default)]
+    pub storage_helper: bool,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -278,6 +281,8 @@ pub struct AddBody {
 pub struct AddResult {
     /// The new server's name in the cluster.
     pub node_id: String,
+    /// Its own Cassandra joins the storage cluster too.
+    pub storage_joins: bool,
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -317,6 +322,9 @@ struct Offer {
     node_id: String,
     role: String,
     settings: BTreeMap<String, Value>,
+    /// Set when the new server's own Cassandra joins the storage cluster.
+    #[serde(default)]
+    storage: Option<crate::storage_join::StorageJoin>,
 }
 
 // ------------------------------------------------------------------ cluster side
@@ -588,7 +596,12 @@ pub async fn add(State(api): State<Ctx>, Json(b): Json<AddBody>) -> Response {
         Ok(s) => s,
         Err(m) => return bad(StatusCode::CONFLICT, m),
     };
-    let offer = Offer { node_id: node_id.clone(), role: b.role.clone(), settings };
+    let storage = match crate::storage_join::prepare(&api, &who.address, who.storage_helper).await {
+        Ok(s) => s,
+        Err(m) => return bad(StatusCode::CONFLICT, m),
+    };
+    let joins_storage = storage.is_some();
+    let offer = Offer { node_id: node_id.clone(), role: b.role.clone(), settings, storage };
     let plain = serde_json::to_vec(&offer).unwrap_or_default();
     let salt = random::<16>();
     let nonce = random::<12>();
@@ -613,7 +626,7 @@ pub async fn add(State(api): State<Ctx>, Json(b): Json<AddBody>) -> Response {
             *api.join.issued.lock().unwrap_or_else(|e| e.into_inner()) = None;
             tracing::info!(node_id = %node_id, address = %who.address, role = %b.role, "cluster: server added");
             crate::auth::noted(
-                Json(AddResult { node_id: node_id.clone() }).into_response(),
+                Json(AddResult { node_id: node_id.clone(), storage_joins: joins_storage }).into_response(),
                 Some(node_id),
                 format!("address {}, role {}", who.address, b.role),
             )
@@ -703,6 +716,15 @@ pub fn run_command(api: &Arc<Api>, kind: &str, role: &str) -> Result<String, Str
             "taking the new role; restarting"
         }
         "role" => return Err(format!("unknown role {role}")),
+        "storage-job" if ["repair", "cleanup"].contains(&role) => {
+            let job = role.to_string();
+            tokio::spawn(async move {
+                if let Err(e) = crate::storage_join::job_here(&job, vec![]).await {
+                    tracing::error!("storage {job}: {e}");
+                }
+            });
+            return Ok(format!("{role} started"));
+        }
         _ => return Err(format!("unknown command {kind}")),
     };
     settings.update(v).map_err(|r| r.errors.join("; "))?;
@@ -877,6 +899,7 @@ async fn hello_for(api: &Api, key: &str, challenge: &[u8]) -> Result<Hello, Stri
             cluster_tls: ["cluster.tls.ca_file", "cluster.tls.cert_file", "cluster.tls.key_file"]
                 .iter()
                 .all(|k| !api.setting_str(k).is_empty()),
+            storage_helper: crate::storage_join::helper().is_some(),
         },
         http_port: port_of(&api.setting_str("http.listen"), 8080),
         proof,
@@ -965,7 +988,18 @@ pub async fn accept(State(api): State<Ctx>, req: axum::extract::Request) -> Resp
     if let Some(k) = offer.settings.keys().find(|k| !allowed(k)) {
         return bad(StatusCode::BAD_REQUEST, format!("unexpected setting {k}"));
     }
-    if let Err(r) = settings.update(offer.settings) {
+    // Storage settings fixed by this server's installer (environment
+    // variables, e.g. KAIROX_CASSANDRA=127.0.0.1:9042) stay: there the
+    // local Cassandra is the one that joins the storage cluster.
+    let mut values = offer.settings;
+    values.retain(|k, _| {
+        let keep = !(k.starts_with("storage.") && settings.env_locked(k));
+        if !keep {
+            tracing::info!(key = %k, "cluster join: keeping this server's own value (set by an environment variable)");
+        }
+        keep
+    });
+    if let Err(r) = settings.update(values) {
         return (StatusCode::BAD_REQUEST, Json(r)).into_response();
     }
     if let Some(w) = api.join.waiting.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
@@ -975,7 +1009,24 @@ pub async fn accept(State(api): State<Ctx>, req: axum::extract::Request) -> Resp
         h.abort();
     }
     tracing::info!(node_id = %offer.node_id, role = %offer.role, from = %ip, "cluster join: settings received; restarting into the cluster");
-    restart_soon(&api);
+    match offer.storage {
+        Some(sj) => {
+            // The Cassandra here joins first (it stops, sets aside its own data
+            // and starts again), then KairoX restarts into the cluster.
+            let a = api.clone();
+            let id = offer.node_id.clone();
+            tokio::spawn(async move {
+                match crate::storage_join::join_here(&id, sj).await {
+                    Ok(m) => tracing::info!("cluster join: {m}"),
+                    Err(e) => {
+                        tracing::error!("cluster join: this server's Cassandra could not join the storage cluster: {e}")
+                    }
+                }
+                a.request_restart();
+            });
+        }
+        None => restart_soon(&api),
+    }
     Json(json!({ "node_id": offer.node_id })).into_response()
 }
 
