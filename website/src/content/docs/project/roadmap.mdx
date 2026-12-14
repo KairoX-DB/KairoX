@@ -138,6 +138,14 @@ Highlights: compressed point blocks store about 12 times less on disk
 (0.67 bytes per point instead of 7.9); fuzz tests found and fixed three
 crash or hang bugs in query and WAL parsing.
 
+Multi-server tests on real servers: P1, P3, P4, P5, P7 and P9 passed;
+fixes for the P2 and P6 findings are made and wait for a re-test. Field
+fixes from those runs: queries answer from the WAL while Cassandra is down
+(marked partial), the security policy (including signature switches) is
+cluster-wide, snapshot files can be uploaded to restore on another install,
+the data folder is created 0750, and the Snapshots page names the server
+holding each file when job storage is local.
+
 **Gate:** security review and compliance checklist pass, and the 280,000
 points/s gate is repeated on servers with 16 GB of memory.
 

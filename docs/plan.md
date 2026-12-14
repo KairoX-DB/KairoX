@@ -125,6 +125,11 @@ Durability without Kafka, finer access control, compliance evidence, and the
 items earlier phases left open. Gate: security review and compliance
 checklist pass, and the 280k points/s gate is repeated on 16 GB servers.
 
+Multi-server tests (December 2026): P1, P3, P4, P5, P7, P9 passed; fixes
+for P2 and P6 made (re-test pending), with field fixes for partial query
+answers while Cassandra is down, cluster-wide security policy, snapshot
+upload, data folder mode 0750 and naming the server that holds job files.
+
 Built in three independent tracks:
 
 **Track A: Durability**
