@@ -125,7 +125,13 @@ async fn client_certificate_login() {
     let (_, stranger, stranger_key) = client_pki("line1-collector");
     let security = Arc::new(Security::in_memory(AccessMode::Authenticated));
     security.setup(&security.setup_token().unwrap(), "correct horse battery").await.unwrap();
-    let user = NewUser { name: "op".into(), password: "a long password".into(), admin: false, groups: vec![] };
+    let user = NewUser {
+        name: "op".into(),
+        password: "a long password".into(),
+        admin: false,
+        groups: vec![],
+        full_name: String::new(),
+    };
     security.create_user(user).await.unwrap();
     security.set_cert_auth(Some(CertMode::Optional), Some(ca)).await.unwrap();
     security.create_cert_mapping(CertField::Subject, "line1-collector", CertTarget::User("op".into())).await.unwrap();

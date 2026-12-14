@@ -34,7 +34,8 @@ use utoipa::{OpenApi, ToSchema};
         list_limits, set_limits,
         get_settings, update_settings, reset_settings, settings_action, asset_levels, list_assets, create_asset,
         get_asset, update_asset, delete_asset, asset_values, compression_rules, put_compression_rule,
-        delete_compression_rule, compression_stats, compression_preview
+        delete_compression_rule, compression_stats, compression_preview, list_alerts, acknowledge_alert,
+        get_alert_rules, put_alert_rules, reset_alert_rules
     ),
     components(schemas(
         Metric, DataPoint, Quality, QueryRequest, MetricQuery, RelativeTime, TimeUnit, GroupBy, Aggregator,
@@ -52,7 +53,10 @@ use utoipa::{OpenApi, ToSchema};
         kairox_cluster::NodeStats, kairox_cluster::NodeRole,
         AssetLevel, AssetLevelList, Binding, AssetInput, Asset, AssetList, AssetChild, AssetDetail,
         AssetDeleted, LatestValue, AssetValue, AssetValues, CompressionMode, CompressionRule, CompressionRules,
-        CompressionMetricStats, CompressionStats, CompressionPreview, CompressionSample, CompressionPreviewResult
+        CompressionMetricStats, CompressionStats, CompressionPreview, CompressionSample, CompressionPreviewResult,
+        crate::alerts::Alert, crate::alerts::AlertEvent, crate::alerts::AlertState, crate::alerts::AlertRule,
+        crate::alerts::Reading, crate::alerts::Severity, crate::alerts::Acknowledge, crate::alerts::RulesChange,
+        AlertList, AlertRules, SignatureBlock, Signature, SecurityPolicy
     )),
     modifiers(&Security),
     tags(
@@ -64,7 +68,8 @@ use utoipa::{OpenApi, ToSchema};
         (name = "settings", description = "Server settings, viewable and editable by the admin"),
         (name = "cluster", description = "Cluster members, shard owners and routing counters"),
         (name = "assets", description = "ISA-95 asset hierarchy and the series bound to each asset"),
-        (name = "compression", description = "Deadband and swinging-door compression of incoming values")
+        (name = "compression", description = "Deadband and swinging-door compression of incoming values"),
+        (name = "alerts", description = "In-app alerts on server readings (disk, memory, CPU, WAL backlog, database, cluster members)")
     )
 )]
 pub struct ApiDoc;
@@ -330,6 +335,8 @@ pub enum Principal {
         name: String,
         admin: bool,
         groups: Vec<String>,
+        /// Full name, or the user name when none is recorded.
+        full_name: String,
     },
     /// `rules`: what the key may do on which metrics. `permission` and
     /// `metrics` summarise them for older clients.
@@ -362,6 +369,7 @@ pub struct AuthStatus {
     /// False while the security records cannot be read.
     pub ready: bool,
     pub principal: Principal,
+    pub policy: SecurityPolicy,
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -411,6 +419,9 @@ pub struct User {
     pub groups: Vec<String>,
     /// A disabled user cannot sign in.
     pub disabled: bool,
+    /// The person's full name, recorded with their electronic signatures.
+    #[serde(default)]
+    pub full_name: Option<String>,
     /// Milliseconds since the epoch.
     pub created: i64,
 }
@@ -418,7 +429,10 @@ pub struct User {
 #[derive(Serialize, Deserialize, ToSchema)]
 pub struct NewUser {
     pub name: String,
-    /// At least 12 characters.
+    /// The person's full name (for electronic signatures).
+    #[serde(default)]
+    pub full_name: Option<String>,
+    /// At least `password_min_length` characters (default 12).
     pub password: String,
     #[serde(default)]
     pub admin: Option<bool>,
@@ -430,6 +444,7 @@ pub struct NewUser {
 /// user's sessions.
 #[derive(Serialize, Deserialize, ToSchema)]
 pub struct UserUpdate {
+    pub full_name: Option<String>,
     pub password: Option<String>,
     pub admin: Option<bool>,
     pub groups: Option<Vec<String>>,
@@ -735,6 +750,56 @@ pub struct AuditEvent {
     pub detail: String,
     /// Client IP address.
     pub source: String,
+    /// The electronic signature the action was signed with (ADR 0021).
+    #[serde(default)]
+    pub signature: Option<Signature>,
+}
+
+/// Electronic signature block sent with an action (ADR 0021): as a `signature` member of the JSON body, or as
+/// the `X-KairoX-Signature` header (JSON or base64url of JSON) for requests without a JSON body.
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct SignatureBlock {
+    /// Your own password, entered again.
+    pub password: String,
+    /// `Approved`, `Reviewed`, `Performed` or `Verified`.
+    pub meaning: String,
+    /// Why (1 to 500 characters).
+    pub reason: String,
+}
+
+/// A recorded electronic signature. It cannot be changed: `seal` is the SHA-256 of the other fields.
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct Signature {
+    /// `admin` or `user:<name>`.
+    pub signer: String,
+    pub user: String,
+    pub full_name: String,
+    /// Milliseconds since the epoch.
+    pub time: i64,
+    pub meaning: String,
+    pub reason: String,
+    /// `corrections`, `deletes`, `settings`, `accounts` or `restores`.
+    pub action: String,
+    /// SHA-256 (hex) of the method, path and request body signed.
+    pub change_sha256: String,
+    pub seal: String,
+    /// The seal matches the fields (added when listed).
+    #[serde(default)]
+    pub intact: Option<bool>,
+}
+
+/// Sign-in and signature rules of this server.
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct SecurityPolicy {
+    pub password_min_length: usize,
+    /// A session ends this long after sign-in.
+    pub session_max_hours: u64,
+    /// A session ends after this many minutes without a key press or click (0: never).
+    pub session_idle_minutes: u64,
+    /// Actions that need an electronic signature: `corrections`, `deletes`, `settings`, `accounts`, `restores`.
+    pub signatures_required: Vec<String>,
+    /// Meanings a signature may have.
+    pub signature_meanings: Vec<String>,
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -2119,3 +2184,61 @@ fn compression_stats() {}
     responses((status = 200, body = CompressionPreviewResult), (status = 400, body = Errors)),
     security((), ("bearer" = []), ("basic" = [])))]
 fn compression_preview() {}
+
+// ---- alerts ----------------------------------------------------------------
+
+/// Alerts, newest first, with the counts of unresolved ones.
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct AlertList {
+    pub alerts: Vec<crate::alerts::Alert>,
+    /// Unresolved and not acknowledged.
+    pub firing: usize,
+    pub acknowledged: usize,
+    /// Parts that could not be read (the database is down).
+    pub warnings: Vec<String>,
+}
+
+/// The alert rules in force.
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct AlertRules {
+    pub rules: Vec<crate::alerts::AlertRule>,
+    /// True while the built-in rules are used.
+    pub builtin: bool,
+}
+
+/// Alerts. `state=active` (default) lists unresolved alerts, `history` resolved ones (newest first, at most
+/// `limit`), `all` both. `since` keeps alerts that changed at or after that time (ms since the epoch).
+#[utoipa::path(get, path = "/api/v1/alerts", tag = "alerts",
+    params(
+        ("state" = Option<String>, Query, description = "active (default), history or all"),
+        ("limit" = Option<usize>, Query, description = "Most resolved alerts to return (default 200, at most 1000)"),
+        ("since" = Option<i64>, Query, description = "Only alerts changed at or after this time, ms since the epoch")
+    ),
+    responses((status = 200, body = AlertList), (status = 400, body = Errors), (status = 401, body = Errors)),
+    security(("bearer" = []), ("basic" = [])))]
+fn list_alerts() {}
+
+/// Acknowledge an unresolved alert with a note (audited as `alert.acknowledge`).
+#[utoipa::path(post, path = "/api/v1/alerts/{id}/acknowledge", tag = "alerts",
+    params(("id" = String, Path, description = "Alert id")),
+    request_body = crate::alerts::Acknowledge,
+    responses((status = 200, body = crate::alerts::Alert), (status = 400, body = Errors), (status = 404, body = Errors),
+        (status = 409, description = "Already acknowledged or resolved", body = Errors)),
+    security(("bearer" = []), ("basic" = [])))]
+fn acknowledge_alert() {}
+
+/// The alert rules (the built-in ones until an administrator changes them).
+#[utoipa::path(get, path = "/api/v1/alerts/rules", tag = "alerts",
+    responses((status = 200, body = AlertRules)), security(("bearer" = []), ("basic" = [])))]
+fn get_alert_rules() {}
+
+/// Replace every alert rule (administrators).
+#[utoipa::path(put, path = "/api/v1/alerts/rules", tag = "alerts", request_body = crate::alerts::RulesChange,
+    responses((status = 200, body = AlertRules), (status = 400, body = Errors), (status = 403, body = Errors)),
+    security(("basic" = [])))]
+fn put_alert_rules() {}
+
+/// Go back to the built-in alert rules (administrators).
+#[utoipa::path(post, path = "/api/v1/alerts/rules/reset", tag = "alerts",
+    responses((status = 200, body = AlertRules), (status = 403, body = Errors)), security(("basic" = [])))]
+fn reset_alert_rules() {}

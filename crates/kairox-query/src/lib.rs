@@ -150,6 +150,10 @@ fn plan(req: &QueryRequest, now: i64, check_aggregators: bool) -> Result<Plan<'_
         (None, Some(r)) => time::relative(now, r, &tz),
         (None, None) => now,
     };
+    // Far-out times (Long.MAX_VALUE as "until forever", for example) mean
+    // the ends of the calendar.
+    let clamp = |t: i64| t.clamp(kairox_core::time::MIN_TIME, kairox_core::time::MAX_TIME);
+    let (start, end) = (clamp(start), clamp(end));
     if end < start {
         return Err(QueryError::Invalid(vec!["query.end_time must be greater than or equal to the start time".into()]));
     }

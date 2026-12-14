@@ -80,6 +80,8 @@ pub fn node_stats(api: &Api) -> NodeStats {
             .and_then(|c| c.replication_peer()),
         wal_replication_lag: get("kairox_wal_replication_lag_records").unwrap_or(0.0) as u64,
         wal_copies_bytes: api.cluster().and_then(|c| c.replicas()).map_or(0, |r| r.bytes()),
+        cpu: host.cpu,
+        memory: if host.memory_total > 0 { host.memory_used as f64 * 100.0 / host.memory_total as f64 } else { 0.0 },
         ..NodeStats::default()
     }
 }

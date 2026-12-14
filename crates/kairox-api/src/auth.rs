@@ -42,6 +42,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub const SESSION_COOKIE: &str = "kairox_session";
+/// Seconds since the web UI's user last pressed a key or clicked.
+pub const IDLE_HEADER: &str = "x-kairox-idle";
 
 /// Refused requests are audited at most this often per caller and path.
 const DENIED_EVERY: Duration = Duration::from_secs(60);
@@ -125,7 +127,10 @@ pub fn need_for(method: &Method, path: &str) -> Need {
     ) {
         return Need::Admin;
     }
-    if matches!(first, "jobs" | "stats") {
+    if first == "alerts" && method != Method::GET && api.starts_with("alerts/rules") {
+        return Need::Admin;
+    }
+    if matches!(first, "jobs" | "stats" | "alerts") {
         // Endpoints only the web UI uses: a sign-in in every access mode,
         // like the UI itself. The jobs handlers check the rest.
         return Need::SignedIn;
@@ -207,6 +212,9 @@ pub fn audit_action(method: &Method, path: &str) -> Option<(String, String)> {
         ["compression", ..] => Some(("compression.update".into(), String::new())),
         ["queries", id] => Some(("query.kill".into(), id.to_string())),
         ["config", "restore"] => Some(("config.restore".into(), String::new())),
+        ["alerts", "rules"] => Some(("alert_rules.update".into(), String::new())),
+        ["alerts", "rules", "reset"] => Some(("alert_rules.reset".into(), String::new())),
+        ["alerts", id, "acknowledge"] => Some(("alert.acknowledge".into(), id.to_string())),
         // Anything else that changes something (settings and future admin
         // endpoints) is recorded with its method and path.
         _ => Some((format!("{} /api/v1/{api}", method.as_str().to_lowercase()), String::new())),
@@ -411,6 +419,7 @@ impl AuthState {
                     outcome: Outcome::Ok,
                     detail,
                     source: src.into(),
+                    signature: None,
                 })
                 .await;
         }
@@ -439,6 +448,7 @@ impl AuthState {
                 outcome: Outcome::Denied,
                 detail: why,
                 source: src,
+                signature: None,
             })
             .await;
     }
@@ -491,7 +501,18 @@ async fn authenticated(st: AuthState, mut req: Request, next: Next) -> Response 
         Ok(Principal::Anonymous) if certs.active() && cert.is_some() => {
             st.cert_principal(cert.as_deref().unwrap_or_default(), &path, &src).await
         }
-        Ok(p) => p,
+        Ok(p) => {
+            // The web UI reports how long its user has been idle, so its
+            // background refreshes do not keep a session alive.
+            if authz.is_none()
+                && let Some(s) = session
+                && p != Principal::Anonymous
+            {
+                let idle = req.headers().get(IDLE_HEADER).and_then(|v| v.to_str().ok()).and_then(|v| v.parse().ok());
+                st.security.session_activity(s, Duration::from_secs(idle.unwrap_or(0)));
+            }
+            p
+        }
         // Open routes still work with bad credentials (login, health).
         Err(_) if need == Need::Nothing => Principal::Anonymous,
         Err(e) => {
@@ -507,6 +528,33 @@ async fn authenticated(st: AuthState, mut req: Request, next: Next) -> Response 
             st.audit_denied(principal.label(), "access.denied", &path, src, m.clone()).await;
         }
         return auth_error(e);
+    }
+    // Electronic signature (ADR 0021): checked before the action runs.
+    let mut signature = None;
+    if let Some(action) = crate::esign::action_for(&method, &path) {
+        match crate::esign::check(&st.security, &principal, action, req).await {
+            crate::esign::Outcome::Go(r, s) => {
+                req = *r;
+                signature = s;
+            }
+            crate::esign::Outcome::Stop(res, failed) => {
+                if let Some(why) = failed {
+                    st.security
+                        .audit(AuditEvent {
+                            time: now_ms(),
+                            actor: principal.label(),
+                            action: "esign.failed".into(),
+                            target: path.clone(),
+                            outcome: Outcome::Denied,
+                            detail: why,
+                            source: src,
+                            signature: None,
+                        })
+                        .await;
+                }
+                return res;
+            }
+        }
     }
     let may_write = st.security.authorize(&principal, Need::Write).is_ok();
     req.extensions_mut().insert(MayWrite(may_write));
@@ -532,6 +580,7 @@ async fn authenticated(st: AuthState, mut req: Request, next: Next) -> Response 
                 outcome,
                 detail,
                 source: src,
+                signature,
             })
             .await;
     } else if status == 403 || (status == 401 && principal == Principal::Anonymous && need != Need::Nothing) {
@@ -573,7 +622,8 @@ async fn status(State(st): State<AuthState>, req: Request) -> Response {
         Principal::Admin => json!({ "kind": "admin" }),
         Principal::User { name, admin } => {
             let groups = st.security.get_user(&name).map(|u| u.groups).unwrap_or_default();
-            json!({ "kind": "user", "name": name, "admin": admin, "groups": groups })
+            let full_name = st.security.full_name(&name);
+            json!({ "kind": "user", "name": name, "admin": admin, "groups": groups, "full_name": full_name })
         }
         Principal::ApiKey { id, rules } => {
             let (permission, metrics) = kairox_auth::security::summarize_rules(&rules);
@@ -585,8 +635,21 @@ async fn status(State(st): State<AuthState>, req: Request) -> Response {
         "setup_required": st.security.ready() && !st.security.admin_set(),
         "ready": st.security.ready(),
         "principal": who,
+        "policy": policy(&st.security),
     }))
     .into_response()
+}
+
+/// Sign-in and signature rules, for the UI.
+fn policy(s: &Security) -> serde_json::Value {
+    let (max, idle) = s.session_limits();
+    json!({
+        "password_min_length": s.min_password_len(),
+        "session_max_hours": max.as_secs() / 3600,
+        "session_idle_minutes": idle.as_secs() / 60,
+        "signatures_required": s.signature_policy().list(),
+        "signature_meanings": kairox_auth::esign::MEANINGS,
+    })
 }
 
 #[derive(Deserialize)]
@@ -649,7 +712,16 @@ async fn login(State(st): State<AuthState>, req: Request) -> Response {
         "anonymous".into()
     };
     st.security
-        .audit(AuditEvent { time: now_ms(), actor, action: "auth.login".into(), target, outcome, detail, source: src })
+        .audit(AuditEvent {
+            time: now_ms(),
+            actor,
+            action: "auth.login".into(),
+            target,
+            outcome,
+            detail,
+            source: src,
+            signature: None,
+        })
         .await;
     match r {
         Ok(token) => {
@@ -840,6 +912,11 @@ mod tests {
         assert_eq!(need_for(&Method::POST, "/api/v1/settings/reset"), Need::Admin);
         assert_eq!(need_for(&Method::GET, "/api/v1/stats"), Need::SignedIn);
         assert_eq!(need_for(&Method::GET, "/api/v1/jobs"), Need::SignedIn);
+        assert_eq!(need_for(&Method::GET, "/api/v1/alerts"), Need::SignedIn);
+        assert_eq!(need_for(&Method::POST, "/api/v1/alerts/x/acknowledge"), Need::SignedIn);
+        assert_eq!(need_for(&Method::GET, "/api/v1/alerts/rules"), Need::SignedIn);
+        assert_eq!(need_for(&Method::PUT, "/api/v1/alerts/rules"), Need::Admin);
+        assert_eq!(need_for(&Method::POST, "/api/v1/alerts/rules/reset"), Need::Admin);
         assert_eq!(need_for(&Method::POST, "/api/v1/jobs/import"), Need::SignedIn);
     }
 
@@ -864,6 +941,8 @@ mod tests {
         assert_eq!(a(Method::PUT, "/api/v1/assets/ab").as_deref(), Some("asset.update ab"));
         assert_eq!(a(Method::DELETE, "/api/v1/compression/rules/m").as_deref(), Some("compression.delete m"));
         assert_eq!(a(Method::POST, "/api/v1/compression/preview"), None);
+        assert_eq!(a(Method::POST, "/api/v1/alerts/a1/acknowledge").as_deref(), Some("alert.acknowledge a1"));
+        assert_eq!(a(Method::PUT, "/api/v1/alerts/rules").as_deref(), Some("alert_rules.update"));
     }
 
     #[test]

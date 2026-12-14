@@ -2,6 +2,13 @@
 
 use serde::Deserialize;
 
+/// Earliest query time: 0001-01-01T00:00:00Z. Query times are clamped to
+/// [`MIN_TIME`]..=[`MAX_TIME`] (time zones and calendars end there, and
+/// bucket arithmetic stays far from `i64` overflow).
+pub const MIN_TIME: i64 = -62_135_596_800_000;
+/// Latest query time: 9999-12-31T23:59:59.999Z.
+pub const MAX_TIME: i64 = 253_402_300_799_999;
+
 #[derive(Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum TimeUnit {

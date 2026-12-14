@@ -56,6 +56,78 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/alerts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Alerts. `state=active` (default) lists unresolved alerts, `history` resolved ones (newest first, at most
+         *     `limit`), `all` both. `since` keeps alerts that changed at or after that time (ms since the epoch).
+         */
+        get: operations["list_alerts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/alerts/rules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The alert rules (the built-in ones until an administrator changes them). */
+        get: operations["get_alert_rules"];
+        /** Replace every alert rule (administrators). */
+        put: operations["put_alert_rules"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/alerts/rules/reset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Go back to the built-in alert rules (administrators). */
+        post: operations["reset_alert_rules"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/alerts/{id}/acknowledge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Acknowledge an unresolved alert with a note (audited as `alert.acknowledge`). */
+        post: operations["acknowledge_alert"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/annotations": {
         parameters: {
             query?: never;
@@ -1362,6 +1434,10 @@ export interface components {
         };
         /** @enum {string} */
         AccessMode: "passwordless" | "mixed" | "authenticated";
+        Acknowledge: {
+            /** @description What is being done about it (required, up to 1,000 characters). */
+            note: string;
+        };
         /**
          * @description A grant: the subject may read and/or write the metrics matching the
          *     pattern. In mixed mode a metric named by any rule is protected; in
@@ -1457,6 +1533,98 @@ export interface components {
             /** @description `duration_in_state`: the state to time: a number, boolean or string. */
             state: Record<string, never>;
         };
+        /** @description One alert: a rule whose condition held on one node. */
+        Alert: {
+            /** @description Start time (15 digits) and a random part: sorts oldest first. */
+            id: string;
+            rule_id: string;
+            rule_name: string;
+            reading: components["schemas"]["Reading"];
+            severity: components["schemas"]["Severity"];
+            /** @description The server it is about (`local` on a single server). */
+            node: string;
+            /** Format: double */
+            threshold: number;
+            /**
+             * Format: double
+             * @description The reading when the alert fired.
+             */
+            value: number;
+            /**
+             * Format: double
+             * @description The newest reading (saved at most once a minute).
+             */
+            last_value: number;
+            state: components["schemas"]["AlertState"];
+            /**
+             * Format: int64
+             * @description When it fired, ms since the epoch.
+             */
+            started: number;
+            /**
+             * Format: int64
+             * @description Last change, ms since the epoch (for `?since=`).
+             */
+            updated: number;
+            /** Format: int64 */
+            resolved?: number | null;
+            acknowledged_by?: string | null;
+            /** Format: int64 */
+            acknowledged_at?: number | null;
+            ack_note?: string | null;
+            /** @description Plain-English summary, e.g. "Disk on kairox-1 is 93% full (limit 85%)". */
+            message: string;
+            /** @description Every state change, oldest first. */
+            events?: components["schemas"]["AlertEvent"][];
+        };
+        /** @description One change of an alert's state. */
+        AlertEvent: {
+            /**
+             * Format: int64
+             * @description Milliseconds since the epoch.
+             */
+            time: number;
+            state: components["schemas"]["AlertState"];
+            /** @description Who acknowledged (`user:<name>`, `admin`); empty for the server. */
+            by?: string;
+            note?: string;
+        };
+        /** @description Alerts, newest first, with the counts of unresolved ones. */
+        AlertList: {
+            alerts: components["schemas"]["Alert"][];
+            /** @description Unresolved and not acknowledged. */
+            firing: number;
+            acknowledged: number;
+            /** @description Parts that could not be read (the database is down). */
+            warnings: string[];
+        };
+        /** @description A threshold rule. */
+        AlertRule: {
+            /** @description Letters, digits, `-` and `_`; unique. */
+            id: string;
+            name: string;
+            reading: components["schemas"]["Reading"];
+            /**
+             * Format: double
+             * @description Fires when the reading is above this (ignored for `storage_down` and `node_down`).
+             */
+            threshold?: number;
+            /**
+             * Format: int64
+             * @description How long the condition must hold before the alert fires.
+             */
+            for_secs?: number;
+            severity: components["schemas"]["Severity"];
+            enabled?: boolean;
+        };
+        /** @description The alert rules in force. */
+        AlertRules: {
+            rules: components["schemas"]["AlertRule"][];
+            /** @description True while the built-in rules are used. */
+            builtin: boolean;
+        };
+        /** @enum {string} */
+        AlertState: "firing" | "acknowledged" | "resolved";
         Annotation: {
             /** @description Needed to delete it. */
             id: string;
@@ -1641,6 +1809,7 @@ export interface components {
             detail: string;
             /** @description Client IP address. */
             source: string;
+            signature?: components["schemas"]["Signature"] | null;
         };
         AuditList: {
             events: components["schemas"]["AuditEvent"][];
@@ -1654,6 +1823,7 @@ export interface components {
             /** @description False while the security records cannot be read. */
             ready: boolean;
             principal: components["schemas"]["Principal"];
+            policy: components["schemas"]["SecurityPolicy"];
         };
         /** @description A named link from an asset to the series that measure it. */
         Binding: {
@@ -2496,7 +2666,9 @@ export interface components {
         };
         NewUser: {
             name: string;
-            /** @description At least 12 characters. */
+            /** @description The person's full name (for electronic signatures). */
+            full_name?: string | null;
+            /** @description At least `password_min_length` characters (default 12). */
             password: string;
             admin?: boolean | null;
             groups?: string[] | null;
@@ -2555,6 +2727,16 @@ export interface components {
              * @description Bytes of other nodes' log copies kept on this node.
              */
             wal_copies_bytes?: number;
+            /**
+             * Format: double
+             * @description Host CPU use, percent (for alerts).
+             */
+            cpu?: number;
+            /**
+             * Format: double
+             * @description Host memory use, percent (for alerts).
+             */
+            memory?: number;
         };
         PasswordChange: {
             current: string;
@@ -2572,6 +2754,8 @@ export interface components {
             name: string;
             admin: boolean;
             groups: string[];
+            /** @description Full name, or the user name when none is recorded. */
+            full_name: string;
             /** @enum {string} */
             kind: "user";
         } | {
@@ -2635,6 +2819,11 @@ export interface components {
         QueryResponse: {
             queries: components["schemas"]["MetricResult"][];
         };
+        /**
+         * @description What a rule watches.
+         * @enum {string}
+         */
+        Reading: "disk_percent" | "memory_percent" | "cpu_percent" | "wal_backlog" | "storage_down" | "node_down";
         RelativeTime: {
             /** Format: int64 */
             value: number;
@@ -2714,6 +2903,9 @@ export interface components {
         RuleList: {
             rules: components["schemas"]["AclRule"][];
         };
+        RulesChange: {
+            rules: components["schemas"]["AlertRule"][];
+        };
         Schedule: {
             id: string;
             name: string;
@@ -2781,6 +2973,24 @@ export interface components {
             value: number;
             /** @description `superior` (default): counts when the value is above; `inferior`: at or above. */
             boundary?: string | null;
+        };
+        /** @description Sign-in and signature rules of this server. */
+        SecurityPolicy: {
+            password_min_length: number;
+            /**
+             * Format: int64
+             * @description A session ends this long after sign-in.
+             */
+            session_max_hours: number;
+            /**
+             * Format: int64
+             * @description A session ends after this many minutes without a key press or click (0: never).
+             */
+            session_idle_minutes: number;
+            /** @description Actions that need an electronic signature: `corrections`, `deletes`, `settings`, `accounts`, `restores`. */
+            signatures_required: string[];
+            /** @description Meanings a signature may have. */
+            signature_meanings: string[];
         };
         SeriesResult: {
             name: string;
@@ -2910,6 +3120,41 @@ export interface components {
             token: string;
             password: string;
         };
+        /** @enum {string} */
+        Severity: "warning" | "critical";
+        /** @description A recorded electronic signature. It cannot be changed: `seal` is the SHA-256 of the other fields. */
+        Signature: {
+            /** @description `admin` or `user:<name>`. */
+            signer: string;
+            user: string;
+            full_name: string;
+            /**
+             * Format: int64
+             * @description Milliseconds since the epoch.
+             */
+            time: number;
+            meaning: string;
+            reason: string;
+            /** @description `corrections`, `deletes`, `settings`, `accounts` or `restores`. */
+            action: string;
+            /** @description SHA-256 (hex) of the method, path and request body signed. */
+            change_sha256: string;
+            seal: string;
+            /** @description The seal matches the fields (added when listed). */
+            intact?: boolean | null;
+        };
+        /**
+         * @description Electronic signature block sent with an action (ADR 0021): as a `signature` member of the JSON body, or as
+         *     the `X-KairoX-Signature` header (JSON or base64url of JSON) for requests without a JSON body.
+         */
+        SignatureBlock: {
+            /** @description Your own password, entered again. */
+            password: string;
+            /** @description `Approved`, `Reviewed`, `Performed` or `Verified`. */
+            meaning: string;
+            /** @description Why (1 to 500 characters). */
+            reason: string;
+        };
         StorageNode: {
             address: string;
             datacenter?: string | null;
@@ -2966,6 +3211,8 @@ export interface components {
             groups: string[];
             /** @description A disabled user cannot sign in. */
             disabled: boolean;
+            /** @description The person's full name, recorded with their electronic signatures. */
+            full_name?: string | null;
             /**
              * Format: int64
              * @description Milliseconds since the epoch.
@@ -2980,6 +3227,7 @@ export interface components {
          *     user's sessions.
          */
         UserUpdate: {
+            full_name?: string | null;
             password?: string | null;
             admin?: boolean | null;
             groups?: string[] | null;
@@ -3098,6 +3346,184 @@ export interface operations {
                 content?: never;
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Errors"];
+                };
+            };
+        };
+    };
+    list_alerts: {
+        parameters: {
+            query?: {
+                /** @description active (default), history or all */
+                state?: string;
+                /** @description Most resolved alerts to return (default 200, at most 1000) */
+                limit?: number;
+                /** @description Only alerts changed at or after this time, ms since the epoch */
+                since?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AlertList"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Errors"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Errors"];
+                };
+            };
+        };
+    };
+    get_alert_rules: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AlertRules"];
+                };
+            };
+        };
+    };
+    put_alert_rules: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RulesChange"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AlertRules"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Errors"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Errors"];
+                };
+            };
+        };
+    };
+    reset_alert_rules: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AlertRules"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Errors"];
+                };
+            };
+        };
+    };
+    acknowledge_alert: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Alert id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Acknowledge"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Alert"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Errors"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Errors"];
+                };
+            };
+            /** @description Already acknowledged or resolved */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

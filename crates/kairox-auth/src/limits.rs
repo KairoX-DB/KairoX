@@ -235,6 +235,7 @@ mod tests {
             password: "a long password".into(),
             admin: false,
             groups: vec!["a".into(), "b".into()],
+            full_name: String::new(),
         };
         s.create_user(user).await.unwrap();
         let (key, _) = s.create_key("k", Permission::Write, vec![]).await.unwrap();

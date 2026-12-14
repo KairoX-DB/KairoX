@@ -1,4 +1,4 @@
-import { UI_HEADERS } from '../api/client.ts'
+import { signedFetch } from '../api/esign.ts'
 import type { ActionResult, SettingsErrors, SettingsView } from './types.ts'
 
 /** A refused settings change, with a message per setting key. */
@@ -15,10 +15,9 @@ export class SettingsError extends Error {
 }
 
 async function call<T = SettingsView>(method: string, path: string, body?: unknown): Promise<T> {
-  const res = await fetch(path, {
+  const res = await signedFetch(path, {
     method,
-    credentials: 'same-origin',
-    headers: { 'Content-Type': 'application/json', ...UI_HEADERS },
+    headers: { 'Content-Type': 'application/json' },
     body: body === undefined ? undefined : JSON.stringify(body),
   })
   if (!res.ok) {

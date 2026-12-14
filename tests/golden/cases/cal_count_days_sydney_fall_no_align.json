@@ -1,0 +1,65 @@
+{
+ "data": "yearly_data",
+ "path": "/api/v1/datapoints/query",
+ "query": {
+  "end_absolute": 1712620800000,
+  "metrics": [
+   {
+    "aggregators": [
+     {
+      "name": "count",
+      "sampling": {
+       "unit": "days",
+       "value": 1
+      }
+     }
+    ],
+    "name": "golden.yearly"
+   }
+  ],
+  "start_absolute": 1712322000000,
+  "time_zone": "Australia/Sydney"
+ },
+ "response": {
+  "queries": [
+   {
+    "results": [
+     {
+      "group_by": [
+       {
+        "name": "type",
+        "type": "number"
+       }
+      ],
+      "name": "golden.yearly",
+      "tags": {
+       "host": [
+        "y"
+       ]
+      },
+      "values": [
+       [
+        1712336401234,
+        81
+       ],
+       [
+        1712408405000,
+        154
+       ],
+       [
+        1712498405000,
+        147
+       ],
+       [
+        1712584805000,
+        62
+       ]
+      ]
+     }
+    ],
+    "sample_size": 444
+   }
+  ]
+ },
+ "status": 200
+}

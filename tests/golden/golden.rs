@@ -1,6 +1,7 @@
 //! Golden tests: every case recorded from a real KairosDB 1.3 by
 //! `tests/golden/record.py` is replayed against KairoX and the JSON
-//! responses must match (numbers to 1e-9 relative).
+//! responses must match: integers (timestamps, counts) exactly, other
+//! numbers to 1e-9 relative.
 
 use kairox_api::router;
 use kairox_integration_tests::post_json;
@@ -14,6 +15,13 @@ const ACCEPTED: &[(&str, &str)] = &[];
 
 fn diff(path: &str, want: &Value, got: &Value, out: &mut Vec<String>) {
     match (want, got) {
+        // Integers (timestamps, counts) exactly: a relative tolerance would
+        // hide a 1 ms bucketing difference on epoch-millisecond timestamps.
+        (Value::Number(a), Value::Number(b)) if a.is_i64() && b.is_i64() => {
+            if a != b {
+                out.push(format!("{path}: want {a}, got {b}"));
+            }
+        }
         (Value::Number(a), Value::Number(b)) => {
             let (a, b) = (a.as_f64().unwrap(), b.as_f64().unwrap());
             if (a - b).abs() > 1e-9 * a.abs().max(b.abs()).max(1.0) {

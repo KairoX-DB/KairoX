@@ -532,7 +532,11 @@ impl Aggregator {
                     } else {
                         out.extend_from_slice(&points[from..i]);
                     }
-                    (s, e) = (e, b.bucket(e).1);
+                    let next = b.bucket(e).1;
+                    if next <= e {
+                        break; // the end of the calendar
+                    }
+                    (s, e) = (e, next);
                 }
                 // Points after the last bucket (the query end) still pass.
                 out.extend_from_slice(&points[i..]);

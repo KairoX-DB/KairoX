@@ -417,9 +417,15 @@ mod tests {
         assert!(info.subject.contains("CN=line1-collector"), "{}", info.subject);
         assert!(s.cert_login(&der).unwrap().principal.is_none(), "unmapped");
 
-        s.create_user(NewUser { name: "op".into(), password: "a long password".into(), admin: false, groups: vec![] })
-            .await
-            .unwrap();
+        s.create_user(NewUser {
+            name: "op".into(),
+            password: "a long password".into(),
+            admin: false,
+            groups: vec![],
+            full_name: String::new(),
+        })
+        .await
+        .unwrap();
         let (key, _) = s.create_key("collector", crate::Permission::Write, vec![]).await.unwrap();
         let user = CertTarget::User("op".into());
         assert!(s.create_cert_mapping(CertField::San, "x", CertTarget::User("nobody".into())).await.is_err());

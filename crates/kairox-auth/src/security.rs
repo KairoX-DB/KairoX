@@ -31,6 +31,7 @@ use kairox_storage::TagFilter;
 pub use kairox_storage::scope::SeriesScope;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use subtle::ConstantTimeEq;
@@ -182,6 +183,9 @@ pub struct User {
     /// A disabled user cannot sign in; its sessions end at once.
     #[serde(default)]
     pub disabled: bool,
+    /// The person's full name, shown with their electronic signatures.
+    #[serde(default)]
+    pub full_name: String,
     /// Milliseconds since the epoch.
     pub created: i64,
 }
@@ -260,8 +264,17 @@ fn filter_of(t: &crate::acl::TagConditions) -> TagFilter {
     TagFilter { tags: t.clone() }
 }
 
-/// Session or Basic login: whose and since when.
+/// Basic login: whose and since when.
 type Logins = HashMap<[u8; 32], (String, Instant)>;
+
+/// A UI session: whose, since when, and when its user was last active.
+pub(crate) struct Session {
+    pub user: String,
+    pub created: Instant,
+    pub active: Instant,
+}
+
+type Sessions = HashMap<[u8; 32], Session>;
 
 pub struct Security {
     pub(crate) mode: AccessMode,
@@ -270,8 +283,16 @@ pub struct Security {
     /// Last reload attempt, successful or not.
     attempted: Mutex<Option<Instant>>,
     setup_token: Mutex<Option<String>>,
-    pub(crate) sessions: Mutex<Logins>,
+    pub(crate) sessions: Mutex<Sessions>,
     pub(crate) basic_ok: Mutex<Logins>,
+    /// Shortest new password (`security.password_min_length`).
+    min_password_len: AtomicUsize,
+    /// Longest session, whatever the activity (seconds).
+    session_max_secs: AtomicU64,
+    /// A session ends after this long without user activity (seconds; 0: never).
+    session_idle_secs: AtomicU64,
+    /// Actions that need an electronic signature ([`crate::esign`]).
+    pub(crate) esign: crate::esign::Policy,
     argon: Argon2<'static>,
     argon_slots: tokio::sync::Semaphore,
     audit: Arc<dyn AuditStore>,
@@ -334,6 +355,10 @@ impl Security {
             setup_token: Mutex::new(None),
             sessions: Mutex::new(HashMap::new()),
             basic_ok: Mutex::new(HashMap::new()),
+            min_password_len: AtomicUsize::new(MIN_PASSWORD_LEN),
+            session_max_secs: AtomicU64::new(SESSION_TTL.as_secs()),
+            session_idle_secs: AtomicU64::new(0),
+            esign: Default::default(),
             argon: Argon2::new(Algorithm::Argon2id, Version::V0x13, params),
             argon_slots: tokio::sync::Semaphore::new(ARGON_PARALLEL),
             audit: Arc::new(MemoryAuditStore::default()),
@@ -525,11 +550,80 @@ impl Security {
         Some(Principal::User { name: u.user.name.clone(), admin: u.user.admin })
     }
 
-    pub(crate) fn check_new_password(password: &str) -> std::result::Result<(), String> {
-        if password.chars().count() < MIN_PASSWORD_LEN {
-            return Err(format!("password must be at least {MIN_PASSWORD_LEN} characters"));
+    pub(crate) fn check_new_password(&self, password: &str) -> std::result::Result<(), String> {
+        let min = self.min_password_len();
+        if password.chars().count() < min {
+            return Err(format!("password must be at least {min} characters"));
+        }
+        if password.chars().count() > 1024 {
+            return Err("password must be at most 1024 characters".into());
         }
         Ok(())
+    }
+
+    /// Shortest password accepted for new passwords.
+    pub fn min_password_len(&self) -> usize {
+        self.min_password_len.load(Relaxed)
+    }
+
+    /// Set the shortest password accepted from now on (at least 8).
+    /// Existing passwords keep working.
+    pub fn set_min_password_len(&self, n: usize) {
+        self.min_password_len.store(n.max(8), Relaxed);
+    }
+
+    /// Session limits: the longest session, and the time without user
+    /// activity after which it ends (zero: never). Apply to existing
+    /// sessions at once.
+    pub fn set_session_limits(&self, max: Duration, idle: Duration) {
+        self.session_max_secs.store(max.as_secs().max(60), Relaxed);
+        self.session_idle_secs.store(idle.as_secs(), Relaxed);
+    }
+
+    /// `(longest session, idle limit or zero)`.
+    pub fn session_limits(&self) -> (Duration, Duration) {
+        (
+            Duration::from_secs(self.session_max_secs.load(Relaxed)),
+            Duration::from_secs(self.session_idle_secs.load(Relaxed)),
+        )
+    }
+
+    fn session_valid(&self, s: &Session) -> bool {
+        let (max, idle) = self.session_limits();
+        s.created.elapsed() < max && (idle.is_zero() || s.active.elapsed() < idle)
+    }
+
+    /// Record user activity on a session: the user was last active
+    /// `idle_for` ago (the web UI reports how long since the last key
+    /// press or click, so its own background refreshes do not count).
+    pub fn session_activity(&self, session: &str, idle_for: Duration) {
+        if let Some(s) = lock(&self.sessions).get_mut(&sha(session.as_bytes()))
+            && let Some(at) = Instant::now().checked_sub(idle_for)
+        {
+            s.active = at;
+        }
+    }
+
+    /// Whether `password` is `user`'s (an account that may sign in now).
+    /// A wrong password waits half a second.
+    pub async fn check_password(&self, user: &str, password: &str) -> bool {
+        let ok = self.verify_hash(self.hash_of(user), password).await;
+        if !ok {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+        ok
+    }
+
+    /// The full name recorded for `user` (the name itself when none is).
+    pub fn full_name(&self, user: &str) -> String {
+        if user == ADMIN_USER {
+            return "Built-in administrator".into();
+        }
+        self.read()
+            .users
+            .get(user)
+            .map(|u| if u.user.full_name.trim().is_empty() { u.user.name.clone() } else { u.user.full_name.clone() })
+            .unwrap_or_else(|| user.to_string())
     }
 
     async fn save_admin(&self, password: &str) -> Result<()> {
@@ -542,7 +636,7 @@ impl Security {
 
     /// End every session and remembered Basic login of `user`.
     pub(crate) fn end_logins(&self, user: &str) {
-        lock(&self.sessions).retain(|_, (u, _)| u != user);
+        lock(&self.sessions).retain(|_, s| s.user != user);
         lock(&self.basic_ok).retain(|_, (u, _)| u != user);
     }
 
@@ -558,7 +652,7 @@ impl Security {
             tokio::time::sleep(Duration::from_millis(500)).await;
             return Err(AuthError::Unauthenticated("invalid setup token".into()));
         }
-        Self::check_new_password(password).map_err(AuthError::Forbidden)?;
+        self.check_new_password(password).map_err(AuthError::Forbidden)?;
         self.save_admin(password).await.map_err(|e| AuthError::Forbidden(e.to_string()))?;
         lock(&self.setup_token).take();
         tracing::info!("admin password set");
@@ -582,7 +676,7 @@ impl Security {
             tokio::time::sleep(Duration::from_millis(500)).await;
             return Err(AuthError::Unauthenticated("current password is wrong".into()));
         }
-        Self::check_new_password(new).map_err(AuthError::Forbidden)?;
+        self.check_new_password(new).map_err(AuthError::Forbidden)?;
         if name == ADMIN_USER {
             self.save_admin(new).await.map_err(|e| AuthError::Forbidden(e.to_string()))?;
         } else {
@@ -602,8 +696,9 @@ impl Security {
         }
         let token = random_token(32);
         let mut s = lock(&self.sessions);
-        s.retain(|_, (_, t)| t.elapsed() < SESSION_TTL);
-        s.insert(sha(token.as_bytes()), (user.to_string(), Instant::now()));
+        s.retain(|_, x| self.session_valid(x));
+        let now = Instant::now();
+        s.insert(sha(token.as_bytes()), Session { user: user.to_string(), created: now, active: now });
         Ok(token)
     }
 
@@ -739,10 +834,8 @@ impl Security {
             return Err(AuthError::Unauthenticated(format!("unsupported authorization scheme '{scheme}'")));
         }
         if let Some(s) = session {
-            let user = lock(&self.sessions)
-                .get(&sha(s.as_bytes()))
-                .filter(|(_, t)| t.elapsed() < SESSION_TTL)
-                .map(|(u, _)| u.clone());
+            let user =
+                lock(&self.sessions).get(&sha(s.as_bytes())).filter(|x| self.session_valid(x)).map(|x| x.user.clone());
             // A deleted or disabled account's session no longer works.
             if let Some(p) = user.and_then(|u| self.account(&u)) {
                 return Ok(p);

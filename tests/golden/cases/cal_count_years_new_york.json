@@ -1,0 +1,67 @@
+{
+ "data": "yearly_data",
+ "path": "/api/v1/datapoints/query",
+ "query": {
+  "end_absolute": 1735603200000,
+  "metrics": [
+   {
+    "aggregators": [
+     {
+      "align_sampling": true,
+      "align_start_time": true,
+      "name": "count",
+      "sampling": {
+       "unit": "years",
+       "value": 1
+      }
+     }
+    ],
+    "name": "golden.yearly"
+   }
+  ],
+  "start_absolute": 1640995200000,
+  "time_zone": "America/New_York"
+ },
+ "response": {
+  "queries": [
+   {
+    "results": [
+     {
+      "group_by": [
+       {
+        "name": "type",
+        "type": "number"
+       }
+      ],
+      "name": "golden.yearly",
+      "tags": {
+       "host": [
+        "y"
+       ]
+      },
+      "values": [
+       [
+        1609477200000,
+        1
+       ],
+       [
+        1641013200000,
+        1252
+       ],
+       [
+        1672549200000,
+        1251
+       ],
+       [
+        1704085200000,
+        3410
+       ]
+      ]
+     }
+    ],
+    "sample_size": 5914
+   }
+  ]
+ },
+ "status": 200
+}

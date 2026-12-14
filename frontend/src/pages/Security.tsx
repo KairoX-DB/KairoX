@@ -7,7 +7,7 @@
 //   /security/audit     audit log
 //   /security/account   your own password
 
-import { IconCopy, IconDownload, IconKey, IconTrash } from '@tabler/icons-react'
+import { IconCopy, IconDownload, IconKey, IconSignature, IconTrash } from '@tabler/icons-react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { type ReactNode, useMemo, useState } from 'react'
 import { Alert, Badge, Button, Card, Form, InputGroup, Table } from 'react-bootstrap'
@@ -20,6 +20,7 @@ import {
   type AuditOutcome,
   type CheckSubject,
   type Permission,
+  type Signature,
   type User,
   api,
 } from '../api/client.ts'
@@ -210,14 +211,18 @@ function useRefreshAccounts() {
 
 function NewUserForm() {
   const refresh = useRefreshAccounts()
+  const auth = useAuth()
+  const minLen = auth.status?.policy.password_min_length ?? 12
   const [name, setName] = useState('')
+  const [fullName, setFullName] = useState('')
   const [password, setPassword] = useState('')
   const [admin, setAdmin] = useState(false)
   const [groups, setGroups] = useState<string[]>([])
   const create = useMutation({
-    mutationFn: () => api.createUser({ name: name.trim(), password, admin, groups }),
+    mutationFn: () => api.createUser({ name: name.trim(), full_name: fullName.trim(), password, admin, groups }),
     onSuccess: () => {
       setName('')
+      setFullName('')
       setPassword('')
       setAdmin(false)
       setGroups([])
@@ -248,12 +253,22 @@ function NewUserForm() {
               required
             />
           </Form.Group>
+          <Form.Group className="mb-2" controlId="nu-full">
+            <Form.Label>Full name</Form.Label>
+            <Form.Control
+              value={fullName}
+              maxLength={200}
+              onChange={(e) => setFullName(e.target.value)}
+              placeholder="e.g. Jane Doe (shown with electronic signatures)"
+              autoComplete="off"
+            />
+          </Form.Group>
           <Form.Group className="mb-2" controlId="nu-pass">
-            <Form.Label>Password (12+ characters)</Form.Label>
+            <Form.Label>Password ({minLen}+ characters)</Form.Label>
             <Form.Control
               type="password"
               value={password}
-              minLength={12}
+              minLength={minLen}
               onChange={(e) => setPassword(e.target.value)}
               autoComplete="new-password"
               required
@@ -295,8 +310,10 @@ function EditUserForm({ user, onClose }: { user: User; onClose: () => void }) {
   const [disabled, setDisabled] = useState(user.disabled)
   const [groups, setGroups] = useState<string[]>(user.groups)
   const [password, setPassword] = useState('')
+  const [fullName, setFullName] = useState(user.full_name ?? '')
   const save = useMutation({
-    mutationFn: () => api.updateUser(user.name, { admin, disabled, groups, password: password || undefined }),
+    mutationFn: () =>
+      api.updateUser(user.name, { full_name: fullName.trim(), admin, disabled, groups, password: password || undefined }),
     onSuccess: () => {
       setPassword('')
       return refresh()
@@ -325,6 +342,10 @@ function EditUserForm({ user, onClose }: { user: User; onClose: () => void }) {
             save.mutate()
           }}
         >
+          <Form.Group className="mb-2" controlId="eu-full">
+            <Form.Label>Full name</Form.Label>
+            <Form.Control value={fullName} maxLength={200} onChange={(e) => setFullName(e.target.value)} />
+          </Form.Group>
           <Form.Label className="mb-1">Groups</Form.Label>
           <GroupPicker value={groups} onChange={setGroups} />
           <Form.Check
@@ -1267,11 +1288,30 @@ const actorFilter = (who: string) =>
 
 function csv(events: AuditEvent[]) {
   const cell = (v: string) => `"${v.replace(/"/g, '""')}"`
-  const head = ['time', 'actor', 'action', 'target', 'outcome', 'detail', 'source']
+  const head = ['time', 'actor', 'action', 'target', 'outcome', 'detail', 'source', 'signature']
+  const signed = (s?: Signature | null) =>
+    s ? `${s.full_name} (${s.user}) ${s.meaning} at ${new Date(s.time).toISOString()}: ${s.reason} [change ${s.change_sha256}, seal ${s.seal}${s.intact === false ? ', ALTERED' : ''}]` : ''
   const rows = events.map((e) =>
-    [new Date(e.time).toISOString(), e.actor, e.action, e.target, e.outcome, e.detail, e.source].map(cell).join(','),
+    [new Date(e.time).toISOString(), e.actor, e.action, e.target, e.outcome, e.detail, e.source, signed(e.signature)]
+      .map(cell)
+      .join(','),
   )
   return [head.join(','), ...rows].join('\r\n')
+}
+
+/** An electronic signature on an audit event. */
+function SignatureNote({ s }: { s: Signature }) {
+  return (
+    <div
+      className="mt-1 p-1 rounded"
+      style={{ border: `1px solid ${s.intact === false ? 'var(--kx-bad)' : 'var(--kx-ok)'}` }}
+      title={`Change SHA-256 ${s.change_sha256}\nSeal ${s.seal}`}
+    >
+      <IconSignature size={14} className="me-1" />
+      <strong>{s.meaning}</strong> by {s.full_name} ({s.user}), {new Date(s.time).toLocaleString()}: {s.reason}
+      {s.intact === false && <span className="ms-1 text-danger fw-bold">Signature record altered</span>}
+    </div>
+  )
 }
 
 export function AuditPage() {
@@ -1390,7 +1430,10 @@ export function AuditPage() {
                   <Dot color={OUTCOME[e.outcome].color} />
                   {OUTCOME[e.outcome].label}
                 </td>
-                <td className="text-secondary">{e.detail}</td>
+                <td className="text-secondary">
+                  {e.detail}
+                  {e.signature && <SignatureNote s={e.signature} />}
+                </td>
                 <td className="text-secondary font-monospace">{e.source}</td>
               </tr>
             ))}

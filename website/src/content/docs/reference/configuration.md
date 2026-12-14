@@ -104,6 +104,10 @@ Background jobs: [export, import and backup](../../api/jobs/).
 | `access_mode` | `"passwordless"` | `passwordless`, `mixed` or `authenticated`. See [Security model](../../security/overview/). |
 | `audit_retention_days` | `365` | Days [audit events](../../security/audit/) are kept in Cassandra. |
 | `audit_file_mb` | `64` | Memory backend: size of `audit.jsonl` before it is rotated. |
+| `password_min_length` | `12` | Shortest new password (8 to 128). |
+| `session_max_hours` | `12` | A web UI sign-in ends this long after it began. |
+| `session_idle_minutes` | `0` | Sign out of the web UI after this many idle minutes; 0 never. |
+| `signatures.corrections`, `.deletes`, `.settings`, `.accounts`, `.restores` | `false` | Require an [electronic signature](../../security/signatures/) for that kind of action. |
 
 ## `[kafka]`
 

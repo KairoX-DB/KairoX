@@ -19,6 +19,7 @@ Significant decisions are recorded as ADRs in
 | [0015](https://github.com/bisudw/KairoX/blob/main/docs/adr/0015-kafka-tier.md) | Optional Kafka / Redpanda tier, pure-Rust client, offsets committed after the store write | Survive the loss of an ingest disk; rates beyond one Cassandra cluster |
 | [0016](https://github.com/bisudw/KairoX/blob/main/docs/adr/0016-cluster-membership-and-routing.md) | Cluster gossip and write forwarding over the authenticated gRPC port, Cassandra lease for the leader (amends 0007) | UDP gossip could not be authenticated or encrypted |
 | [0020](https://github.com/bisudw/KairoX/blob/main/docs/adr/0020-acl-tags-certificates-limits.md) | Series-level access by tag, client-certificate login, per-user/group/key limits, Kafka TLS and SASL | Teams and sites sharing one historian; plant PKI for machines; one caller cannot starve the rest |
+| [0021](https://github.com/bisudw/KairoX/blob/main/docs/adr/0021-electronic-signatures.md) | Opt-in electronic signatures per kind of action, checked in the auth middleware and stored with the audit event | 21 CFR Part 11 and EU GMP Annex 11 sites must show who approved each change, and why |
 
 ## Connectors
 

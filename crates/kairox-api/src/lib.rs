@@ -15,6 +15,7 @@
 //! | `GET    /api/v1/health/status`         | JSON list of status lines                      |
 //! | `GET    /api/v1/stats`                 | load history for the UI ([`stats`]); sign-in   |
 //! | `GET    /api/v1/settings`              | server settings, admin only ([`settings`])     |
+//! | `/api/v1/alerts...`                    | in-app alerts ([`alerts`]); sign-in            |
 //! | `/api/v1/assets...`                    | ISA-95 asset hierarchy ([`assets`])            |
 //! | `/api/v1/compression...`               | deadband / swinging door rules ([`compression`]) |
 //! | `GET    /metrics`                      | Prometheus text format                         |
@@ -29,6 +30,7 @@
 //! `GET /api/v1/openapi.json`.
 
 pub mod accounts;
+pub mod alerts;
 pub mod annotations;
 pub mod assets;
 pub mod auth;
@@ -37,6 +39,7 @@ pub mod cluster;
 pub mod compression;
 pub mod connector;
 pub mod corrections;
+pub mod esign;
 pub mod features;
 pub mod jobs;
 pub mod metrics;
@@ -73,7 +76,7 @@ use tower_http::decompression::RequestDecompressionLayer;
 pub type AppState = Arc<dyn Storage>;
 
 /// Request body limit. GUESS: 64 MiB; axum's 2 MiB default is too small for batch writes.
-const BODY_LIMIT: usize = 64 << 20;
+pub(crate) const BODY_LIMIT: usize = 64 << 20;
 
 pub const VERSION: &str = concat!("KairoX ", env!("CARGO_PKG_VERSION"));
 
@@ -147,6 +150,8 @@ pub struct Api {
     asset_lock: tokio::sync::Mutex<()>,
     /// Per-user, group and key limits in force on this node.
     quotas: quota::Quotas,
+    /// Alert rule evaluation ([`alerts`]).
+    alerts: alerts::Engine,
 }
 
 impl Api {
@@ -175,6 +180,7 @@ impl Api {
             compression_rules: Default::default(),
             asset_lock: Default::default(),
             quotas: Default::default(),
+            alerts: Default::default(),
         })
     }
 
@@ -228,6 +234,16 @@ impl Api {
                 Err(e)
             }
         }
+    }
+
+    /// The alert evaluator of this node.
+    pub fn alerts(&self) -> &alerts::Engine {
+        &self.alerts
+    }
+
+    /// The storage this node uses.
+    pub fn store(&self) -> &AppState {
+        &self.store
     }
 
     pub fn metrics(&self) -> &Metrics {
@@ -321,12 +337,13 @@ pub fn router(store: AppState) -> Router {
 pub fn router_with(api: Arc<Api>, opts: ApiOptions) -> Router {
     let auth_state = auth::AuthState::new(opts.security.clone(), opts.secure_cookie);
     let settings = api.settings.get().cloned();
-    let mut app = data_routes(api);
+    let mut app = data_routes(api.clone());
     if opts.admin {
         app = app
             .merge(auth::routes(auth_state.clone()))
             .merge(accounts::routes(auth_state.clone()))
-            .merge(certauth::routes(auth_state.clone()));
+            .merge(certauth::routes(auth_state.clone()))
+            .merge(alerts::routes(api));
         if let Some(s) = settings {
             app = app.merge(settings::routes(s));
         }

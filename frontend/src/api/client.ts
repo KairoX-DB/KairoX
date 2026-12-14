@@ -4,6 +4,7 @@
 // stay hand-written: they are stricter than the spec, which also has to
 // accept KairosDB's loose formats.
 import type { components } from './schema'
+import { signedFetch, uiHeaders } from './esign.ts'
 
 type Schemas = components['schemas']
 
@@ -100,6 +101,8 @@ export type LimitValues = Schemas['LimitValues']
 export type LimitRecord = Schemas['LimitRecord']
 export type LimitTargetKind = Schemas['LimitTargetKind']
 export type AuditOutcome = Schemas['AuditOutcome']
+export type Signature = Schemas['Signature']
+export type SecurityPolicy = Schemas['SecurityPolicy']
 export interface AuditFilter {
   from?: number
   to?: number
@@ -137,6 +140,11 @@ export type CompressionStats = Schemas['CompressionStats']
 export type CompressionPreview = Schemas['CompressionPreview']
 export type CompressionPreviewResult = Schemas['CompressionPreviewResult']
 export type NewAnnotation = Schemas['NewAnnotation']
+export type Alert = Schemas['Alert']
+export type AlertRule = Schemas['AlertRule']
+export type AlertList = Schemas['AlertList']
+export type AlertRules = Schemas['AlertRules']
+export type AlertReading = Schemas['Reading']
 
 /** GET /api/v1/stats: host resources and load history (see crates/kairox-api/src/stats.rs). */
 export interface StatsSample {
@@ -179,10 +187,9 @@ export class ApiError extends Error {
 export const UI_HEADERS = { 'X-Requested-With': 'KairoX-UI' }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(path, {
+  const res = await signedFetch(path, {
     ...init,
-    credentials: 'same-origin',
-    headers: { 'Content-Type': 'application/json', ...UI_HEADERS, ...init?.headers },
+    headers: { 'Content-Type': 'application/json', ...(init?.headers as Record<string, string> | undefined) },
   })
   if (!res.ok) {
     let errors: string[] = []
@@ -207,7 +214,7 @@ export const api = {
   clusterStorage: () => request<StorageView>('/api/v1/cluster/storage'),
   /** The server's Prometheus counters and gauges, by name (labels dropped). */
   serverMetrics: async () => {
-    const res = await fetch('/metrics', { credentials: 'same-origin', headers: UI_HEADERS })
+    const res = await fetch('/metrics', { credentials: 'same-origin', headers: uiHeaders() })
     if (!res.ok) throw new ApiError(res.status, [])
     const out: Record<string, number> = {}
     for (const line of (await res.text()).split('\n')) {
@@ -349,6 +356,14 @@ export const api = {
   deleteCompressionRule: (metric: string) =>
     request<void>(`/api/v1/compression/rules/${encodeURIComponent(metric)}`, { method: 'DELETE' }),
   compressionStats: () => request<CompressionStats>('/api/v1/compression/stats'),
+  alerts: (state: 'active' | 'history' | 'all' = 'active', limit = 200) =>
+    request<AlertList>(`/api/v1/alerts?state=${state}&limit=${limit}`),
+  acknowledgeAlert: (id: string, note: string) =>
+    request<Alert>(`/api/v1/alerts/${encodeURIComponent(id)}/acknowledge`, post({ note })),
+  alertRules: () => request<AlertRules>('/api/v1/alerts/rules'),
+  putAlertRules: (rules: AlertRule[]) =>
+    request<AlertRules>('/api/v1/alerts/rules', { method: 'PUT', body: JSON.stringify({ rules }) }),
+  resetAlertRules: () => request<AlertRules>('/api/v1/alerts/rules/reset', post({})),
   compressionPreview: (p: CompressionPreview) =>
     request<CompressionPreviewResult>('/api/v1/compression/preview', post(p)),
 }

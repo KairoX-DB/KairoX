@@ -136,8 +136,11 @@ fn read_record(r: &mut impl Read) -> io::Result<Option<(u64, Vec<u8>, u64)>> {
     if len > MAX_RECORD {
         return Ok(None);
     }
-    let mut payload = vec![0u8; len];
-    if read_full(r, &mut payload)? < len || crc(lsn, &payload) != sum {
+    // Read rather than allocate `len` up front: a damaged header can claim
+    // up to MAX_RECORD bytes that the file does not have.
+    let mut payload = Vec::with_capacity(len.min(1 << 20));
+    r.by_ref().take(len as u64).read_to_end(&mut payload)?;
+    if payload.len() < len || crc(lsn, &payload) != sum {
         return Ok(None);
     }
     Ok(Some((lsn, payload, (HEADER + len) as u64)))

@@ -38,9 +38,20 @@ Without Docker, run KairosDB 1.3.0 yourself on port 18080 and call
   **year**, in the query time zone. `align_sampling` makes no difference.
 - Output timestamps: bucket start with `align_start_time`, bucket end with
   `align_end_time`, else the first point in the bucket (`last`: the last point).
+- `years` work like `months`: buckets start on 1 January of the query
+  start's year in the query time zone, so with `align_start_time` the
+  first bucket can be stamped before the query start (`cal_count_years_offset`),
+  and a UTC point at 00:00 on 1 January belongs to the previous year in New
+  York (`cal_count_years_new_york`). `align_end_time` stamps the next 1 January
+  or month start.
+- Days, weeks, months and years follow the time zone's calendar across DST
+  changes (23 and 25 hour days in `cal_count_days_ny_*`, Berlin, Sydney);
+  hours, minutes and seconds stay fixed lengths (`cal_count_hours_ny_fall`).
 - Without `sampling`, range aggregators use 1 ms buckets.
 - `sample_size` counts points after `limit`.
 - An unknown metric returns one result with empty `tags` and `values` and no `group_by`.
 - `least_squares` matches Apache Commons Math `SimpleRegression` on raw timestamps.
+- Integers in responses (timestamps, counts) are compared exactly; other
+  numbers to 1e-9 relative.
 - Points of different series with the same timestamp come back in no defined
   order (heap merge); the test compares them as a set.
