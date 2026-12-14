@@ -375,6 +375,7 @@ struct MetaStmts {
 
 struct KvStmts {
     all: PreparedStatement,
+    get: PreparedStatement,
     put: PreparedStatement,
     del: PreparedStatement,
 }
@@ -500,6 +501,7 @@ impl CassandraStore {
             };
             Ok(KvStmts {
                 all: prep(format!("SELECT k, v FROM {table}")).await?,
+                get: prep(format!("SELECT v FROM {table} WHERE k = ?")).await?,
                 put: prep(format!("INSERT INTO {table} (k, v) VALUES (?, ?)")).await?,
                 del: prep(format!("DELETE FROM {table} WHERE k = ?")).await?,
             })
@@ -562,6 +564,15 @@ impl CassandraStore {
         Ok(out)
     }
 
+    async fn table_get(&self, jobs: bool, key: &str) -> Result<Option<String>> {
+        let c = self.conn().await?;
+        let kv = self.kv_table(c, jobs).await?;
+        let res = c.session.execute_unpaged(&kv.get, (key,)).await.map_err(unavailable)?;
+        let rows = res.into_rows_result().map_err(err)?;
+        let v = rows.maybe_first_row::<(String,)>().map_err(err)?;
+        Ok(v.map(|(v,)| v))
+    }
+
     async fn table_put(&self, jobs: bool, key: &str, value: &str) -> Result<()> {
         let c = self.conn().await?;
         c.session.execute_unpaged(&self.kv_table(c, jobs).await?.put, (key, value)).await.map_err(unavailable)?;
@@ -577,6 +588,11 @@ impl CassandraStore {
     /// Every security record (`kairos_security.kv`).
     pub async fn kv_list(&self) -> Result<Vec<(String, String)>> {
         self.table_list(false).await
+    }
+
+    /// One security record, read now.
+    pub async fn kv_get(&self, key: &str) -> Result<Option<String>> {
+        self.table_get(false, key).await
     }
 
     pub async fn kv_put(&self, key: &str, value: &str) -> Result<()> {

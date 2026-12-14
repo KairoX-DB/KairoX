@@ -126,6 +126,10 @@ pub struct ApiKey {
     pub rules: Vec<KeyRule>,
     /// Milliseconds since the epoch.
     pub created: i64,
+    /// When the key stops working (milliseconds since the epoch); `None`
+    /// never. An expired key is refused with a message that says so.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires: Option<i64>,
     /// Hex SHA-256 of the full key.
     #[serde(skip_serializing_if = "String::is_empty", default)]
     pub sha256: String,
@@ -219,6 +223,8 @@ pub(crate) struct Cache {
     pub cert_maps: Vec<crate::cert::CertMapping>,
     /// Per-user, group and key limits.
     pub limits: BTreeMap<crate::limits::LimitTarget, crate::limits::LimitRecord>,
+    /// Failed sign-ins and locks by account name ([`crate::lockout`]).
+    pub locks: BTreeMap<String, crate::lockout::Lockout>,
     /// Records were read from the store at least once.
     pub loaded: bool,
 }
@@ -299,10 +305,27 @@ pub struct Security {
     pub(crate) cert_infos: crate::cert::InfoCache,
     /// Some limit record exists ([`Security::limits_of`] fast path).
     pub(crate) any_limits: std::sync::atomic::AtomicBool,
+    /// Account lockout rules and failures of names that are no account.
+    pub(crate) lockout: crate::lockout::State,
+    /// System use notification shown before sign-in (empty: none), and
+    /// whether the person must accept it.
+    login_banner: RwLock<(String, bool)>,
+    /// Refuse a change when its audit event cannot be stored.
+    audit_required: std::sync::atomic::AtomicBool,
+    /// Longest life of a new API key in days (0: no limit).
+    key_max_days: AtomicU64,
+    /// Web addresses (`https://host:port`) besides the server's own that
+    /// may send changes with the session cookie (reverse proxies).
+    trusted_origins: RwLock<Vec<String>>,
 }
 
 /// Concurrent Argon2 computations (19 MiB each).
 const ARGON_PARALLEL: usize = 4;
+
+/// A random id for an audit event written twice (pending, then its result).
+pub fn random_id() -> String {
+    random_token(12)
+}
 
 pub(crate) fn random_token(bytes: usize) -> String {
     let mut b = vec![0u8; bytes];
@@ -328,6 +351,13 @@ fn unhex(s: &str) -> Option<[u8; 32]> {
         *o = u8::from_str_radix(&s[i * 2..i * 2 + 2], 16).ok()?;
     }
     Some(out)
+}
+
+/// `2026-12-14 10:15 UTC`.
+pub fn date_text(ms: i64) -> String {
+    jiff::Timestamp::from_millisecond(ms)
+        .map(|t| t.strftime("%Y-%m-%d %H:%M UTC").to_string())
+        .unwrap_or_else(|_| ms.to_string())
 }
 
 pub(crate) fn now_ms() -> i64 {
@@ -364,6 +394,11 @@ impl Security {
             audit: Arc::new(MemoryAuditStore::default()),
             cert_infos: Default::default(),
             any_limits: Default::default(),
+            lockout: Default::default(),
+            login_banner: RwLock::new((String::new(), false)),
+            audit_required: Default::default(),
+            key_max_days: AtomicU64::new(0),
+            trusted_origins: RwLock::new(vec![]),
         }
     }
 
@@ -460,6 +495,10 @@ impl Security {
                 if let Some(r) = parse::<AclRule>(&k, &v) {
                     cache.rules.push(r);
                 }
+            } else if let Some(name) = k.strip_prefix(crate::lockout::KEY_LOCKOUT) {
+                if let Some(l) = parse::<crate::lockout::Lockout>(&k, &v) {
+                    cache.locks.insert(name.to_string(), l);
+                }
             } else if !crate::limits::load(&mut cache, &k, &v) {
                 crate::cert::load(&mut cache, &k, &v);
             }
@@ -515,7 +554,7 @@ impl Security {
         .map_err(|e| Error::Storage(format!("argon2: {e}")))
     }
 
-    async fn verify_hash(&self, hash: Option<String>, password: &str) -> bool {
+    pub(crate) async fn verify_hash(&self, hash: Option<String>, password: &str) -> bool {
         let Some(hash) = hash else {
             // Same work as a real check, so timing does not reveal whether
             // the user exists.
@@ -531,7 +570,7 @@ impl Security {
     }
 
     /// The stored hash of an account that may sign in now.
-    fn hash_of(&self, user: &str) -> Option<String> {
+    pub(crate) fn hash_of(&self, user: &str) -> Option<String> {
         let c = self.read();
         if user == ADMIN_USER {
             c.admin_hash.clone()
@@ -607,11 +646,23 @@ impl Security {
     /// Whether `password` is `user`'s (an account that may sign in now).
     /// A wrong password waits half a second.
     pub async fn check_password(&self, user: &str, password: &str) -> bool {
-        let ok = self.verify_hash(self.hash_of(user), password).await;
-        if !ok {
+        self.check_password_from(user, password, "").await.is_ok()
+    }
+
+    /// Like [`Security::check_password`], from the client address `source`:
+    /// a wrong password counts towards the account lockout, and a locked
+    /// account is refused without checking the password.
+    pub async fn check_password_from(
+        &self,
+        user: &str,
+        password: &str,
+        source: &str,
+    ) -> std::result::Result<(), AuthError> {
+        let r = self.verify_user(user, password, source).await;
+        if r.is_err() {
             tokio::time::sleep(Duration::from_millis(500)).await;
         }
-        ok
+        r
     }
 
     /// The full name recorded for `user` (the name itself when none is).
@@ -672,9 +723,16 @@ impl Security {
             Principal::User { name, .. } => name.clone(),
             _ => return Err(AuthError::Forbidden("sign in with a user name and password first".into())),
         };
-        if !self.verify_hash(self.hash_of(&name), current).await {
-            tokio::time::sleep(Duration::from_millis(500)).await;
-            return Err(AuthError::Unauthenticated("current password is wrong".into()));
+        match self.verify_user(&name, current, "").await {
+            Ok(()) => {}
+            Err(AuthError::Unauthenticated(m)) if m.contains("locked") => {
+                tokio::time::sleep(Duration::from_millis(500)).await;
+                return Err(AuthError::Unauthenticated(m));
+            }
+            Err(_) => {
+                tokio::time::sleep(Duration::from_millis(500)).await;
+                return Err(AuthError::Unauthenticated("current password is wrong".into()));
+            }
         }
         self.check_new_password(new).map_err(AuthError::Forbidden)?;
         if name == ADMIN_USER {
@@ -689,10 +747,16 @@ impl Security {
 
     /// Sign in; returns a session token for the cookie.
     pub async fn login(&self, user: &str, password: &str) -> std::result::Result<String, AuthError> {
+        self.login_from(user, password, "").await
+    }
+
+    /// Sign in from the client address `source` (for the account lockout
+    /// and its audit events); returns a session token for the cookie.
+    pub async fn login_from(&self, user: &str, password: &str, source: &str) -> std::result::Result<String, AuthError> {
         self.reload_if_stale().await;
-        if !self.verify_hash(self.hash_of(user), password).await {
+        if let Err(e) = self.verify_user(user, password, source).await {
             tokio::time::sleep(Duration::from_millis(500)).await;
-            return Err(AuthError::Unauthenticated("invalid user name or password".into()));
+            return Err(e);
         }
         let token = random_token(32);
         let mut s = lock(&self.sessions);
@@ -725,6 +789,19 @@ impl Security {
     /// Create an API key with one or more rules (pattern and permission).
     /// Returns the record and the secret (shown once).
     pub async fn create_key_with_rules(&self, name: &str, rules: Vec<KeyRule>) -> Result<(ApiKey, String)> {
+        self.create_key_expiring(name, rules, None).await
+    }
+
+    /// Create an API key that stops working at `expires` (milliseconds
+    /// since the epoch; `None` never). Check `expires` first with
+    /// [`Security::check_key_expiry`]. Returns the record and the secret
+    /// (shown once).
+    pub async fn create_key_expiring(
+        &self,
+        name: &str,
+        rules: Vec<KeyRule>,
+        expires: Option<i64>,
+    ) -> Result<(ApiKey, String)> {
         let secret = format!("kx_{}", random_token(32));
         let h = sha(secret.as_bytes());
         let (permission, metrics) = summarize_rules(&rules);
@@ -735,6 +812,7 @@ impl Security {
             metrics,
             rules,
             created: now_ms(),
+            expires,
             sha256: hex(&h),
         };
         let rec = serde_json::to_string(&key).map_err(|e| Error::Storage(e.to_string()))?;
@@ -767,9 +845,73 @@ impl Security {
         Ok(true)
     }
 
-    fn key_principal(&self, secret: &str) -> Option<Principal> {
+    /// Longest life of a new API key, in days (0: no limit). Keys that
+    /// exist keep their expiry.
+    pub fn set_key_max_days(&self, days: u64) {
+        self.key_max_days.store(days, Relaxed);
+    }
+
+    pub fn key_max_days(&self) -> u64 {
+        self.key_max_days.load(Relaxed)
+    }
+
+    /// Whether a new or changed key may expire at `expires`: in the future
+    /// and, when a longest key life is set, within it (then a key must
+    /// expire).
+    pub fn check_key_expiry(&self, expires: Option<i64>) -> std::result::Result<(), String> {
+        let now = now_ms();
+        let max = self.key_max_days();
+        match expires {
+            Some(t) if t <= now => Err("the expiry date must be in the future".into()),
+            None if max > 0 => Err(format!(
+                "API keys must expire within {max} days (Settings, Security, Longest API key life): give an expiry date"
+            )),
+            Some(t) if max > 0 && t > now + max as i64 * 86_400_000 => Err(format!(
+                "API keys must expire within {max} days: choose a date on or before {}",
+                date_text(now + max as i64 * 86_400_000)
+            )),
+            _ => Ok(()),
+        }
+    }
+
+    /// Rename a key or change its expiry (`Some(None)` removes it).
+    /// `Ok(None)` if there is no such key. The expiry is checked with
+    /// [`Security::check_key_expiry`] by the caller.
+    pub async fn update_key(
+        &self,
+        id: &str,
+        name: Option<&str>,
+        expires: Option<Option<i64>>,
+    ) -> Result<Option<ApiKey>> {
+        let found = self.read().keys.iter().find(|(_, k)| k.id == id).map(|(h, k)| (*h, k.clone()));
+        let Some((h, mut key)) = found else { return Ok(None) };
+        if let Some(n) = name {
+            key.name = n.to_string();
+        }
+        if let Some(e) = expires {
+            key.expires = e;
+        }
+        let rec = serde_json::to_string(&key).map_err(|e| Error::Storage(e.to_string()))?;
+        self.store.put(&format!("{KEY_APIKEY}{id}"), &rec).await?;
+        self.write().keys.insert(h, key.clone());
+        Ok(Some(ApiKey { sha256: String::new(), ..key.normalized() }))
+    }
+
+    fn key_principal(&self, secret: &str) -> std::result::Result<Principal, AuthError> {
         let h = sha(secret.as_bytes());
-        self.read().keys.get(&h).map(|k| Principal::ApiKey { id: k.id.clone(), rules: k.clone().normalized().rules })
+        let c = self.read();
+        let k = c.keys.get(&h).ok_or_else(|| AuthError::Unauthenticated("invalid api key".into()))?;
+        if let Some(t) = k.expires
+            && t <= now_ms()
+        {
+            return Err(AuthError::Unauthenticated(format!(
+                "api key {} ('{}') expired on {}: ask an administrator for a new key",
+                k.id,
+                k.name,
+                date_text(t)
+            )));
+        }
+        Ok(Principal::ApiKey { id: k.id.clone(), rules: k.clone().normalized().rules })
     }
 
     /// The principal of an API key by id (for the access check tool).
@@ -796,11 +938,22 @@ impl Security {
         authorization: Option<&str>,
         session: Option<&str>,
     ) -> std::result::Result<Principal, AuthError> {
+        self.authenticate_from(authorization, session, "").await
+    }
+
+    /// [`Security::authenticate`] for a client at address `source` (for the
+    /// account lockout).
+    pub async fn authenticate_from(
+        &self,
+        authorization: Option<&str>,
+        session: Option<&str>,
+        source: &str,
+    ) -> std::result::Result<Principal, AuthError> {
         if let Some(h) = authorization {
             let (scheme, rest) = h.split_once(' ').unwrap_or((h, ""));
             let rest = rest.trim();
             if scheme.eq_ignore_ascii_case("bearer") {
-                return self.key_principal(rest).ok_or_else(|| AuthError::Unauthenticated("invalid api key".into()));
+                return self.key_principal(rest);
             }
             if scheme.eq_ignore_ascii_case("basic") {
                 let decoded = STANDARD.decode(rest).ok().and_then(|b| String::from_utf8(b).ok());
@@ -810,9 +963,7 @@ impl Security {
                 // An API key may be sent as the Basic password (any user name),
                 // for clients that only support Basic auth.
                 if pass.starts_with("kx_") {
-                    return self
-                        .key_principal(pass)
-                        .ok_or_else(|| AuthError::Unauthenticated("invalid api key".into()));
+                    return self.key_principal(pass);
                 }
                 let fp = sha(format!("{user}\0{pass}").as_bytes());
                 let cached = lock(&self.basic_ok)
@@ -820,16 +971,23 @@ impl Security {
                     .filter(|(_, t)| t.elapsed() < BASIC_CACHE_TTL)
                     .map(|(u, _)| u.clone());
                 if let Some(p) = cached.and_then(|u| self.account(&u)) {
+                    if let Some(until) = self.locked_until(user, source) {
+                        return Err(AuthError::Unauthenticated(crate::lockout::locked_text(until)));
+                    }
                     return Ok(p);
                 }
-                if self.verify_hash(self.hash_of(user), pass).await
+                let checked = self.verify_user(user, pass, source).await;
+                if checked.is_ok()
                     && let Some(p) = self.account(user)
                 {
                     lock(&self.basic_ok).insert(fp, (user.to_string(), Instant::now()));
                     return Ok(p);
                 }
                 tokio::time::sleep(Duration::from_millis(500)).await;
-                return Err(AuthError::Unauthenticated("invalid user name or password".into()));
+                return Err(match checked {
+                    Err(e) => e,
+                    Ok(()) => AuthError::Unauthenticated("invalid user name or password".into()),
+                });
             }
             return Err(AuthError::Unauthenticated(format!("unsupported authorization scheme '{scheme}'")));
         }
@@ -1108,15 +1266,62 @@ impl Security {
     /// Record an audit event (also logged under the `audit` target). A
     /// failure to store it is logged, never returned.
     pub async fn audit(&self, e: AuditEvent) {
+        let _ = self.try_audit(e).await;
+    }
+
+    /// Record an audit event and say whether it was stored (logged as an
+    /// error when not).
+    pub async fn try_audit(&self, e: AuditEvent) -> Result<()> {
         tracing::info!(
             target: "audit",
             actor = %e.actor, action = %e.action, target_name = %e.target,
             outcome = e.outcome.as_str(), detail = %e.detail, source = %e.source,
             "audit"
         );
-        if let Err(err) = self.audit.append(&e).await {
+        let r = self.audit.append(&e).await;
+        if let Err(err) = &r {
             tracing::error!(error = %err, action = %e.action, "audit event could not be stored");
         }
+        r
+    }
+
+    /// Refuse changes whose audit event cannot be stored
+    /// (`security.audit_required`; IEC 62443-4-2 CR 2.10).
+    pub fn set_audit_required(&self, on: bool) {
+        self.audit_required.store(on, Relaxed);
+    }
+
+    pub fn audit_required(&self) -> bool {
+        self.audit_required.load(Relaxed)
+    }
+
+    /// The system use notification shown before sign-in (empty: none),
+    /// and whether the person must accept it to sign in.
+    pub fn set_login_banner(&self, text: &str, must_accept: bool) {
+        *self.login_banner.write().unwrap_or_else(|e| e.into_inner()) = (text.trim().to_string(), must_accept);
+    }
+
+    /// Web addresses besides the server's own whose pages may send changes
+    /// with the session cookie (`https://historian.example.com`).
+    pub fn set_trusted_origins(&self, origins: Vec<String>) {
+        let v = origins.into_iter().map(|o| o.trim().trim_end_matches('/').to_ascii_lowercase()).collect();
+        *self.trusted_origins.write().unwrap_or_else(|e| e.into_inner()) = v;
+    }
+
+    pub fn trusted_origins(&self) -> Vec<String> {
+        self.trusted_origins.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// The notice and the accept flag as set (even without text).
+    pub fn login_banner_setting(&self) -> (String, bool) {
+        self.login_banner.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// `(text, must accept)`; acceptance is only asked when there is text.
+    pub fn login_banner(&self) -> (String, bool) {
+        let (t, a) = self.login_banner.read().unwrap_or_else(|e| e.into_inner()).clone();
+        let a = a && !t.is_empty();
+        (t, a)
     }
 
     pub async fn audit_events(&self, q: &AuditQuery) -> Result<Vec<AuditEvent>> {
@@ -1246,6 +1451,37 @@ mod tests {
         assert_eq!(s.readable(&p, vec!["metric1".into(), "metric2".into()]), vec!["metric1".to_string()]);
         let e = s.explain(&p, "metric2", None);
         assert!(!e.read && e.write, "{}", e.reason);
+    }
+
+    #[tokio::test]
+    async fn api_keys_expire() {
+        let s = sec(AccessMode::Authenticated).await;
+        let soon = now_ms() + 60_000;
+        assert!(s.check_key_expiry(Some(now_ms() - 1)).is_err(), "in the past");
+        assert!(s.check_key_expiry(None).is_ok() && s.check_key_expiry(Some(soon)).is_ok());
+        let (key, secret) =
+            s.create_key_expiring("meter", vec![KeyRule::new("*", Permission::Read)], Some(soon)).await.unwrap();
+        assert_eq!(key.expires, Some(soon));
+        let bearer = format!("Bearer {secret}");
+        assert!(s.authenticate(Some(&bearer), None).await.is_ok());
+        // Expired: refused with a message that says so.
+        let past = now_ms() - 1000;
+        s.update_key(&key.id, None, Some(Some(past))).await.unwrap().unwrap();
+        let e = s.authenticate(Some(&bearer), None).await.unwrap_err();
+        assert!(matches!(&e, AuthError::Unauthenticated(m) if m.contains("expired") && m.contains("meter")), "{e:?}");
+        // Renamed and made unlimited again.
+        let k = s.update_key(&key.id, Some("meter 2"), Some(None)).await.unwrap().unwrap();
+        assert_eq!((k.name.as_str(), k.expires), ("meter 2", None));
+        assert!(s.authenticate(Some(&bearer), None).await.is_ok());
+        assert!(s.update_key("nope", None, None).await.unwrap().is_none());
+        // A longest key life: new keys must expire within it.
+        s.set_key_max_days(30);
+        assert!(s.check_key_expiry(None).unwrap_err().contains("30 days"));
+        assert!(s.check_key_expiry(Some(now_ms() + 31 * 86_400_000)).is_err());
+        assert!(s.check_key_expiry(Some(now_ms() + 29 * 86_400_000)).is_ok());
+        // Records survive a reload with their expiry.
+        s.reload().await.unwrap();
+        assert_eq!(s.list_keys()[0].expires, None);
     }
 
     #[tokio::test]

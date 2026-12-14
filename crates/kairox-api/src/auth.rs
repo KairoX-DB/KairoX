@@ -8,8 +8,11 @@
 //! | `POST   /api/v1/auth/logout`     | -       | clears the session                            |
 //! | `POST   /api/v1/auth/password`   | sign-in | `{current, new}`: change your own password    |
 //! | `GET    /api/v1/apikeys`         | admin   | list (never the secret)                       |
-//! | `POST   /api/v1/apikeys`         | admin   | `{name, permission, metrics?}`: key shown once |
+//! | `POST   /api/v1/apikeys`         | admin   | `{name, permission, metrics?, expires?}`: key shown once |
+//! | `PATCH  /api/v1/apikeys/{id}`    | admin   | `{name?, expires?}`: rename, change the expiry |
 //! | `DELETE /api/v1/apikeys/{id}`    | admin   | revoke                                        |
+//! | `GET    /api/v1/lockouts`        | admin   | accounts locked after failed sign-ins         |
+//! | `DELETE /api/v1/lockouts/{name}` | admin   | unlock an account                             |
 //!
 //! Users, groups, ACL rules and the audit log are in [`crate::accounts`].
 //!
@@ -21,7 +24,15 @@
 //! check individual metrics with the [`Access`] it leaves in the request.
 //! Afterwards it records changes (anything that is not a read) in the audit
 //! log ([`audit_action`]), and refused requests at most once a minute per
-//! caller and path.
+//! caller and path. With `security.audit_required` on, a change is first
+//! recorded as `pending` and refused (503) when that record cannot be
+//! stored; its result then replaces the pending record.
+//!
+//! A change sent with the session cookie must come from the server's own
+//! pages: its `Origin` (or `Referer`) must name this server or a trusted
+//! address ([`same_origin`]), a second guard against cross-site request
+//! forgery besides the `SameSite=Strict` cookie. API keys and Basic
+//! credentials are not affected.
 
 use axum::{
     Json, Router,
@@ -33,6 +44,7 @@ use axum::{
     routing::{delete, get, post},
 };
 use kairox_auth::acl::check_pattern;
+use kairox_auth::security::date_text;
 use kairox_auth::{AuditEvent, AuthError, KeyRule, Need, Outcome, Permission, Principal, Security};
 use serde::Deserialize;
 use serde_json::json;
@@ -124,6 +136,7 @@ pub fn need_for(method: &Method, path: &str) -> Need {
             | "cluster"
             | "certauth"
             | "limits"
+            | "lockouts"
     ) {
         return Need::Admin;
     }
@@ -186,7 +199,9 @@ pub fn audit_action(method: &Method, path: &str) -> Option<(String, String)> {
         ["auth", "login"] | ["acl", "check"] => None,
         ["auth", a] => Some((format!("auth.{a}"), String::new())),
         ["apikeys"] => Some(("apikey.create".into(), String::new())),
-        ["apikeys", id] => Some(("apikey.revoke".into(), id.to_string())),
+        ["apikeys", id] if *method == Method::DELETE => Some(("apikey.revoke".into(), id.to_string())),
+        ["apikeys", id] => Some(("apikey.update".into(), id.to_string())),
+        ["lockouts", name] => Some(("account.unlock".into(), name.to_string())),
         ["users", ..] => named("user"),
         ["groups", ..] => named("group"),
         ["acl", ..] => named("acl"),
@@ -412,6 +427,7 @@ impl AuthState {
                 login.mapping.map(|m| format!("client certificate, mapped by {}", m.text())).unwrap_or_default();
             self.security
                 .audit(AuditEvent {
+                    id: String::new(),
                     time: now_ms(),
                     actor: p.label(),
                     action: "auth.certificate".into(),
@@ -441,6 +457,7 @@ impl AuthState {
         }
         self.security
             .audit(AuditEvent {
+                id: String::new(),
                 time: now_ms(),
                 actor,
                 action: action.into(),
@@ -495,7 +512,16 @@ async fn authenticated(st: AuthState, mut req: Request, next: Next) -> Response 
             "this server requires a client certificate: install yours in the browser or client".into(),
         ));
     }
-    let principal = match st.security.authenticate(authz, session).await {
+    // A change made with the session cookie must come from this server's pages.
+    if is_change(&method)
+        && authz.is_none()
+        && (session.is_some() || path.starts_with("/api/v1/auth/"))
+        && let Err(why) = same_origin(req.headers(), &st.security.trusted_origins())
+    {
+        st.audit_denied("anonymous".into(), "access.cross_site", &path, src, why.clone()).await;
+        return (StatusCode::FORBIDDEN, Json(json!({ "errors": [why] }))).into_response();
+    }
+    let principal = match st.security.authenticate_from(authz, session, &src).await {
         // A password, key or session names the caller; otherwise a mapped
         // client certificate does.
         Ok(Principal::Anonymous) if certs.active() && cert.is_some() => {
@@ -532,7 +558,7 @@ async fn authenticated(st: AuthState, mut req: Request, next: Next) -> Response 
     // Electronic signature (ADR 0021): checked before the action runs.
     let mut signature = None;
     if let Some(action) = crate::esign::action_for(&method, &path) {
-        match crate::esign::check(&st.security, &principal, action, req).await {
+        match crate::esign::check(&st.security, &principal, action, req, &src).await {
             crate::esign::Outcome::Go(r, s) => {
                 req = *r;
                 signature = s;
@@ -541,6 +567,7 @@ async fn authenticated(st: AuthState, mut req: Request, next: Next) -> Response 
                 if let Some(why) = failed {
                     st.security
                         .audit(AuditEvent {
+                            id: String::new(),
                             time: now_ms(),
                             actor: principal.label(),
                             action: "esign.failed".into(),
@@ -560,12 +587,38 @@ async fn authenticated(st: AuthState, mut req: Request, next: Next) -> Response 
     req.extensions_mut().insert(MayWrite(may_write));
     req.extensions_mut().insert(Access { security: st.security.clone(), principal: principal.clone() });
     req.extensions_mut().insert(principal.clone());
+    let audited = audit_action(&method, &path);
+    // Audit-safe changes (IEC 62443-4-2 CR 2.10): record the change before
+    // it runs; if that cannot be stored, refuse it.
+    let mut pending: Option<(String, i64)> = None;
+    if st.security.audit_required()
+        && let Some((action, target)) = &audited
+        && action != "auth.logout"
+    {
+        let ev = AuditEvent {
+            id: kairox_auth::security::random_id(),
+            time: now_ms(),
+            actor: principal.label(),
+            action: action.clone(),
+            target: target.clone(),
+            outcome: Outcome::Pending,
+            detail: "started; its result replaces this record".into(),
+            source: src.clone(),
+            signature: signature.clone(),
+        };
+        let key = (ev.id.clone(), ev.time);
+        if let Err(e) = st.security.try_audit(ev).await {
+            return audit_unavailable(&e.to_string());
+        }
+        pending = Some(key);
+    }
     let res = next.run(req).await;
 
     let status = res.status().as_u16();
-    if let Some((action, target)) = audit_action(&method, &path) {
+    if let Some((action, target)) = audited {
         let note = res.extensions().get::<AuditNote>().cloned().unwrap_or_default();
         let outcome = Outcome::from_status(status);
+        let (id, time) = pending.unwrap_or_else(|| (String::new(), now_ms()));
         let detail = if outcome == Outcome::Ok || !note.detail.is_empty() {
             note.detail
         } else {
@@ -573,7 +626,8 @@ async fn authenticated(st: AuthState, mut req: Request, next: Next) -> Response 
         };
         st.security
             .audit(AuditEvent {
-                time: now_ms(),
+                id,
+                time,
                 actor: principal.label(),
                 action,
                 target: note.target.unwrap_or(target),
@@ -590,6 +644,69 @@ async fn authenticated(st: AuthState, mut req: Request, next: Next) -> Response 
     res
 }
 
+/// 503: the audit log cannot record the change, so it was not made.
+fn audit_unavailable(e: &str) -> Response {
+    (
+        StatusCode::SERVICE_UNAVAILABLE,
+        Json(json!({ "errors": [format!(
+            "this change was not made because the audit log cannot record it ({e}). Changes are refused while the audit log is unavailable (Settings, Security, Refuse changes the audit log cannot record); try again when the audit store works"
+        )] })),
+    )
+        .into_response()
+}
+
+fn is_change(m: &Method) -> bool {
+    !matches!(*m, Method::GET | Method::HEAD | Method::OPTIONS)
+}
+
+/// `host[:port]` of `scheme://host[:port]/...`, lowercase, without the
+/// scheme's default port.
+fn authority(url: &str) -> Option<String> {
+    let (scheme, rest) = url.split_once("://")?;
+    let host = rest.split(['/', '?', '#']).next()?.to_ascii_lowercase();
+    let host = host.rsplit_once('@').map_or(host.as_str(), |(_, h)| h).to_string();
+    let default = match scheme.to_ascii_lowercase().as_str() {
+        "https" => ":443",
+        "http" => ":80",
+        _ => "",
+    };
+    if host.is_empty() {
+        return None;
+    }
+    Some(if default.is_empty() { host } else { host.strip_suffix(default).unwrap_or(&host).to_string() })
+}
+
+fn without_default_port(h: &str) -> String {
+    let h = h.trim().to_ascii_lowercase();
+    h.strip_suffix(":443").or_else(|| h.strip_suffix(":80")).unwrap_or(&h).to_string()
+}
+
+/// Whether a request comes from this server's own pages: its `Origin` (or,
+/// without one, its `Referer`) names the host the request was sent to (the
+/// `Host` header, or `X-Forwarded-Host` behind a proxy) or one of
+/// `trusted` (`https://name[:port]`). A request with neither header did not
+/// come from a web page (browsers always send `Origin` with changes), so it
+/// passes. The error says what to do.
+pub fn same_origin(headers: &HeaderMap, trusted: &[String]) -> Result<(), String> {
+    let text = |h: header::HeaderName| headers.get(h).and_then(|v| v.to_str().ok()).map(str::trim);
+    let (from, what) = match (text(header::ORIGIN), text(header::REFERER)) {
+        (Some(o), _) => (o, "Origin"),
+        (None, Some(r)) => (r, "Referer"),
+        (None, None) => return Ok(()),
+    };
+    let refuse = || {
+        Err(format!(
+            "refused: this change was sent by a web page at '{}' ({what} header), not by this server's own pages. If KairoX is behind a reverse proxy, let the proxy pass the original Host header, or add that address under Settings, Security, Trusted web addresses",
+            from.chars().take(200).collect::<String>()
+        ))
+    };
+    let Some(auth) = authority(from) else { return refuse() };
+    let own = [text(header::HOST), headers.get("x-forwarded-host").and_then(|v| v.to_str().ok())];
+    let ok = own.into_iter().flatten().flat_map(|h| h.split(',')).any(|h| without_default_port(h) == auth)
+        || trusted.iter().any(|t| authority(t).is_some_and(|a| a == auth));
+    if ok { Ok(()) } else { refuse() }
+}
+
 pub fn routes(st: AuthState) -> Router {
     Router::new()
         .route("/api/v1/auth/status", get(status))
@@ -598,7 +715,9 @@ pub fn routes(st: AuthState) -> Router {
         .route("/api/v1/auth/logout", post(logout))
         .route("/api/v1/auth/password", post(change_password))
         .route("/api/v1/apikeys", get(list_keys).post(create_key))
-        .route("/api/v1/apikeys/{id}", delete(revoke_key))
+        .route("/api/v1/apikeys/{id}", delete(revoke_key).patch(update_key))
+        .route("/api/v1/lockouts", get(list_lockouts))
+        .route("/api/v1/lockouts/{name}", delete(unlock))
         .with_state(st)
 }
 
@@ -627,15 +746,19 @@ async fn status(State(st): State<AuthState>, req: Request) -> Response {
         }
         Principal::ApiKey { id, rules } => {
             let (permission, metrics) = kairox_auth::security::summarize_rules(&rules);
-            json!({ "kind": "api_key", "id": id, "permission": permission, "metrics": metrics, "rules": rules })
+            let expires = st.security.list_keys().into_iter().find(|k| k.id == id).and_then(|k| k.expires);
+            json!({ "kind": "api_key", "id": id, "permission": permission, "metrics": metrics, "rules": rules, "expires": expires })
         }
     };
+    let (banner, must_accept) = st.security.login_banner();
     Json(json!({
         "access_mode": st.security.mode(),
         "setup_required": st.security.ready() && !st.security.admin_set(),
         "ready": st.security.ready(),
         "principal": who,
         "policy": policy(&st.security),
+        "login_banner": banner,
+        "login_banner_must_accept": must_accept,
     }))
     .into_response()
 }
@@ -649,6 +772,11 @@ fn policy(s: &Security) -> serde_json::Value {
         "session_idle_minutes": idle.as_secs() / 60,
         "signatures_required": s.signature_policy().list(),
         "signature_meanings": kairox_auth::esign::MEANINGS,
+        "lockout_failures": s.lockout_policy().0,
+        "lockout_window_minutes": s.lockout_policy().1.as_secs() / 60,
+        "lockout_minutes": s.lockout_policy().2.as_secs() / 60,
+        "api_key_max_days": s.key_max_days(),
+        "audit_required": s.audit_required(),
     })
 }
 
@@ -674,6 +802,10 @@ struct LoginBody {
     #[serde(default = "admin")]
     username: String,
     password: String,
+    /// The person accepted the system use notice (`login_banner`); needed
+    /// when `login_banner_must_accept` is true.
+    #[serde(default)]
+    accept_banner: bool,
 }
 
 fn admin() -> String {
@@ -697,11 +829,21 @@ async fn login(State(st): State<AuthState>, req: Request) -> Response {
         Err(r) => return r,
     };
     let user = b.username.trim().to_string();
-    let r = st.security.login(&user, &b.password).await;
-    let (outcome, detail) = match &r {
+    let (banner, must_accept) = st.security.login_banner();
+    if must_accept && !b.accept_banner {
+        return bad_request("accept the system use notice to sign in (accept_banner: true)".into());
+    }
+    let r = st.security.login_from(&user, &b.password, &src).await;
+    let (outcome, mut detail) = match &r {
         Ok(_) => (Outcome::Ok, String::new()),
+        Err(AuthError::Unauthenticated(m)) if m.contains("locked") => {
+            (Outcome::Denied, "the account is locked after too many failed sign-ins".to_string())
+        }
         Err(_) => (Outcome::Denied, "wrong user name or password, or the account is disabled".to_string()),
     };
+    if r.is_ok() && !banner.is_empty() {
+        detail = if b.accept_banner { "system use notice accepted" } else { "system use notice shown" }.into();
+    }
     // The user name, cut short in case a password was typed into it.
     let target: String = user.chars().take(64).collect();
     let actor = if r.is_ok() && user != kairox_auth::security::ADMIN_USER {
@@ -713,6 +855,7 @@ async fn login(State(st): State<AuthState>, req: Request) -> Response {
     };
     st.security
         .audit(AuditEvent {
+            id: String::new(),
             time: now_ms(),
             actor,
             action: "auth.login".into(),
@@ -787,6 +930,10 @@ struct CreateKeyBody {
     /// `metrics`.
     #[serde(default)]
     rules: Vec<KeyRule>,
+    /// When the key stops working (milliseconds since the epoch); absent or
+    /// null: never (unless a longest key life is set).
+    #[serde(default)]
+    expires: Option<i64>,
 }
 
 async fn create_key(State(st): State<AuthState>, body: Bytes) -> Response {
@@ -828,15 +975,82 @@ async fn create_key(State(st): State<AuthState>, body: Bytes) -> Response {
     if let Some(e) = rules.iter().find_map(|r| check_pattern(&r.pattern).err()) {
         return bad_request(e);
     }
-    match st.security.create_key_with_rules(name, rules).await {
+    if let Err(e) = st.security.check_key_expiry(b.expires) {
+        return bad_request(e);
+    }
+    match st.security.create_key_expiring(name, rules, b.expires).await {
         Ok((key, secret)) => {
-            let detail = format!("name '{}', {}", key.name, kairox_auth::security::key_rules_text(&key.rules));
+            let mut detail = format!("name '{}', {}", key.name, kairox_auth::security::key_rules_text(&key.rules));
+            if let Some(t) = key.expires {
+                detail.push_str(&format!(", expires {}", date_text(t)));
+            }
             let id = key.id.clone();
             noted(
                 (StatusCode::CREATED, Json(json!({ "key": key, "secret": secret }))).into_response(),
                 Some(id),
                 detail,
             )
+        }
+        Err(e) => internal(e),
+    }
+}
+
+/// `Some(v)` for a member that is present, even when it is `null`.
+fn present<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<Option<T>, D::Error> {
+    T::deserialize(d).map(Some)
+}
+
+#[derive(Deserialize)]
+struct UpdateKeyBody {
+    #[serde(default)]
+    name: Option<String>,
+    /// New expiry (milliseconds since the epoch); `null` removes it;
+    /// absent leaves it.
+    #[serde(default, deserialize_with = "present")]
+    expires: Option<Option<i64>>,
+}
+
+async fn update_key(State(st): State<AuthState>, Path(id): Path<String>, body: Bytes) -> Response {
+    let b: UpdateKeyBody = match parse(&body) {
+        Ok(b) => b,
+        Err(r) => return r,
+    };
+    let name = b.name.as_deref().map(str::trim);
+    if name.is_some_and(|n| n.is_empty() || n.len() > 100) {
+        return bad_request("name must be 1 to 100 characters".into());
+    }
+    if let Some(e) = b.expires
+        && let Err(m) = st.security.check_key_expiry(e)
+    {
+        return bad_request(m);
+    }
+    match st.security.update_key(&id, name, b.expires).await {
+        Ok(Some(key)) => {
+            let mut changes = vec![];
+            if let Some(n) = name {
+                changes.push(format!("name '{n}'"));
+            }
+            match b.expires {
+                Some(Some(t)) => changes.push(format!("expires {}", date_text(t))),
+                Some(None) => changes.push("never expires".into()),
+                None => {}
+            }
+            noted(Json(json!({ "key": key })).into_response(), None, changes.join(", "))
+        }
+        Ok(None) => (StatusCode::NOT_FOUND, Json(json!({ "errors": ["no such api key"] }))).into_response(),
+        Err(e) => internal(e),
+    }
+}
+
+async fn list_lockouts(State(st): State<AuthState>) -> Response {
+    Json(json!({ "lockouts": st.security.lockouts() })).into_response()
+}
+
+async fn unlock(State(st): State<AuthState>, Path(name): Path<String>) -> Response {
+    match st.security.unlock(&name).await {
+        Ok(true) => noted(StatusCode::NO_CONTENT.into_response(), None, "unlocked by an administrator"),
+        Ok(false) => {
+            (StatusCode::NOT_FOUND, Json(json!({ "errors": [format!("'{name}' is not locked")] }))).into_response()
         }
         Err(e) => internal(e),
     }
@@ -943,6 +1157,39 @@ mod tests {
         assert_eq!(a(Method::POST, "/api/v1/compression/preview"), None);
         assert_eq!(a(Method::POST, "/api/v1/alerts/a1/acknowledge").as_deref(), Some("alert.acknowledge a1"));
         assert_eq!(a(Method::PUT, "/api/v1/alerts/rules").as_deref(), Some("alert_rules.update"));
+        assert_eq!(a(Method::PATCH, "/api/v1/apikeys/ab12").as_deref(), Some("apikey.update ab12"));
+        assert_eq!(a(Method::DELETE, "/api/v1/lockouts/bob").as_deref(), Some("account.unlock bob"));
+        assert_eq!(need_for(&Method::GET, "/api/v1/lockouts"), Need::Admin);
+    }
+
+    #[test]
+    fn origin_check() {
+        let h = |pairs: &[(&str, &str)]| {
+            let mut m = HeaderMap::new();
+            for (k, v) in pairs {
+                m.insert(header::HeaderName::from_bytes(k.as_bytes()).unwrap(), HeaderValue::from_str(v).unwrap());
+            }
+            m
+        };
+        let none: Vec<String> = vec![];
+        let host = ("host", "historian.example:8080");
+        assert!(same_origin(&h(&[host]), &none).is_ok(), "no Origin or Referer: not from a web page");
+        assert!(same_origin(&h(&[host, ("origin", "http://historian.example:8080")]), &none).is_ok());
+        assert!(same_origin(&h(&[host, ("origin", "https://HISTORIAN.example:8080")]), &none).is_ok());
+        assert!(same_origin(&h(&[("host", "h.example"), ("origin", "https://h.example:443")]), &none).is_ok());
+        assert!(same_origin(&h(&[("host", "h.example:443"), ("origin", "https://h.example")]), &none).is_ok());
+        assert!(same_origin(&h(&[host, ("referer", "http://historian.example:8080/security/users")]), &none).is_ok());
+        let e = same_origin(&h(&[host, ("origin", "https://evil.example")]), &none).unwrap_err();
+        assert!(e.contains("evil.example") && e.contains("Trusted web addresses"), "{e}");
+        assert!(same_origin(&h(&[host, ("origin", "null")]), &none).is_err());
+        assert!(same_origin(&h(&[host, ("referer", "https://evil.example/x")]), &none).is_err());
+        assert!(same_origin(&h(&[host, ("origin", "http://historian.example:9999")]), &none).is_err(), "port counts");
+        // Behind a proxy: X-Forwarded-Host, or a trusted address.
+        let proxied = [("host", "127.0.0.1:8080"), ("origin", "https://historian.example.com")];
+        assert!(same_origin(&h(&proxied), &none).is_err());
+        let fwd = [proxied[0], proxied[1], ("x-forwarded-host", "historian.example.com")];
+        assert!(same_origin(&h(&fwd), &none).is_ok());
+        assert!(same_origin(&h(&proxied), &["https://historian.example.com/".into()]).is_ok());
     }
 
     #[test]

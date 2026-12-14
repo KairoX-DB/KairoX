@@ -105,6 +105,23 @@ audit_file_mb = 64
 password_min_length = 12
 session_max_hours = 12
 session_idle_minutes = 0
+# Notice on the sign-in page (empty = none); true = people must tick "I agree".
+login_banner = ""
+login_banner_accept = false
+# Lock an account for lockout_minutes after lockout_failures wrong passwords
+# within lockout_window_minutes (0 failures = never lock). Unlock on the
+# Users page, or with `kairox unlock <name>` on a server.
+lockout_failures = 5
+lockout_window_minutes = 15
+lockout_minutes = 15
+# New API keys must expire within this many days (0 = no limit).
+api_key_max_days = 0
+# Refuse changes while the audit log cannot be written (recommended for
+# regulated sites; env KAIROX_AUDIT_REQUIRED).
+audit_required = false
+# Extra web addresses whose pages may send changes with the session cookie
+# (a reverse proxy that does not pass the Host header).
+# trusted_origins = ["https://historian.example.com"]
 
 # Electronic signatures (21 CFR Part 11 / EU GMP Annex 11), per kind of action.
 [security.signatures]

@@ -254,6 +254,23 @@ pub struct SecurityConfig {
     pub session_idle_minutes: u64,
     /// Actions that need an electronic signature (ADR 0021).
     pub signatures: SignatureSettings,
+    /// System use notification shown on the sign-in page; empty: none.
+    pub login_banner: String,
+    /// People must tick "I agree" to the notice before signing in.
+    pub login_banner_accept: bool,
+    /// Lock an account after this many failed sign-ins or signatures
+    /// within `lockout_window_minutes`; 0 never locks. Default 5.
+    pub lockout_failures: u64,
+    pub lockout_window_minutes: u64,
+    /// How long a lock lasts. Default 15 minutes.
+    pub lockout_minutes: u64,
+    /// New API keys must expire within this many days; 0: no limit.
+    pub api_key_max_days: u64,
+    /// Refuse a change when its audit event cannot be stored. Default off.
+    pub audit_required: bool,
+    /// Web addresses besides the server's own whose pages may send changes
+    /// with the session cookie (`https://historian.example.com`).
+    pub trusted_origins: Vec<String>,
 }
 
 /// Electronic signatures (21 CFR Part 11 / EU GMP Annex 11): which actions
@@ -278,6 +295,14 @@ impl Default for SecurityConfig {
             session_max_hours: 12,
             session_idle_minutes: 0,
             signatures: SignatureSettings::default(),
+            login_banner: String::new(),
+            login_banner_accept: false,
+            lockout_failures: 5,
+            lockout_window_minutes: 15,
+            lockout_minutes: 15,
+            api_key_max_days: 0,
+            audit_required: false,
+            trusted_origins: vec![],
         }
     }
 }
@@ -1080,6 +1105,62 @@ pub fn registry() -> Registry {
                 .unit("minutes")
                 .live()
                 .help("Sign out of this web UI after this many minutes without a key press or click; 0 never does. Regulated sites (21 CFR Part 11, EU GMP Annex 11) usually choose 15 to 30."),
+        )
+        .add(
+            Setting::paragraph("security.login_banner", "Sign-in notice")
+                .optional()
+                .live()
+                .placeholder("For example: Authorized use only. Activity on this system is monitored and recorded.")
+                .help("Text shown on the sign-in page before anyone signs in, such as your company's acceptable-use or monitoring notice (IEC 62443 system use notification). Several lines are fine. Leave empty for none. API clients get it from /api/v1/auth/status."),
+        )
+        .add(
+            Setting::bool("security.login_banner_accept", "Ask to accept the notice")
+                .default(false)
+                .live()
+                .help("On: people must tick \"I agree\" under the sign-in notice before they can sign in; the sign-in is recorded with the acceptance. Only used when there is a notice."),
+        )
+        .add(
+            Setting::int("security.lockout_failures", "Lock after failed sign-ins", 0, 100)
+                .default(5)
+                .unit("attempts")
+                .live()
+                .help("Lock an account after this many wrong passwords (sign-ins, signatures or password changes) in a row within the time below. 0 never locks. Administrators unlock accounts on the Users page; the built-in admin can always sign in on the server itself (localhost)."),
+        )
+        .add(
+            Setting::int("security.lockout_window_minutes", "Count failures within", 1, 1440)
+                .default(15)
+                .unit("minutes")
+                .live()
+                .help("Failed attempts older than this are forgotten."),
+        )
+        .add(
+            Setting::int("security.lockout_minutes", "Lock for", 1, 10_080)
+                .default(15)
+                .unit("minutes")
+                .live()
+                .help("How long a locked account stays locked, unless an administrator unlocks it sooner."),
+        )
+        .add(
+            Setting::int("security.api_key_max_days", "Longest API key life", 0, 3650)
+                .default(0)
+                .unit("days")
+                .live()
+                .help("New API keys must have an expiry date within this many days; 0 allows keys that never expire. Keys that exist keep their expiry. The API keys page warns 14 days before a key expires."),
+        )
+        .add(
+            Setting::bool("security.audit_required", "Refuse changes the audit log cannot record")
+                .default(false)
+                .live()
+                .env("KAIROX_AUDIT_REQUIRED")
+                .help("On: every change (users, keys, settings, deletes, corrections, jobs, ...) is recorded before it is made, and refused with an error while the audit log cannot be written (for example while Cassandra is down). Off: changes go ahead and the failure is only logged. Turn this on for regulated sites (IEC 62443, 21 CFR Part 11). To turn it off while the audit log is down, set KAIROX_AUDIT_REQUIRED=false and restart."),
+        )
+        .add(
+            Setting::list("security.trusted_origins", "Trusted web addresses")
+                .optional()
+                .live()
+                .advanced()
+                .placeholder("https://historian.example.com")
+                .help("Changes made in the web UI must come from this server's own pages (a guard against cross-site request forgery). Behind a reverse proxy that does not pass the original Host header, add the address people type in the browser here."),
         );
 
     r.section(
@@ -1384,7 +1465,7 @@ mod tests {
         match &s.kind {
             Kind::Bool => json!(false),
             Kind::Integer { min, .. } => json!(min),
-            Kind::Text => json!("x"),
+            Kind::Text | Kind::Paragraph => json!("x"),
             Kind::Path => json!("/x"),
             Kind::Address => json!("127.0.0.1:9999"),
             Kind::Choice { options } => json!(options[0].value),

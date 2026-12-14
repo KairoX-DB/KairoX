@@ -1781,6 +1781,8 @@ pub enum SettingType {
     Bool,
     Integer,
     Text,
+    /// Several lines of text (a notice).
+    Paragraph,
     Path,
     Address,
     Choice,

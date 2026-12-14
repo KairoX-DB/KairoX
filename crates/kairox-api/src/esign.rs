@@ -49,7 +49,7 @@ pub fn action_for(method: &Method, path: &str) -> Option<SignedAction> {
         ["alerts", "rules"] | ["alerts", "rules", "reset"] => Some(Settings),
         ["compression", "rules", ..] => Some(Settings),
         ["acl", "check"] => None,
-        ["users", ..] | ["groups", ..] | ["acl", ..] | ["apikeys", ..] => Some(Accounts),
+        ["users", ..] | ["groups", ..] | ["acl", ..] | ["apikeys", ..] | ["lockouts", ..] => Some(Accounts),
         ["config", "restore"] => Some(Restores),
         _ => None,
     }
@@ -101,7 +101,13 @@ pub enum Outcome {
 }
 
 /// Handle the signature of a request that is the signable `action`.
-pub async fn check(security: &Security, principal: &Principal, action: SignedAction, req: Request) -> Outcome {
+pub async fn check(
+    security: &Security,
+    principal: &Principal,
+    action: SignedAction,
+    req: Request,
+    source: &str,
+) -> Outcome {
     let header_block = req.headers().get(HEADER).map(|v| v.to_str().unwrap_or("").to_string());
     let path_and_query = req.uri().path_and_query().map(|p| p.as_str().to_string()).unwrap_or_default();
     let method = req.method().as_str().to_string();
@@ -135,7 +141,7 @@ pub async fn check(security: &Security, principal: &Principal, action: SignedAct
         Some(Err(r)) => return Outcome::Stop(r, None),
         Some(Ok(b)) => {
             let hash = change_hash(&method, &path_and_query, &body);
-            match security.sign(principal, &b, action, hash).await {
+            match security.sign_from(principal, &b, action, hash, source).await {
                 Ok(s) => Some(s),
                 Err(AuthError::Forbidden(m) | AuthError::Unauthenticated(m)) => {
                     return Outcome::Stop(reply(StatusCode::FORBIDDEN, m.clone()), Some(m));

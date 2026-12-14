@@ -334,6 +334,18 @@ pub fn router(store: AppState) -> Router {
     )
 }
 
+/// What the web UI may load: only its own files (scripts, styles, fonts,
+/// images) and the API on the same server. No inline or third-party
+/// scripts; inline styles stay allowed (the UI sets element styles, and
+/// charts size their canvas), `data:` images for the theme's icons, `blob:`
+/// for downloads made in the browser (CSV export). Pages may not be framed.
+pub const CONTENT_SECURITY_POLICY: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; \
+     img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; \
+     form-action 'self'; frame-ancestors 'none'";
+
+/// Browser features the UI never uses, turned off.
+pub const PERMISSIONS_POLICY: &str = "camera=(), microphone=(), geolocation=(), payment=(), usb=(), serial=()";
+
 pub fn router_with(api: Arc<Api>, opts: ApiOptions) -> Router {
     let auth_state = auth::AuthState::new(opts.security.clone(), opts.secure_cookie);
     let settings = api.settings.get().cloned();
@@ -368,8 +380,13 @@ pub fn router_with(api: Arc<Api>, opts: ApiOptions) -> Router {
         app = app.layer(hdr(header::STRICT_TRANSPORT_SECURITY, "max-age=31536000"));
     }
     app.layer(hdr(header::X_FRAME_OPTIONS, "DENY"))
+        .layer(hdr(header::CONTENT_SECURITY_POLICY, CONTENT_SECURITY_POLICY))
+        .layer(hdr(HeaderName::from_static("permissions-policy"), PERMISSIONS_POLICY))
+        .layer(hdr(HeaderName::from_static("cross-origin-opener-policy"), "same-origin"))
         .layer(hdr(header::X_CONTENT_TYPE_OPTIONS, "nosniff"))
-        .layer(hdr(header::REFERRER_POLICY, "no-referrer"))
+        // Same-origin requests keep their Referer (a fallback for the
+        // Origin check on changes); other sites never see one.
+        .layer(hdr(header::REFERRER_POLICY, "same-origin"))
         .layer(axum::middleware::from_fn_with_state(auth_state, auth::middleware))
         .layer(RequestDecompressionLayer::new())
         .layer(axum::extract::DefaultBodyLimit::max(BODY_LIMIT))

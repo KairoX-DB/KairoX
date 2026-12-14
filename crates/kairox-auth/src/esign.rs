@@ -168,6 +168,19 @@ impl Security {
         action: SignedAction,
         change_sha256: String,
     ) -> Result<Signature, AuthError> {
+        self.sign_from(who, req, action, change_sha256, "").await
+    }
+
+    /// [`Security::sign`] for a client at address `source`: a wrong
+    /// password counts towards the account lockout.
+    pub async fn sign_from(
+        &self,
+        who: &Principal,
+        req: &SignatureRequest,
+        action: SignedAction,
+        change_sha256: String,
+        source: &str,
+    ) -> Result<Signature, AuthError> {
         let user = match who {
             Principal::Admin => ADMIN_USER.to_string(),
             Principal::User { name, .. } => name.clone(),
@@ -185,8 +198,12 @@ impl Security {
         if reason.is_empty() || reason.chars().count() > MAX_REASON {
             return Err(AuthError::Forbidden(format!("give a signature reason of 1 to {MAX_REASON} characters")));
         }
-        if !self.check_password(&user, &req.password).await {
-            return Err(AuthError::Forbidden("signature password is wrong".into()));
+        match self.check_password_from(&user, &req.password, source).await {
+            Ok(()) => {}
+            Err(AuthError::Unauthenticated(m) | AuthError::Forbidden(m)) if m.contains("locked") => {
+                return Err(AuthError::Forbidden(m));
+            }
+            Err(_) => return Err(AuthError::Forbidden("signature password is wrong".into())),
         }
         let mut s = Signature {
             signer: who.label(),

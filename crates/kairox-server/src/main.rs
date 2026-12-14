@@ -2,6 +2,7 @@
 //!
 //! ```text
 //! kairox [--config /etc/kairox/kairox.toml]
+//! kairox unlock <user name> [--config ...]   # end an account lockout
 //! ```
 //! Environment: `KAIROX_CONFIG`, `KAIROX_LISTEN`, `KAIROX_ADMIN_LISTEN`,
 //! `KAIROX_CONNECTORS_LISTEN` (enables the connector gRPC listener),
@@ -34,6 +35,9 @@ impl SecretStore for CassandraSecrets {
     async fn list(&self) -> kairox_core::Result<Vec<(String, String)>> {
         self.0.kv_list().await
     }
+    async fn get(&self, key: &str) -> kairox_core::Result<Option<String>> {
+        self.0.kv_get(key).await
+    }
     async fn put(&self, key: &str, value: &str) -> kairox_core::Result<()> {
         self.0.kv_put(key, value).await
     }
@@ -58,7 +62,9 @@ impl AuditStore for CassandraAudit {
         let n = self.seq.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let row = kairox_storage_cassandra::AuditRow {
             time: e.time,
-            id: format!("{}-{n}", std::process::id()),
+            // An event written twice (pending, then its result) keeps its
+            // id, so the result replaces the pending row.
+            id: if e.id.is_empty() { format!("{}-{n}", std::process::id()) } else { e.id.clone() },
             actor: e.actor.clone(),
             action: e.action.clone(),
             target: e.target.clone(),
@@ -78,6 +84,7 @@ impl AuditStore for CassandraAudit {
         while day >= first && last - day < AUDIT_MAX_DAYS && out.len() < q.limit {
             for r in self.db.audit_rows(day, q.from, q.to).await? {
                 let e = AuditEvent {
+                    id: String::new(),
                     time: r.time,
                     actor: r.actor,
                     action: r.action,
@@ -194,8 +201,16 @@ async fn main() -> ExitCode {
 
     let mut args = std::env::args().skip(1);
     let mut config_path: Option<PathBuf> = None;
+    let mut unlock_user: Option<String> = None;
     while let Some(a) = args.next() {
         match a.as_str() {
+            "unlock" => match args.next() {
+                Some(n) => unlock_user = Some(n),
+                None => {
+                    eprintln!("usage: kairox unlock <user name> [--config <path>]");
+                    return ExitCode::from(2);
+                }
+            },
             "--config" | "-c" => config_path = args.next().map(PathBuf::from),
             "--version" | "-V" => {
                 println!("kairox {}", env!("CARGO_PKG_VERSION"));
@@ -203,6 +218,7 @@ async fn main() -> ExitCode {
             }
             "--help" | "-h" => {
                 println!("usage: kairox [--config <path>]  (default {})", config::DEFAULT_CONFIG_PATH);
+                println!("       kairox unlock <user name> [--config <path>]  end an account lockout (also 'admin')");
                 return ExitCode::SUCCESS;
             }
             other => {
@@ -219,6 +235,9 @@ async fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    if let Some(user) = unlock_user {
+        return unlock_cli(&cfg, &user).await;
+    }
     tracing::info!(config = ?path, role = ?cfg.node.role, access_mode = ?cfg.security.access_mode, "starting kairox");
     if cfg.cluster.enabled {
         if let Err(e) = cfg.cluster.check() {
@@ -551,6 +570,76 @@ async fn main() -> ExitCode {
     if ok { ExitCode::SUCCESS } else { ExitCode::FAILURE }
 }
 
+/// `kairox unlock <name>`: clear an account lockout in the security store
+/// this server uses (Cassandra, or the data directory), and audit it. The
+/// recovery path when every administrator is locked out; other nodes see
+/// it within 30 seconds.
+async fn unlock_cli(cfg: &Config, user: &str) -> ExitCode {
+    let (secrets, audit): (Arc<dyn SecretStore>, Arc<dyn AuditStore>) = match cfg.storage.backend {
+        Backend::Memory => (
+            Arc::new(FileStore::new(cfg.node.data_dir.join("security.json"))),
+            Arc::new(FileAuditStore::new(
+                cfg.node.data_dir.join("audit.jsonl"),
+                cfg.security.audit_file_mb.max(1) << 20,
+            )),
+        ),
+        Backend::Cassandra => {
+            let Some(ccfg) = cfg.storage.cassandra.clone() else {
+                eprintln!("storage.backend = \"cassandra\" needs a [storage.cassandra] section");
+                return ExitCode::FAILURE;
+            };
+            let db = Arc::new(CassandraStore::new(ccfg));
+            let ttl = cfg.security.audit_retention_days.saturating_mul(86_400).min(i32::MAX as u64) as i32;
+            (
+                Arc::new(CassandraSecrets(db.clone())),
+                Arc::new(CassandraAudit { db, ttl_secs: ttl, seq: Default::default() }),
+            )
+        }
+    };
+    let key = format!("lockout/{user}");
+    let was = match secrets.get(&key).await {
+        Ok(v) => v,
+        Err(e) => {
+            eprintln!("cannot read the security store: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let now =
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0);
+    let locked = was
+        .as_deref()
+        .and_then(|v| serde_json::from_str::<kairox_auth::Lockout>(v).ok())
+        .is_some_and(|l| l.locked(now));
+    if let Err(e) = secrets.delete(&key).await {
+        eprintln!("cannot change the security store: {e}");
+        return ExitCode::FAILURE;
+    }
+    let host = std::env::var("HOSTNAME").unwrap_or_default();
+    let ev = AuditEvent {
+        id: String::new(),
+        time: now,
+        actor: "system".into(),
+        action: "account.unlock".into(),
+        target: user.to_string(),
+        outcome: Outcome::Ok,
+        detail: format!(
+            "with the kairox unlock command{}",
+            if host.is_empty() { String::new() } else { format!(" on {host}") }
+        ),
+        source: String::new(),
+        signature: None,
+    };
+    if let Err(e) = audit.append(&ev).await {
+        eprintln!("warning: the unlock could not be recorded in the audit log: {e}");
+    }
+    if locked {
+        println!("'{user}' is unlocked; every server sees it within 30 seconds");
+    } else {
+        println!("'{user}' was not locked; its failed sign-ins are forgotten");
+    }
+    ExitCode::SUCCESS
+}
+
 /// Put the Kafka tier in front of the store (ADR 0015). Consumers write into
 /// the backend directly: the topic, not the local WAL, is their buffer, and
 /// an offset is committed only once the backend has the points.
@@ -633,6 +722,15 @@ fn wire_security_settings(
     let limits = |max_h: u64, idle_m: u64| (Duration::from_secs(max_h * 3600), Duration::from_secs(idle_m * 60));
     let (max, idle) = limits(cfg.session_max_hours, cfg.session_idle_minutes);
     security.set_session_limits(max, idle);
+    security.set_login_banner(&cfg.login_banner, cfg.login_banner_accept);
+    security.set_lockout_policy(
+        cfg.lockout_failures,
+        Duration::from_secs(cfg.lockout_window_minutes.max(1) * 60),
+        Duration::from_secs(cfg.lockout_minutes.max(1) * 60),
+    );
+    security.set_key_max_days(cfg.api_key_max_days);
+    security.set_audit_required(cfg.audit_required);
+    security.set_trusted_origins(cfg.trusted_origins.clone());
     let sig = cfg.signatures;
     for (a, on) in [
         (SignedAction::Corrections, sig.corrections),
@@ -661,6 +759,49 @@ fn wire_security_settings(
     settings.on_change("security.session_idle_minutes", move |v| {
         let (max, _) = s.session_limits();
         s.set_session_limits(max, Duration::from_secs(num(v, 0)? * 60));
+        Ok(())
+    });
+    let s = security.clone();
+    settings.on_change("security.login_banner", move |v| {
+        let (_, accept) = s.login_banner_setting();
+        s.set_login_banner(v.as_str().unwrap_or(""), accept);
+        Ok(())
+    });
+    let s = security.clone();
+    settings.on_change("security.login_banner_accept", move |v| {
+        let (text, _) = s.login_banner_setting();
+        s.set_login_banner(&text, v.as_bool().unwrap_or(false));
+        Ok(())
+    });
+    for key in ["security.lockout_failures", "security.lockout_window_minutes", "security.lockout_minutes"] {
+        let s = security.clone();
+        settings.on_change(key, move |v| {
+            let (mut n, mut window, mut lock) = s.lockout_policy();
+            match key {
+                "security.lockout_failures" => n = num(v, 5)?,
+                "security.lockout_window_minutes" => window = Duration::from_secs(num(v, 15)?.max(1) * 60),
+                _ => lock = Duration::from_secs(num(v, 15)?.max(1) * 60),
+            }
+            s.set_lockout_policy(n, window, lock);
+            Ok(())
+        });
+    }
+    let s = security.clone();
+    settings.on_change("security.api_key_max_days", move |v| {
+        s.set_key_max_days(num(v, 0)?);
+        Ok(())
+    });
+    let s = security.clone();
+    settings.on_change("security.audit_required", move |v| {
+        let on = v.as_bool().unwrap_or(false);
+        s.set_audit_required(on);
+        tracing::info!(required = on, "audit-safe changes");
+        Ok(())
+    });
+    let s = security.clone();
+    settings.on_change("security.trusted_origins", move |v| {
+        let list = v.as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect());
+        s.set_trusted_origins(list.unwrap_or_default());
         Ok(())
     });
     for a in SignedAction::ALL {

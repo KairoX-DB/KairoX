@@ -66,6 +66,9 @@ pub enum Kind {
     },
     /// Free text.
     Text,
+    /// Text of several lines (a notice shown to people), at most
+    /// [`PARAGRAPH_MAX`] characters.
+    Paragraph,
     /// A file or directory on this node.
     Path,
     /// `host:port`, e.g. `0.0.0.0:8080` or `[::1]:8080`.
@@ -87,6 +90,9 @@ pub enum Kind {
         secret_keys: Vec<String>,
     },
 }
+
+/// Longest [`Kind::Paragraph`] value, in characters.
+pub const PARAGRAPH_MAX: usize = 4000;
 
 /// Description of one setting.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -158,6 +164,9 @@ impl Setting {
     }
     pub fn text(key: &str, label: &str) -> Self {
         Self::new(key, label, Kind::Text)
+    }
+    pub fn paragraph(key: &str, label: &str) -> Self {
+        Self::new(key, label, Kind::Paragraph)
     }
     pub fn path(key: &str, label: &str) -> Self {
         Self::new(key, label, Kind::Path)
@@ -264,7 +273,9 @@ impl Setting {
     /// from numeric strings, empty optional values as `null`), or a
     /// message for the admin.
     pub fn check(&self, v: &Value) -> Result<Value, String> {
-        if v.is_null() || v.as_str().is_some_and(|s| s.trim().is_empty() && self.kind != Kind::Text) {
+        if v.is_null()
+            || v.as_str().is_some_and(|s| s.trim().is_empty() && !matches!(self.kind, Kind::Text | Kind::Paragraph))
+        {
             return if self.optional { Ok(Value::Null) } else { Err("A value is required.".into()) };
         }
         match &self.kind {
@@ -296,6 +307,19 @@ impl Setting {
                 }
                 if s.chars().any(char::is_control) {
                     return Err("Must not contain control characters.".into());
+                }
+                Ok(Value::from(s))
+            }
+            Kind::Paragraph => {
+                let s = v.as_str().ok_or("Must be text.")?.trim().replace("\r\n", "\n");
+                if s.is_empty() {
+                    return if self.optional { Ok(Value::Null) } else { Err("A value is required.".into()) };
+                }
+                if s.chars().any(|c| c.is_control() && c != '\n' && c != '\t') {
+                    return Err("Must not contain control characters other than line breaks.".into());
+                }
+                if s.chars().count() > PARAGRAPH_MAX {
+                    return Err(format!("Must be at most {PARAGRAPH_MAX} characters."));
                 }
                 Ok(Value::from(s))
             }
@@ -553,6 +577,15 @@ mod tests {
         let b = Setting::bool("a.b", "B");
         assert_eq!(b.check(&json!("true")), Ok(json!(true)));
         assert!(b.check(&json!(1)).is_err());
+    }
+
+    #[test]
+    fn paragraphs_keep_line_breaks() {
+        let p = Setting::paragraph("a.p", "P").optional();
+        assert_eq!(p.check(&json!("  Line one\r\nLine two\n")), Ok(json!("Line one\nLine two")));
+        assert_eq!(p.check(&json!("  ")), Ok(Value::Null));
+        assert!(p.check(&json!("a\u{7}b")).is_err());
+        assert!(p.check(&json!("x".repeat(PARAGRAPH_MAX + 1))).is_err());
     }
 
     #[test]

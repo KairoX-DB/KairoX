@@ -13,6 +13,7 @@ pub mod audit;
 pub mod cert;
 pub mod esign;
 pub mod limits;
+pub mod lockout;
 pub mod security;
 pub mod store;
 
@@ -23,6 +24,7 @@ pub use acl::{AclRule, KeyRule, MetricPattern, Permission, Subject, TagCondition
 pub use audit::{AuditEvent, AuditQuery, AuditStore, FileAuditStore, MemoryAuditStore, Outcome};
 pub use esign::{Signature, SignatureRequest, SignedAction};
 pub use limits::{LimitRecord, LimitTarget, LimitValues};
+pub use lockout::Lockout;
 pub use security::{ApiKey, AuthError, Explanation, Group, Need, Principal, Security, SeriesScope, User};
 pub use store::{FileStore, MemorySecretStore, SecretStore};
 
