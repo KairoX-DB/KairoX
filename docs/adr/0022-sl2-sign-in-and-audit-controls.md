@@ -82,3 +82,9 @@ access modes, one kairox and one Cassandra per server, no sidecars.
   `audit_required` must be set the same on each node.
 - Reverse proxies that rewrite `Host` need `X-Forwarded-Host` or a trusted
   origin, or UI changes are refused with a message that says what to do.
+- Behind a reverse proxy on the same server, every client appears to come
+  from a loopback address, so the built-in `admin` is not locked out there;
+  people's named accounts still are. Use named accounts (hardening H3).
+- Sign-ins are not changes: with `audit_required` they keep working when
+  their audit event cannot be stored (the failure is logged), so people can
+  still sign in to see and fix the outage.

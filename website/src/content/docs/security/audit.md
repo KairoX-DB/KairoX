@@ -41,8 +41,9 @@ record* (`security.audit_required`) on, KairoX first records each change as
 cannot be stored, and replaces the pending record with the result once the
 change has run. An event that stays `pending` ("Result not recorded" on the
 Audit page) means the change was let through but its result could not be
-written afterwards. Turn this on for regulated sites (IEC 62443-4-2 CR 2.10,
-21 CFR Part 11).
+written afterwards. Sign-ins, sign-out, queries and data writes are not
+refused, so people can still sign in and the plant keeps its history. Turn
+this on for regulated sites (IEC 62443-4-2 CR 2.10, 21 CFR Part 11).
 
 ## Where it is kept
 
