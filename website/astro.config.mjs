@@ -11,6 +11,11 @@ export default defineConfig({
   site,
   base,
   trailingSlash: 'ignore',
+  // Old URLs of pages that moved in the December 2026 menu reorganization.
+  redirects: {
+    '/guides/cluster': `${base}/install/cluster-setup/`,
+    '/project/test-report': `${base}/benchmarks/cluster-test-report/`,
+  },
   integrations: [
     starlight({
       title: 'KairoX',
@@ -18,6 +23,7 @@ export default defineConfig({
         'KairoX is an industrial-grade time-series historian written in Rust, compatible with the KairosDB 1.3 APIs.',
       logo: { src: './src/assets/logo.svg', replacesTitle: false },
       favicon: '/favicon.svg',
+      head: [{ tag: 'script', attrs: { src: `${base}/js/lightbox.js`, defer: true } }],
       social: [{ icon: 'github', label: 'GitHub', href: 'https://github.com/bisudw/KairoX' }],
       editLink: { baseUrl: 'https://github.com/bisudw/KairoX/edit/main/website/' },
       lastUpdated: false,
@@ -49,28 +55,51 @@ export default defineConfig({
             { label: 'Introduction', slug: 'docs/introduction' },
             { label: 'Quick start', slug: 'docs/quick-start' },
             { label: 'Coming from KairosDB', slug: 'docs/kairosdb-compatibility' },
+            { label: 'Downloads', slug: 'project/downloads' },
           ],
         },
         {
           label: 'Installation',
           items: [
-            { label: 'Overview', slug: 'install' },
-            { label: 'One-step install', slug: 'install/one-step' },
-            { label: 'Linux packages', slug: 'install/linux' },
-            { label: 'Docker', slug: 'install/docker' },
-            { label: 'systemd service', slug: 'install/systemd' },
-            { label: 'Kubernetes (Helm)', slug: 'install/kubernetes' },
-            { label: 'Cassandra setup', slug: 'install/cassandra' },
-            { label: 'Build from source', slug: 'install/from-source' },
+            {
+              label: 'Single server',
+              items: [
+                { label: 'Overview', slug: 'install' },
+                { label: 'One-step install', slug: 'install/one-step' },
+                { label: 'Linux packages', slug: 'install/linux' },
+                { label: 'Docker', slug: 'install/docker' },
+                { label: 'systemd service', slug: 'install/systemd' },
+                { label: 'Kubernetes (Helm)', slug: 'install/kubernetes' },
+                { label: 'Cassandra setup', slug: 'install/cassandra' },
+                { label: 'Build from source', slug: 'install/from-source' },
+              ],
+            },
+            {
+              label: 'Cluster',
+              items: [
+                { label: 'Set up a cluster (web UI)', slug: 'install/cluster-setup' },
+                { label: 'Run a cluster (config file)', slug: 'install/cluster' },
+                { label: 'Scale to N nodes', slug: 'install/scale' },
+              ],
+            },
           ],
         },
         {
-          label: 'Industrial features',
+          label: 'Using KairoX',
           items: [
             { label: 'Historian features', slug: 'guides/historian' },
             { label: 'ISA-95 asset hierarchy', slug: 'guides/assets' },
             { label: 'Compression', slug: 'guides/compression' },
-            { label: 'Set up a cluster', slug: 'guides/cluster' },
+          ],
+        },
+        {
+          label: 'Security',
+          items: [
+            { label: 'Security model', slug: 'security/overview' },
+            { label: 'API keys', slug: 'security/api-keys' },
+            { label: 'Users, groups and metric access', slug: 'security/acl' },
+            { label: 'Audit log', slug: 'security/audit' },
+            { label: 'TLS', slug: 'security/tls' },
           ],
         },
         {
@@ -105,24 +134,12 @@ export default defineConfig({
           ],
         },
         {
-          label: 'Security',
-          items: [
-            { label: 'Security model', slug: 'security/overview' },
-            { label: 'API keys', slug: 'security/api-keys' },
-            { label: 'Users, groups and metric access', slug: 'security/acl' },
-            { label: 'Audit log', slug: 'security/audit' },
-            { label: 'TLS', slug: 'security/tls' },
-          ],
-        },
-        {
-          label: 'Architecture and scaling',
+          label: 'Architecture',
           items: [
             { label: 'Architecture', slug: 'architecture/overview' },
             { label: 'Write-ahead log', slug: 'architecture/wal' },
             { label: 'Storage', slug: 'architecture/storage' },
-            { label: 'Scaling and clusters', slug: 'architecture/scaling' },
-            { label: 'Run a cluster', slug: 'install/cluster' },
-            { label: 'Scale to N nodes', slug: 'install/scale' },
+            { label: 'Scaling design', slug: 'architecture/scaling' },
             { label: 'Kafka tier', slug: 'architecture/kafka' },
             { label: 'Design decisions', slug: 'architecture/decisions' },
           ],
@@ -132,8 +149,6 @@ export default defineConfig({
           items: [
             { label: 'Roadmap', slug: 'project/roadmap' },
             { label: 'Feature status', slug: 'project/features' },
-            { label: 'Cluster test report', slug: 'project/test-report' },
-            { label: 'Downloads', slug: 'project/downloads' },
             { label: 'Releases and versioning', slug: 'project/releases' },
             { label: 'Contributing', slug: 'project/contributing' },
           ],

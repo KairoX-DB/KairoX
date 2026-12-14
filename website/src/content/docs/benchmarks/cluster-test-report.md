@@ -1,6 +1,7 @@
 ---
 title: Cluster test report
 description: How a KairoX cluster behaved when servers joined, left, crashed, lost the network, and when Cassandra went down, and the 280,000 points/s gate on three servers. Every accepted point was stored.
+template: splash
 ---
 
 **Result: every cluster and failure test passed, and no accepted point was
