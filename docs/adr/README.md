@@ -22,3 +22,4 @@ ADR that supersedes it instead). Template: [0000-template.md](0000-template.md).
 | [0015](0015-kafka-tier.md) | Optional Kafka / Redpanda tier (extends 0007) | Accepted |
 | [0016](0016-cluster-membership-and-routing.md) | Cluster membership and write routing over gRPC (amends 0007) | Accepted |
 | [0017](0017-assets-and-ingest-compression.md) | ISA-95 assets and compression at ingest | Accepted |
+| [0020](0020-acl-tags-certificates-limits.md) | Series-level access, client-certificate login, per-caller limits, Kafka TLS and SASL (extends 0006, 0014, 0015) | Accepted |
