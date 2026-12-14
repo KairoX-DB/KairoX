@@ -174,3 +174,44 @@ async fn cassandra_series_ranges_and_topology() {
     assert!(topo.keyspaces.iter().any(|k| k.name.contains("_exact_")), "{topo:?}");
     drop_keyspace(&store).await;
 }
+
+#[tokio::test]
+async fn cassandra_audit_signatures_on_an_older_table() {
+    let Some(cp) = contact() else { return };
+    let cfg = config(cp, "audit");
+    // An audit table made before electronic signatures (no `signature` column).
+    let s = scylla_session(&cfg.contact_points).await.expect("session");
+    let dc = &cfg.write_datacenter;
+    let sks = &cfg.security_keyspace;
+    for q in [
+        format!("CREATE KEYSPACE {sks} WITH replication = {{'class': 'NetworkTopologyStrategy', '{dc}': 1}}"),
+        format!(
+            "CREATE TABLE {sks}.audit_log (day bigint, time bigint, id text, actor text, action text, target text, \
+             outcome text, detail text, source text, PRIMARY KEY ((day), time, id)) \
+             WITH CLUSTERING ORDER BY (time DESC, id ASC)"
+        ),
+    ] {
+        s.query_unpaged(q, &[]).await.expect("old schema");
+    }
+    s.await_schema_agreement().await.expect("agreement");
+    let store = CassandraStore::connect(cfg).await.expect("connect adds the column");
+    let row = kairox_storage_cassandra::AuditRow {
+        time: 1_700_000_000_000,
+        id: "1-0".into(),
+        actor: "user:bob".into(),
+        action: "metric.delete".into(),
+        target: "m".into(),
+        outcome: "ok".into(),
+        detail: String::new(),
+        source: String::new(),
+        signature: r#"{"user":"bob","meaning":"Approved"}"#.into(),
+    };
+    store.audit_append(&row, 0).await.expect("append");
+    let unsigned = kairox_storage_cassandra::AuditRow { id: "1-1".into(), signature: String::new(), ..row.clone() };
+    store.audit_append(&unsigned, 0).await.expect("append unsigned");
+    let day = kairox_storage_cassandra::audit_day(row.time);
+    let mut got = store.audit_rows(day, 0, i64::MAX).await.expect("rows");
+    got.sort_by(|a, b| a.id.cmp(&b.id));
+    assert_eq!(got, vec![row, unsigned]);
+    drop_keyspace(&store).await;
+}

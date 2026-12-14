@@ -5201,6 +5201,17 @@
           "source": {
             "type": "string",
             "description": "Client IP address."
+          },
+          "signature": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Signature",
+                "description": "The electronic signature the action was signed with (ADR 0021)."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -5232,7 +5243,8 @@
           "access_mode",
           "setup_required",
           "ready",
-          "principal"
+          "principal",
+          "policy"
         ],
         "properties": {
           "access_mode": {
@@ -5248,6 +5260,9 @@
           },
           "principal": {
             "$ref": "#/components/schemas/Principal"
+          },
+          "policy": {
+            "$ref": "#/components/schemas/SecurityPolicy"
           }
         }
       },
@@ -7005,9 +7020,16 @@
           "name": {
             "type": "string"
           },
+          "full_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The person's full name (for electronic signatures)."
+          },
           "password": {
             "type": "string",
-            "description": "At least 12 characters."
+            "description": "At least `password_min_length` characters (default 12)."
           },
           "admin": {
             "type": [
@@ -7174,6 +7196,7 @@
               "name",
               "admin",
               "groups",
+              "full_name",
               "kind"
             ],
             "properties": {
@@ -7188,6 +7211,10 @@
                 "items": {
                   "type": "string"
                 }
+              },
+              "full_name": {
+                "type": "string",
+                "description": "Full name, or the user name when none is recorded."
               },
               "kind": {
                 "type": "string",
@@ -7833,6 +7860,49 @@
           }
         }
       },
+      "SecurityPolicy": {
+        "type": "object",
+        "description": "Sign-in and signature rules of this server.",
+        "required": [
+          "password_min_length",
+          "session_max_hours",
+          "session_idle_minutes",
+          "signatures_required",
+          "signature_meanings"
+        ],
+        "properties": {
+          "password_min_length": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "session_max_hours": {
+            "type": "integer",
+            "format": "int64",
+            "description": "A session ends this long after sign-in.",
+            "minimum": 0
+          },
+          "session_idle_minutes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "A session ends after this many minutes without a key press or click (0: never).",
+            "minimum": 0
+          },
+          "signatures_required": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Actions that need an electronic signature: `corrections`, `deletes`, `settings`, `accounts`, `restores`."
+          },
+          "signature_meanings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Meanings a signature may have."
+          }
+        }
+      },
       "SeriesResult": {
         "type": "object",
         "required": [
@@ -8264,6 +8334,85 @@
           "critical"
         ]
       },
+      "Signature": {
+        "type": "object",
+        "description": "A recorded electronic signature. It cannot be changed: `seal` is the SHA-256 of the other fields.",
+        "required": [
+          "signer",
+          "user",
+          "full_name",
+          "time",
+          "meaning",
+          "reason",
+          "action",
+          "change_sha256",
+          "seal"
+        ],
+        "properties": {
+          "signer": {
+            "type": "string",
+            "description": "`admin` or `user:<name>`."
+          },
+          "user": {
+            "type": "string"
+          },
+          "full_name": {
+            "type": "string"
+          },
+          "time": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Milliseconds since the epoch."
+          },
+          "meaning": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "action": {
+            "type": "string",
+            "description": "`corrections`, `deletes`, `settings`, `accounts` or `restores`."
+          },
+          "change_sha256": {
+            "type": "string",
+            "description": "SHA-256 (hex) of the method, path and request body signed."
+          },
+          "seal": {
+            "type": "string"
+          },
+          "intact": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "The seal matches the fields (added when listed)."
+          }
+        }
+      },
+      "SignatureBlock": {
+        "type": "object",
+        "description": "Electronic signature block sent with an action (ADR 0021): as a `signature` member of the JSON body, or as\nthe `X-KairoX-Signature` header (JSON or base64url of JSON) for requests without a JSON body.",
+        "required": [
+          "password",
+          "meaning",
+          "reason"
+        ],
+        "properties": {
+          "password": {
+            "type": "string",
+            "description": "Your own password, entered again."
+          },
+          "meaning": {
+            "type": "string",
+            "description": "`Approved`, `Reviewed`, `Performed` or `Verified`."
+          },
+          "reason": {
+            "type": "string",
+            "description": "Why (1 to 500 characters)."
+          }
+        }
+      },
       "StorageNode": {
         "type": "object",
         "required": [
@@ -8471,6 +8620,13 @@
             "type": "boolean",
             "description": "A disabled user cannot sign in."
           },
+          "full_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The person's full name, recorded with their electronic signatures."
+          },
           "created": {
             "type": "integer",
             "format": "int64",
@@ -8496,6 +8652,12 @@
         "type": "object",
         "description": "Fields left out stay as they are. A new password or disabling ends the\nuser's sessions.",
         "properties": {
+          "full_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "password": {
             "type": [
               "string",

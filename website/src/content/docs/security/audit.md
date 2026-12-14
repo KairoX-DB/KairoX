@@ -28,6 +28,7 @@ those.
 | `outcome` | `ok`, `denied` or `failed` |
 | `detail` | `group operators may read and write 'plant1.*'` |
 | `source` | Client IP address |
+| `signature` | The [electronic signature](../signatures/) of a signed action, if any |
 
 ## Where it is kept
 

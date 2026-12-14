@@ -239,11 +239,40 @@ pub struct SecurityConfig {
     pub audit_retention_days: u64,
     /// Size at which the file audit log (memory backend) is rotated, in MB.
     pub audit_file_mb: u64,
+    /// Shortest password accepted for new passwords. Default 12.
+    pub password_min_length: usize,
+    /// A sign-in to the web UI ends this many hours after it began. Default 12.
+    pub session_max_hours: u64,
+    /// A sign-in to the web UI ends after this many minutes without a key
+    /// press or click; 0 never. Default 0.
+    pub session_idle_minutes: u64,
+    /// Actions that need an electronic signature (ADR 0021).
+    pub signatures: SignatureSettings,
+}
+
+/// Electronic signatures (21 CFR Part 11 / EU GMP Annex 11): which actions
+/// need the user's password again, a meaning and a reason. All off by default.
+#[derive(Debug, Default, Clone, Copy, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct SignatureSettings {
+    pub corrections: bool,
+    pub deletes: bool,
+    pub settings: bool,
+    pub accounts: bool,
+    pub restores: bool,
 }
 
 impl Default for SecurityConfig {
     fn default() -> Self {
-        SecurityConfig { access_mode: AccessMode::default(), audit_retention_days: 365, audit_file_mb: 64 }
+        SecurityConfig {
+            access_mode: AccessMode::default(),
+            audit_retention_days: 365,
+            audit_file_mb: 64,
+            password_min_length: 12,
+            session_max_hours: 12,
+            session_idle_minutes: 0,
+            signatures: SignatureSettings::default(),
+        }
     }
 }
 impl Default for NodeConfig {
@@ -967,7 +996,51 @@ pub fn registry() -> Registry {
                 .unit("MB")
                 .advanced()
                 .help("Memory backend only: size of audit.jsonl before it is rotated (one older file is kept)."),
+        )
+        .add(
+            Setting::int("security.password_min_length", "Shortest password", 8, 128)
+                .default(12)
+                .unit("characters")
+                .live()
+                .help("New passwords must be at least this long. Passwords already set keep working until they are changed."),
+        )
+        .add(
+            Setting::int("security.session_max_hours", "Longest sign-in", 1, 720)
+                .default(12)
+                .unit("hours")
+                .live()
+                .help("A sign-in to this web UI ends this long after it began, even while in use."),
+        )
+        .add(
+            Setting::int("security.session_idle_minutes", "Sign out when idle", 0, 1440)
+                .default(0)
+                .unit("minutes")
+                .live()
+                .help("Sign out of this web UI after this many minutes without a key press or click; 0 never does. Regulated sites (21 CFR Part 11, EU GMP Annex 11) usually choose 15 to 30."),
         );
+
+    r.section(
+        "signatures",
+        "Electronic signatures",
+        "For 21 CFR Part 11 and EU GMP Annex 11. A chosen action is only carried out after the person enters their password again with the meaning of their signature (approved, reviewed, performed, verified) and a reason. Signatures are kept in the audit log and cannot be changed. API keys cannot sign, so turn these on only where people make these changes.",
+    );
+    for (key, label, help) in [
+        (
+            "corrections",
+            "Sign corrected values",
+            "Correcting stored values (the originals are kept in the correction history).",
+        ),
+        ("deletes", "Sign deletions", "Deleting data points, metrics, annotations, assets and roll-up tasks."),
+        ("settings", "Sign setting changes", "Changing server settings, alert rules and compression rules."),
+        (
+            "accounts",
+            "Sign user and access changes",
+            "Creating, changing and deleting users, groups, metric access rules and API keys.",
+        ),
+        ("restores", "Sign restores", "Applying a configuration backup."),
+    ] {
+        r.add(Setting::bool(&format!("security.signatures.{key}"), label).default(false).live().help(help));
+    }
 
     let d = kairox_cluster::ClusterConfig::default();
     r.section(

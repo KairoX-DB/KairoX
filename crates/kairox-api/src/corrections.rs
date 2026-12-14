@@ -16,7 +16,13 @@ use serde_json::{Value as J, json};
 /// Longest `reason`, in bytes.
 const MAX_REASON: usize = 4096;
 
-pub async fn correct(State(api): State<Ctx>, caller: Caller, access: AccessExt, body: Bytes) -> Response {
+pub async fn correct(
+    State(api): State<Ctx>,
+    caller: Caller,
+    access: AccessExt,
+    signature: Option<axum::Extension<kairox_auth::Signature>>,
+    body: Bytes,
+) -> Response {
     let body = match parse_json(&body) {
         Ok(b) => b,
         Err(r) => return r,
@@ -39,7 +45,8 @@ pub async fn correct(State(api): State<Ctx>, caller: Caller, access: AccessExt, 
         return r;
     }
     let by = caller.map(|axum::Extension(p)| crate::jobs::owner(&p)).unwrap_or_else(|| "anonymous".into());
-    let who = Author { by: &by, reason, at: now_ms() };
+    let signature = signature.and_then(|axum::Extension(s)| serde_json::to_value(s).ok());
+    let who = Author { by: &by, reason, at: now_ms(), signature: signature.as_ref() };
     let mut corrected = 0;
     for b in batches {
         let name = b.name.clone();

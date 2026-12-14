@@ -38,6 +38,7 @@ pub mod cluster;
 pub mod compression;
 pub mod connector;
 pub mod corrections;
+pub mod esign;
 pub mod features;
 pub mod jobs;
 pub mod metrics;
@@ -73,7 +74,7 @@ use tower_http::decompression::RequestDecompressionLayer;
 pub type AppState = Arc<dyn Storage>;
 
 /// Request body limit. GUESS: 64 MiB; axum's 2 MiB default is too small for batch writes.
-const BODY_LIMIT: usize = 64 << 20;
+pub(crate) const BODY_LIMIT: usize = 64 << 20;
 
 pub const VERSION: &str = concat!("KairoX ", env!("CARGO_PKG_VERSION"));
 

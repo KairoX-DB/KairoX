@@ -19,6 +19,7 @@ import { useAuth } from '../auth.tsx'
 import { useTheme } from '../theme.ts'
 import { LoginScreen, SetupScreen } from './AuthForms.tsx'
 import Logo from './Logo.tsx'
+import SignatureDialog from './SignatureDialog.tsx'
 
 const NAV = [
   { to: '/', label: 'Overview', icon: IconLayoutDashboard, end: true },
@@ -126,6 +127,7 @@ export default function Layout() {
       <main className="kx-main">
         <Outlet />
       </main>
+      <SignatureDialog />
     </div>
   )
 }

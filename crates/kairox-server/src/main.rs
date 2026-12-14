@@ -65,6 +65,7 @@ impl AuditStore for CassandraAudit {
             outcome: e.outcome.as_str().into(),
             detail: e.detail.clone(),
             source: e.source.clone(),
+            signature: e.signature.as_ref().and_then(|s| serde_json::to_string(s).ok()).unwrap_or_default(),
         };
         self.db.audit_append(&row, self.ttl_secs).await
     }
@@ -84,6 +85,7 @@ impl AuditStore for CassandraAudit {
                     outcome: Outcome::parse(&r.outcome).unwrap_or(Outcome::Failed),
                     detail: r.detail,
                     source: r.source,
+                    signature: (!r.signature.is_empty()).then(|| serde_json::from_str(&r.signature).ok()).flatten(),
                 };
                 if q.matches(&e) {
                     out.push(e);
@@ -384,6 +386,7 @@ async fn main() -> ExitCode {
         kairox_api::rollups::spawn_scheduler(rollup_store, leader.clone());
     }
     wire_live_settings(&api, &settings);
+    wire_security_settings(&security, &settings, &cfg.security);
     api.set_settings(Arc::new(settings));
     kairox_api::stats::spawn_sampler(api.clone(), cfg.node.data_dir.clone());
     // Alert rules are evaluated on one node: the coordinator lease holder.
@@ -572,6 +575,58 @@ fn wire_live_settings(api: &Arc<kairox_api::Api>, settings: &kairox_api::setting
         a.set_max_concurrent_queries(n);
         Ok(())
     });
+}
+
+/// Password policy, sign-in limits and electronic signatures: applied now
+/// and whenever they change on the Settings page.
+fn wire_security_settings(
+    security: &Arc<kairox_auth::Security>,
+    settings: &kairox_api::settings::SettingsService,
+    cfg: &config::SecurityConfig,
+) {
+    use kairox_auth::SignedAction;
+    security.set_min_password_len(cfg.password_min_length);
+    let limits = |max_h: u64, idle_m: u64| (Duration::from_secs(max_h * 3600), Duration::from_secs(idle_m * 60));
+    let (max, idle) = limits(cfg.session_max_hours, cfg.session_idle_minutes);
+    security.set_session_limits(max, idle);
+    let sig = cfg.signatures;
+    for (a, on) in [
+        (SignedAction::Corrections, sig.corrections),
+        (SignedAction::Deletes, sig.deletes),
+        (SignedAction::Settings, sig.settings),
+        (SignedAction::Accounts, sig.accounts),
+        (SignedAction::Restores, sig.restores),
+    ] {
+        security.signature_policy().set(a, on);
+    }
+    let num = |v: &serde_json::Value, default: u64| {
+        if v.is_null() { Ok(default) } else { v.as_u64().ok_or_else(|| "not a number".to_string()) }
+    };
+    let s = security.clone();
+    settings.on_change("security.password_min_length", move |v| {
+        s.set_min_password_len(num(v, 12)? as usize);
+        Ok(())
+    });
+    let s = security.clone();
+    settings.on_change("security.session_max_hours", move |v| {
+        let (_, idle) = s.session_limits();
+        s.set_session_limits(Duration::from_secs(num(v, 12)? * 3600), idle);
+        Ok(())
+    });
+    let s = security.clone();
+    settings.on_change("security.session_idle_minutes", move |v| {
+        let (max, _) = s.session_limits();
+        s.set_session_limits(max, Duration::from_secs(num(v, 0)? * 60));
+        Ok(())
+    });
+    for a in SignedAction::ALL {
+        let s = security.clone();
+        settings.on_change(&format!("security.signatures.{}", a.as_str()), move |v| {
+            s.signature_policy().set(a, v.as_bool().unwrap_or(false));
+            tracing::info!(action = a.as_str(), required = v.as_bool().unwrap_or(false), "electronic signatures");
+            Ok(())
+        });
+    }
 }
 
 /// Serve one listener until shutdown, over HTTPS when `rustls` is set.

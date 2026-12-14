@@ -714,9 +714,8 @@ pub async fn acknowledge(State(api): State<Ctx>, caller: Caller, Path(id): Path<
     }
     let by = caller.map(|c| c.0.label()).unwrap_or_else(|| "anonymous".into());
     let now = now_ms();
-    let done = |a: &Alert| {
-        crate::auth::noted(Json(a).into_response(), Some(id.clone()), format!("{}: {note}", a.message))
-    };
+    let done =
+        |a: &Alert| crate::auth::noted(Json(a).into_response(), Some(id.clone()), format!("{}: {note}", a.message));
     match api.alerts.acknowledge_local(&id, &by, &note, now).await {
         Some(Ok(a)) => {
             // Saved by the evaluator's next round; try now as well.
@@ -742,7 +741,10 @@ pub async fn acknowledge(State(api): State<Ctx>, caller: Caller, Path(id): Path<
         Err(e) => return storage_error(e),
     };
     if a.state == AlertState::Acknowledged {
-        return errors(StatusCode::CONFLICT, vec![format!("already acknowledged by {}", a.acknowledged_by.unwrap_or_default())]);
+        return errors(
+            StatusCode::CONFLICT,
+            vec![format!("already acknowledged by {}", a.acknowledged_by.unwrap_or_default())],
+        );
     }
     ack(&mut a, &by, &note, now);
     if let Err(e) = api.store.meta_put(SERVICE, ACTIVE, &id, &to_json(&a)).await {

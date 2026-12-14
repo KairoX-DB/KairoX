@@ -1665,6 +1665,7 @@ export interface components {
             detail: string;
             /** @description Client IP address. */
             source: string;
+            signature?: components["schemas"]["Signature"] | null;
         };
         AuditList: {
             events: components["schemas"]["AuditEvent"][];
@@ -1678,6 +1679,7 @@ export interface components {
             /** @description False while the security records cannot be read. */
             ready: boolean;
             principal: components["schemas"]["Principal"];
+            policy: components["schemas"]["SecurityPolicy"];
         };
         /** @description A named link from an asset to the series that measure it. */
         Binding: {
@@ -2338,7 +2340,9 @@ export interface components {
         };
         NewUser: {
             name: string;
-            /** @description At least 12 characters. */
+            /** @description The person's full name (for electronic signatures). */
+            full_name?: string | null;
+            /** @description At least `password_min_length` characters (default 12). */
             password: string;
             admin?: boolean | null;
             groups?: string[] | null;
@@ -2412,6 +2416,8 @@ export interface components {
             name: string;
             admin: boolean;
             groups: string[];
+            /** @description Full name, or the user name when none is recorded. */
+            full_name: string;
             /** @enum {string} */
             kind: "user";
         } | {
@@ -2618,6 +2624,24 @@ export interface components {
             /** @description `superior` (default): counts when the value is above; `inferior`: at or above. */
             boundary?: string | null;
         };
+        /** @description Sign-in and signature rules of this server. */
+        SecurityPolicy: {
+            password_min_length: number;
+            /**
+             * Format: int64
+             * @description A session ends this long after sign-in.
+             */
+            session_max_hours: number;
+            /**
+             * Format: int64
+             * @description A session ends after this many minutes without a key press or click (0: never).
+             */
+            session_idle_minutes: number;
+            /** @description Actions that need an electronic signature: `corrections`, `deletes`, `settings`, `accounts`, `restores`. */
+            signatures_required: string[];
+            /** @description Meanings a signature may have. */
+            signature_meanings: string[];
+        };
         SeriesResult: {
             name: string;
             tags: {
@@ -2748,6 +2772,39 @@ export interface components {
         };
         /** @enum {string} */
         Severity: "warning" | "critical";
+        /** @description A recorded electronic signature. It cannot be changed: `seal` is the SHA-256 of the other fields. */
+        Signature: {
+            /** @description `admin` or `user:<name>`. */
+            signer: string;
+            user: string;
+            full_name: string;
+            /**
+             * Format: int64
+             * @description Milliseconds since the epoch.
+             */
+            time: number;
+            meaning: string;
+            reason: string;
+            /** @description `corrections`, `deletes`, `settings`, `accounts` or `restores`. */
+            action: string;
+            /** @description SHA-256 (hex) of the method, path and request body signed. */
+            change_sha256: string;
+            seal: string;
+            /** @description The seal matches the fields (added when listed). */
+            intact?: boolean | null;
+        };
+        /**
+         * @description Electronic signature block sent with an action (ADR 0021): as a `signature` member of the JSON body, or as
+         *     the `X-KairoX-Signature` header (JSON or base64url of JSON) for requests without a JSON body.
+         */
+        SignatureBlock: {
+            /** @description Your own password, entered again. */
+            password: string;
+            /** @description `Approved`, `Reviewed`, `Performed` or `Verified`. */
+            meaning: string;
+            /** @description Why (1 to 500 characters). */
+            reason: string;
+        };
         StorageNode: {
             address: string;
             datacenter?: string | null;
@@ -2804,6 +2861,8 @@ export interface components {
             groups: string[];
             /** @description A disabled user cannot sign in. */
             disabled: boolean;
+            /** @description The person's full name, recorded with their electronic signatures. */
+            full_name?: string | null;
             /**
              * Format: int64
              * @description Milliseconds since the epoch.
@@ -2818,6 +2877,7 @@ export interface components {
          *     user's sessions.
          */
         UserUpdate: {
+            full_name?: string | null;
             password?: string | null;
             admin?: boolean | null;
             groups?: string[] | null;

@@ -75,6 +75,9 @@ pub struct AuditEvent {
     /// Client IP address, may be empty.
     #[serde(default)]
     pub source: String,
+    /// The electronic signature the action was signed with, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signature: Option<crate::esign::Signature>,
 }
 
 /// Which events to list, newest first.
@@ -235,6 +238,7 @@ mod tests {
             outcome: Outcome::Ok,
             detail: String::new(),
             source: String::new(),
+            signature: None,
         }
     }
 

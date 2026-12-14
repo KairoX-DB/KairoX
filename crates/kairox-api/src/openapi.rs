@@ -52,7 +52,7 @@ use utoipa::{OpenApi, ToSchema};
         CompressionMetricStats, CompressionStats, CompressionPreview, CompressionSample, CompressionPreviewResult,
         crate::alerts::Alert, crate::alerts::AlertEvent, crate::alerts::AlertState, crate::alerts::AlertRule,
         crate::alerts::Reading, crate::alerts::Severity, crate::alerts::Acknowledge, crate::alerts::RulesChange,
-        AlertList, AlertRules
+        AlertList, AlertRules, SignatureBlock, Signature, SecurityPolicy
     )),
     modifiers(&Security),
     tags(
@@ -331,6 +331,8 @@ pub enum Principal {
         name: String,
         admin: bool,
         groups: Vec<String>,
+        /// Full name, or the user name when none is recorded.
+        full_name: String,
     },
     /// `rules`: what the key may do on which metrics. `permission` and
     /// `metrics` summarise them for older clients.
@@ -358,6 +360,7 @@ pub struct AuthStatus {
     /// False while the security records cannot be read.
     pub ready: bool,
     pub principal: Principal,
+    pub policy: SecurityPolicy,
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -407,6 +410,9 @@ pub struct User {
     pub groups: Vec<String>,
     /// A disabled user cannot sign in.
     pub disabled: bool,
+    /// The person's full name, recorded with their electronic signatures.
+    #[serde(default)]
+    pub full_name: Option<String>,
     /// Milliseconds since the epoch.
     pub created: i64,
 }
@@ -414,7 +420,10 @@ pub struct User {
 #[derive(Serialize, Deserialize, ToSchema)]
 pub struct NewUser {
     pub name: String,
-    /// At least 12 characters.
+    /// The person's full name (for electronic signatures).
+    #[serde(default)]
+    pub full_name: Option<String>,
+    /// At least `password_min_length` characters (default 12).
     pub password: String,
     #[serde(default)]
     pub admin: Option<bool>,
@@ -426,6 +435,7 @@ pub struct NewUser {
 /// user's sessions.
 #[derive(Serialize, Deserialize, ToSchema)]
 pub struct UserUpdate {
+    pub full_name: Option<String>,
     pub password: Option<String>,
     pub admin: Option<bool>,
     pub groups: Option<Vec<String>>,
@@ -560,6 +570,56 @@ pub struct AuditEvent {
     pub detail: String,
     /// Client IP address.
     pub source: String,
+    /// The electronic signature the action was signed with (ADR 0021).
+    #[serde(default)]
+    pub signature: Option<Signature>,
+}
+
+/// Electronic signature block sent with an action (ADR 0021): as a `signature` member of the JSON body, or as
+/// the `X-KairoX-Signature` header (JSON or base64url of JSON) for requests without a JSON body.
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct SignatureBlock {
+    /// Your own password, entered again.
+    pub password: String,
+    /// `Approved`, `Reviewed`, `Performed` or `Verified`.
+    pub meaning: String,
+    /// Why (1 to 500 characters).
+    pub reason: String,
+}
+
+/// A recorded electronic signature. It cannot be changed: `seal` is the SHA-256 of the other fields.
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct Signature {
+    /// `admin` or `user:<name>`.
+    pub signer: String,
+    pub user: String,
+    pub full_name: String,
+    /// Milliseconds since the epoch.
+    pub time: i64,
+    pub meaning: String,
+    pub reason: String,
+    /// `corrections`, `deletes`, `settings`, `accounts` or `restores`.
+    pub action: String,
+    /// SHA-256 (hex) of the method, path and request body signed.
+    pub change_sha256: String,
+    pub seal: String,
+    /// The seal matches the fields (added when listed).
+    #[serde(default)]
+    pub intact: Option<bool>,
+}
+
+/// Sign-in and signature rules of this server.
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct SecurityPolicy {
+    pub password_min_length: usize,
+    /// A session ends this long after sign-in.
+    pub session_max_hours: u64,
+    /// A session ends after this many minutes without a key press or click (0: never).
+    pub session_idle_minutes: u64,
+    /// Actions that need an electronic signature: `corrections`, `deletes`, `settings`, `accounts`, `restores`.
+    pub signatures_required: Vec<String>,
+    /// Meanings a signature may have.
+    pub signature_meanings: Vec<String>,
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]

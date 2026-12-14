@@ -4,6 +4,7 @@
 // stay hand-written: they are stricter than the spec, which also has to
 // accept KairosDB's loose formats.
 import type { components } from './schema'
+import { signedFetch, uiHeaders } from './esign.ts'
 
 type Schemas = components['schemas']
 
@@ -91,6 +92,8 @@ export type CheckSubject = Schemas['CheckSubject']
 export type AccessCheckResult = Schemas['AccessCheckResult']
 export type AuditEvent = Schemas['AuditEvent']
 export type AuditOutcome = Schemas['AuditOutcome']
+export type Signature = Schemas['Signature']
+export type SecurityPolicy = Schemas['SecurityPolicy']
 export interface AuditFilter {
   from?: number
   to?: number
@@ -175,10 +178,9 @@ export class ApiError extends Error {
 export const UI_HEADERS = { 'X-Requested-With': 'KairoX-UI' }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(path, {
+  const res = await signedFetch(path, {
     ...init,
-    credentials: 'same-origin',
-    headers: { 'Content-Type': 'application/json', ...UI_HEADERS, ...init?.headers },
+    headers: { 'Content-Type': 'application/json', ...(init?.headers as Record<string, string> | undefined) },
   })
   if (!res.ok) {
     let errors: string[] = []
@@ -203,7 +205,7 @@ export const api = {
   clusterStorage: () => request<StorageView>('/api/v1/cluster/storage'),
   /** The server's Prometheus counters and gauges, by name (labels dropped). */
   serverMetrics: async () => {
-    const res = await fetch('/metrics', { credentials: 'same-origin', headers: UI_HEADERS })
+    const res = await fetch('/metrics', { credentials: 'same-origin', headers: uiHeaders() })
     if (!res.ok) throw new ApiError(res.status, [])
     const out: Record<string, number> = {}
     for (const line of (await res.text()).split('\n')) {

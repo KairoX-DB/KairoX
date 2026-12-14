@@ -362,6 +362,9 @@ struct KvStmts {
 struct AuditStmts {
     insert: PreparedStatement,
     select: PreparedStatement,
+    /// The table has the `signature` column (added in phase 4; a table
+    /// made earlier without `create_schema` may lack it).
+    signed: bool,
 }
 
 /// One row of `kairos_security.audit_log` (the auth crate owns the meaning).
@@ -377,6 +380,8 @@ pub struct AuditRow {
     pub outcome: String,
     pub detail: String,
     pub source: String,
+    /// Electronic signature as JSON, or empty (ADR 0021).
+    pub signature: String,
 }
 
 /// Audit rows are partitioned by UTC day (days since the epoch).
@@ -560,6 +565,25 @@ impl CassandraStore {
                     p.set_execution_profile_handle(Some(c.write.clone()));
                     Ok::<_, Error>(p)
                 };
+                let signed = (
+                    prep(format!(
+                        "INSERT INTO {t} (day, time, id, actor, action, target, outcome, detail, source, signature) \
+                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) USING TTL ?"
+                    ))
+                    .await,
+                    prep(format!(
+                        "SELECT time, id, actor, action, target, outcome, detail, source, signature FROM {t} \
+                         WHERE day = ? AND time >= ? AND time <= ?"
+                    ))
+                    .await,
+                );
+                if let (Ok(insert), Ok(select)) = signed {
+                    return Ok(AuditStmts { insert, select, signed: true });
+                }
+                tracing::warn!(
+                    "{t} has no signature column: electronic signatures are not stored; \
+                     run ALTER TABLE {t} ADD signature text (or set create_schema = true)"
+                );
                 Ok(AuditStmts {
                     insert: prep(format!(
                         "INSERT INTO {t} (day, time, id, actor, action, target, outcome, detail, source) \
@@ -571,6 +595,7 @@ impl CassandraStore {
                          WHERE day = ? AND time >= ? AND time <= ?"
                     ))
                     .await?,
+                    signed: false,
                 })
             })
             .await
@@ -579,39 +604,57 @@ impl CassandraStore {
     /// Store an audit row; it expires after `ttl_secs` (0: never).
     pub async fn audit_append(&self, r: &AuditRow, ttl_secs: i32) -> Result<()> {
         let c = self.conn().await?;
-        let st = &self.audit_stmts(c).await?.insert;
-        let v = (
-            audit_day(r.time),
-            r.time,
-            &r.id,
-            &r.actor,
-            &r.action,
-            &r.target,
-            &r.outcome,
-            &r.detail,
-            &r.source,
-            ttl_secs.max(0),
-        );
-        c.session.execute_unpaged(st, v).await.map_err(unavailable)?;
+        let stmts = self.audit_stmts(c).await?;
+        let (day, ttl) = (audit_day(r.time), ttl_secs.max(0));
+        let (t, id, a, ac, tg, o, d, s) =
+            (r.time, &r.id, &r.actor, &r.action, &r.target, &r.outcome, &r.detail, &r.source);
+        if stmts.signed {
+            let v = (day, t, id, a, ac, tg, o, d, s, &r.signature, ttl);
+            c.session.execute_unpaged(&stmts.insert, v).await.map_err(unavailable)?;
+        } else {
+            if !r.signature.is_empty() {
+                return Err(Error::Storage(
+                    "the audit table cannot store electronic signatures (no signature column)".into(),
+                ));
+            }
+            let v = (day, t, id, a, ac, tg, o, d, s, ttl);
+            c.session.execute_unpaged(&stmts.insert, v).await.map_err(unavailable)?;
+        }
         Ok(())
     }
 
     /// Audit rows of one day between `from` and `to`, newest first.
     pub async fn audit_rows(&self, day: i64, from: i64, to: i64) -> Result<Vec<AuditRow>> {
         let c = self.conn().await?;
-        let st = self.audit_stmts(c).await?.select.clone();
-        type Row = (i64, String, String, String, String, String, String, String);
-        let mut rows = c
-            .session
-            .execute_iter(st, (day, from, to))
-            .await
-            .map_err(unavailable)?
-            .rows_stream::<Row>()
-            .map_err(err)?;
+        let stmts = self.audit_stmts(c).await?;
+        let st = stmts.select.clone();
         let mut out = Vec::new();
-        while let Some(r) = rows.next().await {
-            let (time, id, actor, action, target, outcome, detail, source) = r.map_err(unavailable)?;
-            out.push(AuditRow { time, id, actor, action, target, outcome, detail, source });
+        let pager = c.session.execute_iter(st, (day, from, to)).await.map_err(unavailable)?;
+        if stmts.signed {
+            type Row = (i64, String, String, String, String, String, String, String, Option<String>);
+            let mut rows = pager.rows_stream::<Row>().map_err(err)?;
+            while let Some(r) = rows.next().await {
+                let (time, id, actor, action, target, outcome, detail, source, signature) = r.map_err(unavailable)?;
+                let signature = signature.unwrap_or_default();
+                out.push(AuditRow { time, id, actor, action, target, outcome, detail, source, signature });
+            }
+        } else {
+            type Row = (i64, String, String, String, String, String, String, String);
+            let mut rows = pager.rows_stream::<Row>().map_err(err)?;
+            while let Some(r) = rows.next().await {
+                let (time, id, actor, action, target, outcome, detail, source) = r.map_err(unavailable)?;
+                out.push(AuditRow {
+                    time,
+                    id,
+                    actor,
+                    action,
+                    target,
+                    outcome,
+                    detail,
+                    source,
+                    signature: String::new(),
+                });
+            }
         }
         Ok(out)
     }
@@ -956,9 +999,11 @@ async fn create_schema(session: &Session, cfg: &CassandraConfig) -> Result<()> {
         format!("CREATE TABLE IF NOT EXISTS {sks}.leases (name text PRIMARY KEY, holder text)"),
         format!(
             "CREATE TABLE IF NOT EXISTS {sks}.audit_log (day bigint, time bigint, id text, actor text, \
-             action text, target text, outcome text, detail text, source text, \
+             action text, target text, outcome text, detail text, source text, signature text, \
              PRIMARY KEY ((day), time, id)) WITH CLUSTERING ORDER BY (time DESC, id ASC)"
         ),
+        // Tables made before electronic signatures (ADR 0021).
+        format!("ALTER TABLE {sks}.audit_log ADD IF NOT EXISTS signature text"),
     ];
     for q in ddl {
         session.query_unpaged(q, &[]).await.map_err(err)?;

@@ -41,6 +41,9 @@ type R<T> = std::result::Result<T, ManageError>;
 #[derive(Debug, Clone, Deserialize)]
 pub struct NewUser {
     pub name: String,
+    /// The person's full name (for electronic signatures).
+    #[serde(default)]
+    pub full_name: String,
     pub password: String,
     #[serde(default)]
     pub admin: bool,
@@ -51,6 +54,7 @@ pub struct NewUser {
 /// Fields left out stay as they are.
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct UserUpdate {
+    pub full_name: Option<String>,
     pub password: Option<String>,
     pub admin: Option<bool>,
     pub groups: Option<Vec<String>>,
@@ -79,6 +83,17 @@ fn check_name(what: &str, n: &str) -> R<()> {
             "{what} name '{n}' must be 1 to 64 lowercase letters, digits, '.', '_' or '-', starting with a letter or digit"
         )))
     }
+}
+
+/// Up to 200 characters, no control characters.
+fn check_full_name(n: &str) -> R<String> {
+    let n = n.trim();
+    if n.chars().count() > 200 || n.chars().any(char::is_control) {
+        return Err(ManageError::Invalid(
+            "full name must be at most 200 characters, without control characters".into(),
+        ));
+    }
+    Ok(n.to_string())
 }
 
 fn json<T: Serialize>(v: &T) -> R<String> {
@@ -133,10 +148,11 @@ impl Security {
         if self.read().users.contains_key(&name) {
             return Err(ManageError::Invalid(format!("user '{name}' already exists")));
         }
-        Self::check_new_password(&n.password).map_err(ManageError::Invalid)?;
+        self.check_new_password(&n.password).map_err(ManageError::Invalid)?;
+        let full_name = check_full_name(&n.full_name)?;
         let groups = self.check_groups(&n.groups)?;
         let hash = self.hash_password(&n.password).await?;
-        let user = User { name, admin: n.admin, groups, disabled: false, created: now_ms() };
+        let user = User { name, admin: n.admin, groups, disabled: false, full_name, created: now_ms() };
         self.put_user(UserRecord { user, hash }).await
     }
 
@@ -144,9 +160,12 @@ impl Security {
         let mut rec = self.read().users.get(name).cloned().ok_or_else(|| no_user(name))?;
         let mut end_sessions = false;
         if let Some(p) = &u.password {
-            Self::check_new_password(p).map_err(ManageError::Invalid)?;
+            self.check_new_password(p).map_err(ManageError::Invalid)?;
             rec.hash = self.hash_password(p).await?;
             end_sessions = true;
+        }
+        if let Some(f) = &u.full_name {
+            rec.user.full_name = check_full_name(f)?;
         }
         if let Some(g) = &u.groups {
             rec.user.groups = self.check_groups(g)?;
@@ -304,6 +323,7 @@ mod tests {
 
     fn new_user(name: &str, groups: &[&str]) -> NewUser {
         NewUser {
+            full_name: String::new(),
             name: name.into(),
             password: PW.into(),
             admin: false,

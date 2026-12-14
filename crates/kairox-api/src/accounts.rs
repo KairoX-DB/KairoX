@@ -284,7 +284,21 @@ async fn audit(State(st): State<AuthState>, Query(q): Query<AuditParams>) -> Res
         outcome,
     };
     match st.security.audit_events(&query).await {
-        Ok(events) => Json(json!({ "events": events })).into_response(),
+        Ok(events) => {
+            // Say whether each signature's seal still matches.
+            let events: Vec<serde_json::Value> = events
+                .into_iter()
+                .map(|e| {
+                    let intact = e.signature.as_ref().map(|s| s.intact());
+                    let mut v = serde_json::to_value(e).unwrap_or_default();
+                    if let (Some(ok), Some(sig)) = (intact, v.get_mut("signature")) {
+                        sig["intact"] = json!(ok);
+                    }
+                    v
+                })
+                .collect();
+            Json(json!({ "events": events })).into_response()
+        }
         Err(e) => internal(e),
     }
 }
