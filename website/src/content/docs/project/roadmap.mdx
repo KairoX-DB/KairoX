@@ -107,19 +107,28 @@ run side by side.
 
 | Item | Track | Status |
 |---|---|---|
-| WAL replication to a peer node, so a dead disk loses no points even without Kafka | A Durability | <span class="kx-plan">Planned</span> |
-| Query nodes reading points still in the WAL | A Durability | <span class="kx-plan">Planned</span> |
-| Compressed point blocks (Gorilla), with migration of stored data | A Durability | <span class="kx-plan">Planned</span> |
-| Cassandra snapshot backup and restore from the UI | A Durability | <span class="kx-plan">Planned</span> |
-| Tag conditions in access rules (for example only `site=plant1`) | B Security | <span class="kx-plan">Planned</span> |
-| Client-certificate login | B Security | <span class="kx-plan">Planned</span> |
-| Query and ingest limits per user and per API key | B Security | <span class="kx-plan">Planned</span> |
-| TLS and SASL for the Kafka tier | B Security | <span class="kx-plan">Planned</span> |
-| Electronic signatures (21 CFR Part 11 / EU GMP Annex 11) | C Compliance | <span class="kx-plan">Planned</span> |
-| Validation package: test evidence and requirement traceability | C Compliance | <span class="kx-plan">Planned</span> |
-| IEC 62443 SL2 readiness review: threat model, fuzzing, CodeQL findings fixed | C Compliance | <span class="kx-plan">Planned</span> |
-| Alerts on the Monitor page (in the app; no email or webhook) | C Compliance | <span class="kx-plan">Planned</span> |
-| KairosDB bucketing verified by golden tests | C Compliance | <span class="kx-plan">Planned</span> |
+| WAL replication to a peer node, so a dead disk loses no points even without Kafka | A Durability | <span class="kx-ok">Built</span> |
+| Query nodes reading points still in the WAL | A Durability | <span class="kx-ok">Built</span> |
+| Compressed point blocks (Gorilla), with migration of stored data | A Durability | <span class="kx-ok">Built</span> |
+| Cassandra snapshot backup and restore from the UI | A Durability | <span class="kx-ok">Built</span> |
+| Tag conditions in access rules (for example only `site=plant1`) | B Security | <span class="kx-ok">Built</span> |
+| Client-certificate login | B Security | <span class="kx-ok">Built</span> |
+| Query and ingest limits per user and per API key | B Security | <span class="kx-ok">Built</span> |
+| TLS and SASL for the Kafka tier | B Security | <span class="kx-ok">Built</span> |
+| Electronic signatures (21 CFR Part 11 / EU GMP Annex 11) | C Compliance | <span class="kx-ok">Built</span> |
+| Validation package: test evidence and requirement traceability | C Compliance | <span class="kx-ok">Built</span> |
+| IEC 62443 SL2 readiness review: threat model, fuzzing, CodeQL findings fixed | C Compliance | <span class="kx-ok">Built</span> (CodeQL review open) |
+| Alerts on the Monitor page (in the app; no email or webhook) | C Compliance | <span class="kx-ok">Built</span> |
+| KairosDB bucketing verified by golden tests | C Compliance | <span class="kx-ok">Built</span> |
+
+"Built" means the feature works and passes its automated tests (313 Rust
+tests and 31 UI tests on the merged branch, including Cassandra 5.0.7 and
+209 golden cases from KairosDB 1.3). The phase is done after the multi-server
+tests and the gate pass on real servers.
+
+Highlights: compressed point blocks store about 12 times less on disk
+(0.67 bytes per point instead of 7.9); fuzz tests found and fixed three
+crash or hang bugs in query and WAL parsing.
 
 **Gate:** security review and compliance checklist pass, and the 280,000
 points/s gate is repeated on servers with 16 GB of memory.

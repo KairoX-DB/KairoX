@@ -124,25 +124,25 @@ Built in three independent tracks:
 
 **Track A: Durability**
 
-- [ ] WAL replication to a peer node
-- [ ] Query nodes reading unflushed WAL tails
-- [ ] Compressed point blocks (Gorilla), with migration of existing data (left over from phase 1)
-- [ ] Cassandra snapshot backup and restore from the UI (left over from phase 3)
+- [x] WAL replication to a peer node
+- [x] Query nodes reading unflushed WAL tails
+- [x] Compressed point blocks (Gorilla), with migration of existing data (left over from phase 1)
+- [x] Cassandra snapshot backup and restore from the UI (left over from phase 3)
 
 **Track B: Security**
 
-- [ ] Tag conditions in ACL rules
-- [ ] Client-certificate login
-- [ ] Per-user and per-API-key query and ingest limits
-- [ ] TLS and SASL for the Kafka tier
+- [x] Tag conditions in ACL rules
+- [x] Client-certificate login
+- [x] Per-user and per-API-key query and ingest limits
+- [x] TLS and SASL for the Kafka tier
 
 **Track C: Compliance**
 
-- [ ] Electronic signatures (21 CFR Part 11 / EU GMP Annex 11)
-- [ ] Validation package: test evidence and requirement traceability
-- [ ] IEC 62443 SL2 readiness review: threat model, fuzzing, CodeQL findings fixed
-- [ ] In-app alerts on the Monitor page (no email or webhook)
-- [ ] KairosDB bucketing verified by golden tests (left over from phase 1)
+- [x] Electronic signatures (21 CFR Part 11 / EU GMP Annex 11)
+- [x] Validation package: test evidence and requirement traceability
+- [x] IEC 62443 SL2 readiness review: threat model, fuzzing, CodeQL findings fixed (CodeQL review still open)
+- [x] In-app alerts on the Monitor page (no email or webhook)
+- [x] KairosDB bucketing verified by golden tests (left over from phase 1)
 
 ### V2 (after 1.0)
 

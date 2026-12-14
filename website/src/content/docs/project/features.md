@@ -39,7 +39,7 @@ description: Every planned KairoX feature with its phase and current status.
 | In-memory backend persisted with the binary WAL | 0 | <span class="kx-ok">Done</span> |
 | Cassandra 5.0.7+ backend with roaring-bitmap tag index | 1 | <span class="kx-ok">Done</span> |
 | Binary WAL: CRC, group commit, circuit breaker, replay, backpressure | 1 | <span class="kx-ok">Done</span> |
-| Compressed point blocks (Gorilla) | 4 | <span class="kx-plan">Planned</span> |
+| Compressed point blocks (Gorilla) | 4 | <span class="kx-ok">Done</span> |
 | Separate `dc_write` / `dc_read` datacenters | 3 | <span class="kx-ok">Done</span> |
 | Postgres backend | V2 | <span class="kx-plan">Planned</span> |
 
@@ -67,7 +67,7 @@ description: Every planned KairoX feature with its phase and current status.
 | Users, groups, per-metric ACL | 2 | <span class="kx-ok">Done</span> |
 | Audit log | 2 | <span class="kx-ok">Done</span> |
 | Node-to-node mTLS | 3 | <span class="kx-ok">Done</span> |
-| Client-certificate login | 4 | <span class="kx-plan">Planned</span> |
+| Client-certificate login | 4 | <span class="kx-ok">Done</span> |
 
 ## Cluster
 
@@ -81,7 +81,7 @@ description: Every planned KairoX feature with its phase and current status.
 | Cluster and Cassandra topology pages with scaling advice | 3 | <span class="kx-ok">Done</span> |
 | Multi-server and failure tests on real servers | 3 | <span class="kx-ok">Done</span> ([report](../test-report/)) |
 | Optional Kafka / Redpanda tier | 3 | <span class="kx-ok">Done</span> |
-| WAL replication to a peer | 4 | <span class="kx-plan">Planned</span> |
+| WAL replication to a peer | 4 | <span class="kx-ok">Done</span> |
 
 ## Industrial historian
 
@@ -111,5 +111,5 @@ description: Every planned KairoX feature with its phase and current status.
 | Encrypted configuration and security backup, with preview and restore | 2 | <span class="kx-ok">Done</span> |
 | Scheduled exports and backups | 2 | <span class="kx-ok">Done</span> |
 | Job files in S3, Azure or GCS | 2 | <span class="kx-ok">Done</span> |
-| Cassandra snapshot backup and restore from the UI | 4 | <span class="kx-plan">Planned</span> |
+| Cassandra snapshot backup and restore from the UI | 4 | <span class="kx-ok">Done</span> |
 | Helm chart | 3 | <span class="kx-ok">Done</span> |
