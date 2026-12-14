@@ -592,6 +592,10 @@ impl MetaStore for KafkaStore {
     async fn topology(&self) -> Result<Option<kairox_storage::StorageTopology>> {
         self.inner.topology().await
     }
+
+    async fn set_copies(&self, copies: u32) -> Result<Vec<String>> {
+        self.inner.set_copies(copies).await
+    }
 }
 
 /// Background consumer; stops when dropped.

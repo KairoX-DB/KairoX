@@ -45,6 +45,12 @@ import {
 import type { ActionResult, SettingAction, SettingEntry, SettingsView } from '../settings/types.ts'
 import { Select } from '../components/Select.tsx'
 
+/** Sections shown on another page instead of under Settings, and where. */
+const ELSEWHERE: Record<string, string> = { cluster: '/cluster/settings' }
+
+/** Where a section's settings are edited. */
+const sectionPath = (id: string) => ELSEWHERE[id] ?? `/settings/${id}`
+
 /** Side menu icons by section id; unknown sections get a generic icon. */
 const ICONS: Record<string, Icon> = {
   node: IconServer,
@@ -206,7 +212,7 @@ export default function SettingsSection() {
       </div>
     )
   if (q.isError) return <Alert variant="danger">Could not load the settings: {q.error.message}</Alert>
-  const items: SectionItem[] = (q.data?.sections ?? []).map((s) => {
+  const items: SectionItem[] = (q.data?.sections ?? []).filter((s) => !ELSEWHERE[s.id]).map((s) => {
     const list = q.data?.settings.filter((x) => x.section === s.id) ?? []
     const unsaved = list.filter((x) => ctx && x.key in ctx.draft).length
     const changed = list.filter((x) => x.modified).length
@@ -238,25 +244,45 @@ export default function SettingsSection() {
 /** `/settings`: open the first group. */
 export function SettingsIndex() {
   const ctx = useContext(SettingsContext)
-  const first = ctx?.view.sections[0]
+  const first = ctx?.view.sections.find((s) => !ELSEWHERE[s.id])
   return first ? <Navigate to={`/settings/${first.id}`} replace /> : <Loading />
 }
 
 const Loading = () => <div className="text-secondary p-3">Loading settings…</div>
 
+/**
+ * Settings of one section shown on another page (e.g. the cluster settings
+ * under Cluster → Advanced), with their own save bar.
+ */
+export function SettingsPanel({ section, title }: { section: string; title?: string }) {
+  const auth = useAuth()
+  const q = useQuery({ queryKey: ['settings'], queryFn: settingsApi.get, enabled: auth.isAdmin })
+  const ctx = useSettingsState(q.data)
+  if (!auth.isAdmin) return <div className="text-secondary p-3">Changing these settings needs an administrator.</div>
+  if (q.isError) return <Alert variant="danger">Could not load the settings: {q.error.message}</Alert>
+  return (
+    <SettingsContext.Provider value={ctx}>
+      <SettingsGroup fixed={section} title={title} />
+    </SettingsContext.Provider>
+  )
+}
+
 /** One group of settings, or search results across every group. */
-export function SettingsGroup() {
+export function SettingsGroup({ fixed, title }: { fixed?: string; title?: string } = {}) {
   const ctx = useContext(SettingsContext)
-  const { group = '' } = useParams()
+  const { group: param = '' } = useParams()
+  const group = fixed ?? param
   if (!ctx) return <Loading />
   const { view, search, setSearch, advanced, setAdvanced, draft } = ctx
   const section = view.sections.find((s) => s.id === group)
   if (!section) return <Navigate to="/settings" replace />
+  if (!fixed && ELSEWHERE[group]) return <Navigate to={ELSEWHERE[group]} replace />
   const titles = new Map(view.sections.map((s) => [s.id, s.title]))
   const searching = search.trim() !== ''
-  const pool = searching
-    ? view.settings.filter((e) => matches(e, search, titles.get(e.section)))
-    : view.settings.filter((e) => e.section === section.id)
+  // On another page, search stays inside its own section.
+  const pool = view.settings.filter((e) =>
+    searching ? matches(e, search, titles.get(e.section)) && (!fixed || e.section === fixed) : e.section === section.id,
+  )
   // Advanced settings stay visible once changed, edited or searched for.
   const shown = pool.filter((e) => advanced || searching || !e.advanced || e.modified || e.key in draft)
   const hidden = pool.length - shown.length
@@ -264,7 +290,7 @@ export function SettingsGroup() {
 
   return (
     <>
-      <SubPageHeader title={searching ? 'Search results' : section.title}>
+      <SubPageHeader title={searching ? 'Search results' : (title ?? section.title)}>
         {searching ? `${shown.length} settings match “${search.trim()}”.` : section.help}
       </SubPageHeader>
       <div className="kx-set-bar">
@@ -273,8 +299,8 @@ export function SettingsGroup() {
           <input
             type="search"
             value={search}
-            placeholder="Search all settings"
-            aria-label="Search all settings"
+            placeholder={fixed ? 'Search these settings' : 'Search all settings'}
+            aria-label={fixed ? 'Search these settings' : 'Search all settings'}
             onChange={(e) => setSearch(e.target.value)}
           />
         </div>
@@ -345,7 +371,7 @@ function ActionButton({ action }: { action: SettingAction }) {
     <div className="kx-set-action">
       <Button variant="secondary" onClick={() => run.mutate()} disabled={run.isPending}>
         <IconPlayerPlay size={16} className="me-1" aria-hidden="true" />
-        {run.isPending ? 'Testing…' : action.label}
+        {run.isPending ? 'Working…' : action.label}
       </Button>
       <div className="small">
         {run.isError && <div className="kx-set-error">{run.error.message}</div>}
@@ -353,7 +379,7 @@ function ActionButton({ action }: { action: SettingAction }) {
           <div role="status" className="d-flex align-items-center gap-2">
             <span className="kx-dot" style={{ background: r.ok ? 'var(--kx-ok)' : 'var(--kx-bad)' }} />
             <span style={{ color: r.ok ? 'var(--kx-ok)' : 'var(--kx-bad)' }}>
-              {r.ok ? 'Works' : 'Failed'}
+              {typeof r.title === 'string' ? r.title : r.ok ? 'Works' : 'Failed'}
               {r.message ? `: ${r.message}` : ''}
               {typeof r.millis === 'number' ? ` (${r.millis} ms)` : ''}
             </span>
@@ -462,7 +488,7 @@ function SaveBar() {
             {wrong.map((e, i) => (
               <span key={e.key}>
                 {i > 0 && ', '}
-                <Link to={`/settings/${e.section}`}>
+                <Link to={sectionPath(e.section)}>
                   {e.label} ({titles.get(e.section)})
                 </Link>
               </span>

@@ -25,6 +25,9 @@ pub const TEST_JOB_STORAGE: &str = "test_job_storage";
 /// Settings action: connect to the Kafka brokers with the values on the page.
 pub const TEST_KAFKA: &str = "test_kafka";
 
+/// Settings action that shows the HTTPS certificate in use.
+pub const SHOW_CERTIFICATE: &str = "show_certificate";
+
 /// UI changes, in the data directory.
 pub const OVERRIDES_FILE: &str = "settings.json";
 
@@ -84,6 +87,9 @@ pub struct ConnectorSettings {
     pub listen: String,
     /// gRPC over TLS when set (PEM files, like `[http] tls`).
     pub tls: Option<TlsFiles>,
+    /// TLS with the certificate KairoX makes itself (see
+    /// `http.self_signed_tls`) when `tls` is not set. Default false.
+    pub self_signed_tls: bool,
     /// Most points in one write batch. Default 50000.
     pub max_batch_points: u32,
 }
@@ -94,6 +100,7 @@ impl Default for ConnectorSettings {
             enabled: false,
             listen: "127.0.0.1:8090".into(),
             tls: None,
+            self_signed_tls: false,
             max_batch_points: kairox_api::connector::DEFAULT_MAX_BATCH_POINTS,
         }
     }
@@ -158,6 +165,12 @@ pub struct HttpConfig {
     pub listen: String,
     /// HTTPS when set.
     pub tls: Option<TlsFiles>,
+    /// HTTPS with a certificate KairoX makes and renews itself, kept in
+    /// `<data_dir>/tls/`, when `tls` is not set. Default false.
+    pub self_signed_tls: bool,
+    /// More host names or addresses for that certificate (beyond
+    /// localhost, the host name and the machine's IPv4 addresses).
+    pub tls_names: Vec<String>,
     /// Built web UI. Default `/usr/share/kairox/ui` when it exists.
     pub ui_dir: Option<PathBuf>,
     /// Separate listener for the web UI and the login, password and API key
@@ -317,6 +330,8 @@ impl Default for HttpConfig {
         HttpConfig {
             listen: "0.0.0.0:8080".into(),
             tls: None,
+            self_signed_tls: false,
+            tls_names: vec![],
             ui_dir: None,
             admin_listen: None,
             max_concurrent_queries: None,
@@ -455,6 +470,10 @@ fn env_layer(reg: &Registry) -> Result<BTreeMap<String, (String, Value)>, String
             format!("KAIROX_KAFKA_CONSUMER_INDEX: '{v}' is not a number or a name ending in -<number>")
         })?;
         put("kafka.consumer_index", "KAIROX_KAFKA_CONSUMER_INDEX", Value::from(i));
+    }
+    if let Ok(v) = std::env::var("KAIROX_SELF_SIGNED_TLS") {
+        let on = matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on");
+        put("http.self_signed_tls", "KAIROX_SELF_SIGNED_TLS", Value::from(on));
     }
     if let Ok(v) = std::env::var("KAIROX_LISTEN") {
         put("http.listen", "KAIROX_LISTEN", Value::from(v));
@@ -657,8 +676,30 @@ pub fn registry() -> Registry {
                 .help("Folder with the built web UI. Only change it for a custom build."),
         );
 
-    r.section("https", "HTTPS", "Encrypt connections to this server. Set both files to turn HTTPS on.")
-        .add(
+    r.section(
+        "https",
+        "HTTPS",
+        "Encrypt connections to this server: turn on the automatic certificate, or give your own certificate files.",
+    )
+    .action(
+        SHOW_CERTIFICATE,
+        "Show certificate",
+        "Shows the fingerprint of the certificate in use, to check what a browser or connector shows.",
+    )
+    .add(
+        Setting::bool("http.self_signed_tls", "Automatic certificate")
+            .default(false)
+            .env("KAIROX_SELF_SIGNED_TLS")
+            .help("KairoX makes its own certificate (self-signed) and renews it before it expires. Browsers warn once because no public authority signed it; check that the fingerprint matches Show certificate, then accept it. Your own certificate files below take precedence."),
+    )
+    .add(
+        Setting::list("http.tls_names", "Extra names for the certificate")
+            .optional()
+            .default_text("localhost, the host name and this machine's IPv4 addresses")
+            .placeholder("kairox.example.com, 203.0.113.10")
+            .help("Other names or addresses people use to reach this server, such as a DNS name or, in Docker, the host's address. A new certificate is made when this list grows."),
+    )
+    .add(
             Setting::path("http.tls.cert_file", "Certificate file")
                 .optional()
                 .default_text("Off (plain HTTP)")
@@ -880,6 +921,11 @@ pub fn registry() -> Registry {
             .unit("points")
             .advanced()
             .help("Most points a connector may send in one batch; larger batches are refused."),
+    )
+    .add(
+        Setting::bool("connectors.self_signed_tls", "TLS with the automatic certificate")
+            .default(false)
+            .help("Encrypt the connector port with the certificate KairoX makes itself (see HTTPS). Give connectors that certificate file as their CA. Certificate files below take precedence."),
     )
     .add(
         Setting::path("connectors.tls.cert_file", "TLS certificate file")

@@ -35,7 +35,7 @@ serde_json.workspace = true
 
 [dev-dependencies]
 axum.workspace = true
-criterion = { version = "0.7", features = ["async_tokio"] }
+criterion = { version = "0.8", features = ["async_tokio"] }
 kairox-api.workspace = true
 kairox-auth.workspace = true
 kairox-core.workspace = true

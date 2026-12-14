@@ -1,13 +1,65 @@
 ---
 title: TLS
-description: HTTPS and TLS to Cassandra.
+description: HTTPS with an automatic or your own certificate, and TLS to Cassandra.
 ---
 
 KairoX uses **rustls** with the **aws-lc-rs** crypto provider and supports
 TLS 1.2 and 1.3 on every connection: HTTP and Cassandra. Certificates
 and keys are PEM files.
 
-## HTTPS
+## HTTPS in one step: the automatic certificate
+
+Turn on **Settings → HTTPS → Automatic certificate** and restart KairoX, or
+set it in the config file:
+
+```toml
+[http]
+self_signed_tls = true
+# tls_names = ["historian.example.com", "203.0.113.10"]   # optional
+```
+
+With Docker, set `KAIROX_SELF_SIGNED_TLS=true` in the container's
+environment instead.
+
+KairoX then makes its own certificate and serves HTTPS on the same port:
+
+- The certificate and its key are kept in `<data_dir>/tls/`
+  (`self-signed.pem`, `self-signed.key`, readable by the kairox user only),
+  so the same certificate is used after every restart.
+- It lists `localhost`, the machine's host name, its IPv4 addresses and the
+  specific addresses KairoX listens on. Add other names people use to reach
+  the server, such as a DNS name or the Docker host's address, in
+  **Extra names for the certificate** (`tls_names`). A new certificate is
+  made when this list grows.
+- It is valid for 825 days and renewed automatically 30 days before it
+  expires; the HTTPS port switches to the new one without a restart.
+- The log shows its SHA-256 fingerprint at start, and **Settings → HTTPS →
+  Show certificate** shows it in the web UI.
+
+Because no public authority signed it, browsers warn the first time.
+Compare the fingerprint the browser shows (click the warning, then the
+certificate details) with the one KairoX shows, then accept it. To avoid the
+warning everywhere, import `self-signed.pem` as a trusted certificate on the
+client machines, or use certificate files from your own or a public CA
+(below). Files you give always take precedence over the automatic
+certificate.
+
+Clients that check certificates, such as scripts using `curl` or Python,
+can trust this one file:
+
+```sh
+curl --cacert self-signed.pem https://historian.example.com:8080/api/v1/version
+```
+
+### Connectors
+
+`[connectors] self_signed_tls = true` (Settings → Connectors → TLS with the
+automatic certificate) encrypts the connector port with the same
+certificate. Give connectors `self-signed.pem` as their CA certificate.
+After an automatic renewal the connector port keeps the old certificate
+until KairoX restarts; the old one stays valid for those last 30 days.
+
+## HTTPS with your own certificate
 
 ```toml
 [http]

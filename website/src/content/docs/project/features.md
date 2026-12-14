@@ -79,7 +79,7 @@ description: Every planned KairoX feature with its phase and current status.
 | 4,096 virtual shards, rendezvous hashing, gRPC forwarding | 3 | <span class="kx-ok">Done</span> |
 | Separate read and write datacenters | 3 | <span class="kx-ok">Done</span> |
 | Cluster and Cassandra topology pages with scaling advice | 3 | <span class="kx-ok">Done</span> |
-| Multi-server and failure tests on real servers | 3 | <span class="kx-ok">Done</span> ([report](../test-report/)) |
+| Multi-server and failure tests on real servers | 3 | <span class="kx-ok">Done</span> ([report](../../benchmarks/cluster-test-report/)) |
 | Optional Kafka / Redpanda tier | 3 | <span class="kx-ok">Done</span> |
 | WAL replication to a peer | 4 | <span class="kx-ok">Done</span> |
 

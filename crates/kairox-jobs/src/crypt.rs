@@ -23,7 +23,7 @@
 //! tells a wrong passphrase apart from a damaged file.
 
 use crate::random_bytes;
-use aes_gcm::aead::{AeadInPlace, KeyInit};
+use aes_gcm::aead::{AeadInOut, KeyInit};
 use aes_gcm::{Aes256Gcm, Nonce, Tag};
 use argon2::Argon2;
 use kairox_core::{Error, Result};
@@ -81,7 +81,7 @@ impl Key {
     fn check_tag(&self) -> Tag {
         let mut empty = [0u8; 0];
         self.cipher
-            .encrypt_in_place_detached(Nonce::from_slice(&self.nonce(u32::MAX, 2)), &[], &mut empty)
+            .encrypt_inout_detached(&Nonce::from(self.nonce(u32::MAX, 2)), &[], (&mut empty[..]).into())
             .expect("empty message encrypts")
     }
 
@@ -171,7 +171,7 @@ impl<W: Write> EncryptWriter<W> {
         let nonce = self.key.nonce(self.counter, last as u8);
         self.key
             .cipher
-            .encrypt_in_place(Nonce::from_slice(&nonce), &self.key.header, &mut self.buf)
+            .encrypt_in_place(&Nonce::from(nonce), &self.key.header, &mut self.buf)
             .map_err(|_| io::Error::other("encryption failed"))?;
         self.inner.write_all(&self.buf)?;
         self.buf.clear();
@@ -236,7 +236,7 @@ impl<R: Read> DecryptReader<R> {
         let nonce = self.key.nonce(self.counter, last as u8);
         self.key
             .cipher
-            .decrypt_in_place(Nonce::from_slice(&nonce), &self.key.header, &mut self.buf)
+            .decrypt_in_place(&Nonce::from(nonce), &self.key.header, &mut self.buf)
             .map_err(|_| damaged())?;
         self.counter = self.counter.checked_add(1).ok_or_else(damaged)?;
         if last {

@@ -1597,6 +1597,26 @@ impl MetaStore for CassandraStore {
         }))
     }
 
+    async fn set_copies(&self, copies: u32) -> Result<Vec<String>> {
+        if !(1..=5).contains(&copies) {
+            return Err(Error::Storage("copies must be 1 to 5".into()));
+        }
+        let c = self.conn().await?;
+        let mut dcs = vec![self.cfg.write_datacenter.clone()];
+        if self.cfg.read_dc() != self.cfg.write_datacenter {
+            dcs.push(self.cfg.read_dc().to_string());
+        }
+        let repl = dcs.iter().map(|d| format!("'{d}': {copies}")).collect::<Vec<_>>().join(", ");
+        let mut changed = vec![];
+        for ks in [&self.cfg.keyspace, &self.cfg.security_keyspace] {
+            let q = format!("ALTER KEYSPACE {ks} WITH replication = {{'class': 'NetworkTopologyStrategy', {repl}}}");
+            c.session.query_unpaged(q, &[]).await.map_err(unavailable)?;
+            changed.push(ks.clone());
+        }
+        tracing::info!(copies, keyspaces = ?changed, "cassandra: number of copies changed");
+        Ok(changed)
+    }
+
     async fn try_lease(&self, name: &str, holder: &str, ttl: Duration) -> Result<bool> {
         use scylla::statement::SerialConsistency;
         use scylla::statement::unprepared::Statement;

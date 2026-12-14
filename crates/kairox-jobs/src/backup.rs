@@ -66,7 +66,7 @@ pub async fn encrypt(plain: &[u8], pass: &str) -> Result<Vec<u8>> {
     let nonce = random_bytes::<NONCE>();
     let key = derive(pass, &salt).await?;
     let ct = Aes256Gcm::new(&key.into())
-        .encrypt(Nonce::from_slice(&nonce), plain)
+        .encrypt(&Nonce::from(nonce), plain)
         .map_err(|_| Error::Storage("encryption failed".into()))?;
     Ok([MAGIC, &salt, &nonce, &ct].concat())
 }
@@ -79,9 +79,10 @@ pub async fn decrypt(file: &[u8], pass: &str) -> std::result::Result<Vec<u8>, Su
     }
     let (salt, rest) = rest.split_at(SALT);
     let (nonce, ct) = rest.split_at(NONCE);
+    let nonce = Nonce::try_from(nonce).map_err(|_| bad())?;
     let key = derive(pass, salt).await?;
     Aes256Gcm::new(&key.into())
-        .decrypt(Nonce::from_slice(nonce), ct)
+        .decrypt(&nonce, ct)
         .map_err(|_| SubmitError::Invalid("wrong passphrase, or the file is damaged".into()))
 }
 

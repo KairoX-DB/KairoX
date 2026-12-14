@@ -1613,6 +1613,346 @@
         }
       }
     },
+    "/api/v1/cluster/add": {
+      "post": {
+        "tags": [
+          "cluster"
+        ],
+        "operationId": "add",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The server has the cluster's settings and restarts into the cluster",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AddResult"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "No key in force, or the server no longer waits with it"
+          },
+          "502": {
+            "description": "The server could not be reached or refused"
+          }
+        }
+      }
+    },
+    "/api/v1/cluster/find": {
+      "post": {
+        "tags": [
+          "cluster"
+        ],
+        "operationId": "find",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FindBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Servers waiting with the key in force",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FindResult"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "No join key in force"
+          }
+        }
+      }
+    },
+    "/api/v1/cluster/join-key": {
+      "get": {
+        "tags": [
+          "cluster"
+        ],
+        "operationId": "get_key",
+        "responses": {
+          "200": {
+            "description": "The join key in force",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JoinKey"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No key in force"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "cluster"
+        ],
+        "operationId": "issue_key",
+        "responses": {
+          "200": {
+            "description": "A new one-time join key; the old one stops working",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JoinKey"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "This server is not in a cluster yet"
+          }
+        }
+      }
+    },
+    "/api/v1/cluster/joining": {
+      "get": {
+        "tags": [
+          "cluster"
+        ],
+        "operationId": "joining",
+        "responses": {
+          "200": {
+            "description": "Whether this server waits to join a cluster",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JoiningView"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "cluster"
+        ],
+        "operationId": "wait",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WaitBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Waiting to be added, with this key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JoiningView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not a join key"
+          },
+          "409": {
+            "description": "Already in a cluster"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "cluster"
+        ],
+        "operationId": "stop_waiting",
+        "responses": {
+          "200": {
+            "description": "No longer waiting",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JoiningView"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/cluster/joining/accept": {
+      "post": {
+        "tags": [
+          "cluster"
+        ],
+        "operationId": "accept",
+        "responses": {
+          "200": {
+            "description": "Settings taken; this server restarts into the cluster"
+          },
+          "403": {
+            "description": "Sealed with another key"
+          },
+          "404": {
+            "description": "Not waiting to join"
+          },
+          "429": {
+            "description": "Too many wrong keys from this address"
+          }
+        }
+      }
+    },
+    "/api/v1/cluster/joining/hello": {
+      "post": {
+        "tags": [
+          "cluster"
+        ],
+        "operationId": "hello",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HelloBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "This server waits to join; with proof it holds the key"
+          },
+          "404": {
+            "description": "Not waiting to join"
+          }
+        }
+      }
+    },
+    "/api/v1/cluster/members/{id}/remove": {
+      "post": {
+        "tags": [
+          "cluster"
+        ],
+        "operationId": "remove_member",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Server name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Removed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemberChange"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "This server, the last one, or not in a cluster"
+          },
+          "502": {
+            "description": "The server could not be told to leave"
+          }
+        }
+      }
+    },
+    "/api/v1/cluster/members/{id}/role": {
+      "post": {
+        "tags": [
+          "cluster"
+        ],
+        "operationId": "change_role",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Server name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RoleBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The server takes the role and restarts",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemberChange"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Not in a cluster, or the server is down"
+          },
+          "502": {
+            "description": "The server could not be told"
+          }
+        }
+      }
+    },
+    "/api/v1/cluster/start": {
+      "post": {
+        "tags": [
+          "cluster"
+        ],
+        "operationId": "start",
+        "responses": {
+          "200": {
+            "description": "Cluster turned on; the server restarts as its first member",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StartResult"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Already in a cluster, or not on Cassandra storage"
+          }
+        }
+      }
+    },
     "/api/v1/cluster/storage": {
       "get": {
         "tags": [
@@ -1629,6 +1969,59 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "/api/v1/cluster/storage/control": {
+      "get": {
+        "tags": [
+          "cluster"
+        ],
+        "operationId": "control",
+        "responses": {
+          "200": {
+            "description": "This server's storage helper and what it sees",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StorageControl"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/cluster/storage/copies": {
+      "post": {
+        "tags": [
+          "cluster"
+        ],
+        "operationId": "set_copies",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CopiesBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Changed; the data is being copied or dropped to match",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CopiesResult"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "More copies than storage servers"
           }
         }
       }
@@ -4749,6 +5142,40 @@
           }
         }
       },
+      "AddBody": {
+        "type": "object",
+        "required": [
+          "address",
+          "role"
+        ],
+        "properties": {
+          "address": {
+            "type": "string",
+            "description": "The candidate's `address` from the search."
+          },
+          "role": {
+            "type": "string",
+            "description": "`all` (Full), `ingest` (Write-only) or `query` (Read-only)."
+          }
+        }
+      },
+      "AddResult": {
+        "type": "object",
+        "required": [
+          "node_id",
+          "storage_joins"
+        ],
+        "properties": {
+          "node_id": {
+            "type": "string",
+            "description": "The new server's name in the cluster."
+          },
+          "storage_joins": {
+            "type": "boolean",
+            "description": "Its own Cassandra joins the storage cluster too."
+          }
+        }
+      },
       "Advice": {
         "type": "object",
         "required": [
@@ -5855,6 +6282,69 @@
           }
         }
       },
+      "Candidate": {
+        "type": "object",
+        "description": "A server waiting to join, as it describes itself.",
+        "required": [
+          "name",
+          "address",
+          "version",
+          "cpus",
+          "memory_total",
+          "disk_total",
+          "disk_used",
+          "waiting_since_ms",
+          "storage"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "address": {
+            "type": "string",
+            "description": "Where its web API answers, `host:port`."
+          },
+          "version": {
+            "type": "string"
+          },
+          "cpus": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "memory_total": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "disk_total": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "disk_used": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "waiting_since_ms": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Waiting since, ms since the epoch."
+          },
+          "storage": {
+            "type": "string",
+            "description": "Its storage backend (`memory` or `cassandra`)."
+          },
+          "cluster_tls": {
+            "type": "boolean",
+            "description": "It has a certificate for the cluster port ([cluster.tls] set), needed to join a cluster that uses mutual TLS."
+          },
+          "storage_helper": {
+            "type": "boolean",
+            "description": "A storage helper runs next to its Cassandra, so that Cassandra can join the storage cluster."
+          }
+        }
+      },
       "CertAuthUpdate": {
         "type": "object",
         "description": "Fields left out stay as they are; `ca_pem: \"\"` removes the CA.",
@@ -6516,6 +7006,31 @@
           }
         }
       },
+      "CopiesBody": {
+        "type": "object",
+        "required": [
+          "copies"
+        ],
+        "properties": {
+          "copies": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Copies of every point: 1, 2 or 3.",
+            "minimum": 0
+          }
+        }
+      },
+      "CopiesResult": {
+        "type": "object",
+        "required": [
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "type": "string"
+          }
+        }
+      },
       "Corrected": {
         "type": "object",
         "required": [
@@ -6715,6 +7230,46 @@
           "parquet"
         ]
       },
+      "FindBody": {
+        "type": "object",
+        "properties": {
+          "address": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Ask this address (`host` or `host:port`) instead of searching the local network."
+          }
+        }
+      },
+      "FindResult": {
+        "type": "object",
+        "required": [
+          "servers",
+          "other_key"
+        ],
+        "properties": {
+          "servers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Candidate"
+            },
+            "description": "Servers waiting with the key in force."
+          },
+          "other_key": {
+            "type": "integer",
+            "description": "Servers that answered but wait with another key (never listed by name).",
+            "minimum": 0
+          },
+          "problem": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What went wrong asking a typed address."
+          }
+        }
+      },
       "Group": {
         "type": "object",
         "required": [
@@ -6815,6 +7370,18 @@
         "properties": {
           "description": {
             "type": "string"
+          }
+        }
+      },
+      "HelloBody": {
+        "type": "object",
+        "required": [
+          "challenge"
+        ],
+        "properties": {
+          "challenge": {
+            "type": "string",
+            "description": "16 random bytes, hex."
           }
         }
       },
@@ -6979,6 +7546,66 @@
           "failed",
           "cancelled"
         ]
+      },
+      "JoinKey": {
+        "type": "object",
+        "description": "The join key in force on this server.",
+        "required": [
+          "key",
+          "expires_ms"
+        ],
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "As `ABCD-EFGH`; type it on the new server."
+          },
+          "expires_ms": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When it stops working, ms since the epoch."
+          }
+        }
+      },
+      "JoiningView": {
+        "type": "object",
+        "description": "This server's joining state.",
+        "required": [
+          "in_cluster",
+          "waiting",
+          "storage",
+          "name"
+        ],
+        "properties": {
+          "in_cluster": {
+            "type": "boolean",
+            "description": "Already in a cluster: nothing to join."
+          },
+          "waiting": {
+            "type": "boolean"
+          },
+          "since_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "joined_as": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Set once a cluster sent its settings; the server then restarts."
+          },
+          "storage": {
+            "type": "string",
+            "description": "Storage backend; a cluster needs Cassandra on the server that adds this one."
+          },
+          "name": {
+            "type": "string",
+            "description": "Data stored here so far, in bytes of the data folder's disk (a hint)."
+          }
+        }
       },
       "KeyList": {
         "type": "object",
@@ -7364,6 +7991,26 @@
           },
           "stats": {
             "$ref": "#/components/schemas/NodeStats"
+          },
+          "clock_offset_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Its clock minus this node's clock, in ms, measured on direct gossip\nexchanges (0 for this node; none until measured)."
+          }
+        }
+      },
+      "MemberChange": {
+        "type": "object",
+        "required": [
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "type": "string",
+            "description": "What happened, in plain words."
           }
         }
       },
@@ -8681,6 +9328,18 @@
           }
         }
       },
+      "RoleBody": {
+        "type": "object",
+        "required": [
+          "role"
+        ],
+        "properties": {
+          "role": {
+            "type": "string",
+            "description": "`all` (Full), `ingest` (Write-only), `query` (Read-only) or `coordinator`."
+          }
+        }
+      },
       "Rollup": {
         "type": "object",
         "required": [
@@ -9677,6 +10336,45 @@
           }
         }
       },
+      "StartResult": {
+        "type": "object",
+        "required": [
+          "node_id",
+          "rpc"
+        ],
+        "properties": {
+          "node_id": {
+            "type": "string"
+          },
+          "rpc": {
+            "type": "string",
+            "description": "Address other servers use to reach this one."
+          }
+        }
+      },
+      "StorageControl": {
+        "type": "object",
+        "required": [
+          "helper",
+          "status"
+        ],
+        "properties": {
+          "helper": {
+            "type": "boolean",
+            "description": "A storage helper runs next to this server's Cassandra."
+          },
+          "status": {
+            "type": "object",
+            "description": "What the helper reports (address, seeds, nodes, data moving, job)."
+          },
+          "problem": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "StorageNode": {
         "type": "object",
         "required": [
@@ -9971,6 +10669,18 @@
         "properties": {
           "version": {
             "type": "string"
+          }
+        }
+      },
+      "WaitBody": {
+        "type": "object",
+        "required": [
+          "key"
+        ],
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "The join key from a server already in the cluster."
           }
         }
       }

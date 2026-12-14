@@ -82,15 +82,21 @@ In review as [pull request 22](https://github.com/KairoX-DB/KairoX/pull/22).
 | Leader election for roll-ups and schedules | Built |
 | `dc_write` / `dc_read` split | Built |
 | Cluster management UI | Built |
+| Add a server from the web UI: one-time join key, network search or typed address, role choice, live catch-up checks | Built, tested on the 3 servers |
+| Sync page: each server's write backlog, storage and clock offset | Built, tested on the 3 servers |
+| New server's own Cassandra joins the storage cluster; choosing the number of copies (Docker install) | Built, tested on the 3 servers |
+| The same storage control on Kubernetes and plain Linux installs | Planned |
+| Remove a server and change its role from the web UI | Built, tested on the 3 servers |
+| Set up a cluster guide with screenshots | Built |
 | Node-to-node mTLS | Built |
 | ISA-95 asset hierarchy | Built |
 | Deadband and swinging-door compression | Built |
 | Optional Kafka / Redpanda tier | Built |
 | Helm chart | Built |
 | Cassandra topology page with scaling advice, and compressing stored data | Built |
-| Multi-server tests: join and leave, failover, rebalancing, leader handoff, gossip with 4 servers on 3 machines | Done, all pass ([report](../test-report/)) |
+| Multi-server tests: join and leave, failover, rebalancing, leader handoff, gossip with 4 servers on 3 machines | Done, all pass ([report](../../benchmarks/cluster-test-report/)) |
 | Failure tests: a server cut off, a server killed, Cassandra down, everything down | Done, no accepted point lost |
-| Gate: 1 billion points per hour (280,000 points/s) with one server down | Done: 504,000,000 points in 30 min, all stored ([report](../test-report/)) |
+| Gate: 1 billion points per hour (280,000 points/s) with one server down | Done: 504,000,000 points in 30 min, all stored ([report](../../benchmarks/cluster-test-report/)) |
 
 "Built" means the feature works and passes its automated tests, including
 tests with several nodes in one process. The phase is done only after the
@@ -115,6 +121,7 @@ run side by side.
 | Client-certificate login | B Security | <span class="kx-ok">Built</span> |
 | Query and ingest limits per user and per API key | B Security | <span class="kx-ok">Built</span> |
 | TLS and SASL for the Kafka tier | B Security | <span class="kx-ok">Built</span> |
+| Automatic self-signed HTTPS certificate: one switch in Settings, renewed by KairoX, fingerprint shown in the UI | B Security | <span class="kx-ok">Built</span> |
 | Electronic signatures (21 CFR Part 11 / EU GMP Annex 11) | C Compliance | <span class="kx-ok">Built</span> |
 | Validation package: test evidence and requirement traceability | C Compliance | <span class="kx-ok">Built</span> |
 | IEC 62443 SL2 readiness review: threat model, fuzzing, CodeQL findings fixed | C Compliance | <span class="kx-ok">Built</span> (CodeQL review open) |

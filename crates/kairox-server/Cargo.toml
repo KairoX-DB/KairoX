@@ -21,13 +21,14 @@ kairox-auth.workspace = true
 kairox-jobs.workspace = true
 kairox-kafka.workspace = true
 kairox-cluster.workspace = true
+kairox-helper.workspace = true
 kairox-storage.workspace = true
 kairox-storage-cassandra.workspace = true
 kairox-wal.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
-toml = "0.9"
+toml = "1.2"
 tracing.workspace = true
 tracing-subscriber.workspace = true
 

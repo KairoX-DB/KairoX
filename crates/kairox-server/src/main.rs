@@ -191,6 +191,80 @@ fn http_tls_config(files: &TlsFiles, security: &Security) -> Result<Arc<kairox_a
     kairox_api::tls::server_config_with_clients(&files.cert_file, &files.key_file, HTTP_ALPN, &cas)
 }
 
+/// Where the HTTPS certificate comes from.
+#[derive(Clone)]
+enum CertSource {
+    /// The admin's PEM files.
+    Files(TlsFiles),
+    /// The certificate KairoX makes itself in `dir`, for `names`.
+    Auto { dir: PathBuf, names: Vec<String> },
+}
+
+impl CertSource {
+    /// The files to load now, making or renewing the automatic certificate
+    /// first. The flag is true when a new automatic certificate was made.
+    fn files(&self) -> Result<(TlsFiles, bool), String> {
+        match self {
+            CertSource::Files(f) => Ok((f.clone(), false)),
+            CertSource::Auto { dir, names } => {
+                let c = kairox_api::tls::self_signed::ensure(dir, names)?;
+                if c.created {
+                    tracing::info!(
+                        fingerprint = %c.fingerprint,
+                        valid_until = %c.valid_until,
+                        names = %c.names.join(", "),
+                        cert_file = %c.cert_file.display(),
+                        "made a new self-signed certificate"
+                    );
+                }
+                Ok((TlsFiles { cert_file: c.cert_file, key_file: c.key_file }, c.created))
+            }
+        }
+    }
+}
+
+/// Folder of the automatic certificate.
+fn auto_cert_dir(cfg: &Config) -> PathBuf {
+    cfg.node.data_dir.join("tls")
+}
+
+/// Names for the automatic certificate: this machine's, the listen
+/// addresses when they are specific, and the admin's extra names.
+fn auto_cert_names(cfg: &Config) -> Vec<String> {
+    let mut extra = cfg.http.tls_names.clone();
+    for addr in [Some(&cfg.http.listen), cfg.http.admin_listen.as_ref()].into_iter().flatten() {
+        if let Ok(a) = addr.parse::<std::net::SocketAddr>()
+            && !a.ip().is_unspecified()
+        {
+            extra.push(a.ip().to_string());
+        }
+    }
+    kairox_api::tls::self_signed::default_names(&extra)
+}
+
+/// Certificate source for one listener: its own files, else the automatic
+/// certificate when turned on, else none (plain text).
+fn cert_source(files: Option<&TlsFiles>, auto: bool, cfg: &Config) -> Option<CertSource> {
+    match files {
+        Some(f) => {
+            if auto {
+                tracing::info!("certificate files are set; the automatic certificate is not used");
+            }
+            Some(CertSource::Files(f.clone()))
+        }
+        None if auto => Some(CertSource::Auto { dir: auto_cert_dir(cfg), names: auto_cert_names(cfg) }),
+        None => None,
+    }
+}
+
+/// Log what clients will see, so admins can compare fingerprints.
+fn log_certificate(what: &str, files: &TlsFiles) {
+    match kairox_api::tls::self_signed::file_fingerprint(&files.cert_file) {
+        Ok(fp) => tracing::info!(cert_file = %files.cert_file.display(), fingerprint = %fp, "{what} certificate"),
+        Err(e) => tracing::warn!("{what} certificate: {e}"),
+    }
+}
+
 const HTTP_ALPN: &[&[u8]] = &[b"h2", b"http/1.1"];
 
 #[tokio::main]
@@ -199,6 +273,9 @@ async fn main() -> ExitCode {
         .with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
         .init();
 
+    if std::env::args().nth(1).as_deref() == Some("helper") {
+        return run_helper().await;
+    }
     let mut args = std::env::args().skip(1);
     let mut config_path: Option<PathBuf> = None;
     let mut unlock_user: Option<String> = None;
@@ -219,6 +296,7 @@ async fn main() -> ExitCode {
             "--help" | "-h" => {
                 println!("usage: kairox [--config <path>]  (default {})", config::DEFAULT_CONFIG_PATH);
                 println!("       kairox unlock <user name> [--config <path>]  end an account lockout (also 'admin')");
+                println!("       kairox helper   (the storage helper; runs next to Cassandra, see kairox-helper)");
                 return ExitCode::SUCCESS;
             }
             other => {
@@ -350,9 +428,15 @@ async fn main() -> ExitCode {
         jobs.set_snapshots(c.clone());
     }
 
-    let http_tls = match cfg.http.tls.as_ref().map(|f| http_tls_config(f, &security)).transpose() {
-        Ok(t) => t,
-        Err(e) => {
+    let http_source = cert_source(cfg.http.tls.as_ref(), cfg.http.self_signed_tls, &cfg);
+    let http_tls = match http_source.as_ref().map(|s| {
+        let (files, _) = s.files()?;
+        log_certificate("https", &files);
+        http_tls_config(&files, &security)
+    }) {
+        None => None,
+        Some(Ok(t)) => Some(t),
+        Some(Err(e)) => {
             tracing::error!("http tls: {e}");
             return ExitCode::FAILURE;
         }
@@ -435,7 +519,7 @@ async fn main() -> ExitCode {
     if cfg.jobs.run_rollups && coordinates {
         kairox_api::rollups::spawn_scheduler(rollup_store, leader.clone());
     }
-    wire_live_settings(&api, &settings);
+    wire_live_settings(&api, &settings, auto_cert_dir(&cfg));
     wire_security_settings(&security, &settings, &cfg.security);
     api.set_settings(Arc::new(settings));
     kairox_api::stats::spawn_sampler(api.clone(), cfg.node.data_dir.clone());
@@ -466,11 +550,11 @@ async fn main() -> ExitCode {
     }
 
     let rustls = http_tls.map(axum_server::tls_rustls::RustlsConfig::from_config);
-    if let Some(r) = &rustls {
-        spawn_cert_reload(cfg.http.tls.clone(), r.clone(), security.clone());
-        spawn_client_ca_watch(cfg.http.tls.clone(), r.clone(), security.clone());
+    if let (Some(r), Some(src)) = (&rustls, http_source.clone()) {
+        spawn_cert_reload(src.clone(), r.clone(), security.clone());
+        spawn_client_ca_watch(src, r.clone(), security.clone());
     } else if security.cert_auth().active() {
-        tracing::warn!("client-certificate login is on but [http] tls is not set: certificates need HTTPS");
+        tracing::warn!("client-certificate login is on but HTTPS is off: certificates need HTTPS");
     }
     let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
     let mut servers = tokio::task::JoinSet::new();
@@ -488,9 +572,19 @@ async fn main() -> ExitCode {
     }
     if cfg.connectors.enabled {
         let c = &cfg.connectors;
-        let tls = match &c.tls {
+        let files = match cert_source(c.tls.as_ref(), c.self_signed_tls, &cfg).map(|s| s.files()).transpose() {
+            Ok(f) => f.map(|(f, _)| f),
+            Err(e) => {
+                tracing::error!("connectors tls: {e}");
+                return ExitCode::FAILURE;
+            }
+        };
+        let tls = match &files {
             Some(f) => match (std::fs::read(&f.cert_file), std::fs::read(&f.key_file)) {
-                (Ok(cert), Ok(key)) => Some((cert, key)),
+                (Ok(cert), Ok(key)) => {
+                    log_certificate("connector", f);
+                    Some((cert, key))
+                }
                 (Err(e), _) | (_, Err(e)) => {
                     tracing::error!("connectors tls: {e}");
                     return ExitCode::FAILURE;
@@ -540,8 +634,13 @@ async fn main() -> ExitCode {
         c.start();
     }
     tracing::info!(data_dir = %cfg.node.data_dir.display(), "ready");
+    let restart = api.clone();
     tokio::spawn(async move {
-        shutdown_signal().await;
+        tokio::select! {
+            _ = shutdown_signal() => {}
+            // Joined a cluster from the web UI: start again with the new settings.
+            _ = restart.restart_wanted() => tracing::info!("restarting with the new settings"),
+        }
         // Leave first, so the others move this node's shards at once.
         if let Some(c) = &cluster {
             c.leave().await;
@@ -566,6 +665,9 @@ async fn main() -> ExitCode {
             Ok(()) => tracing::info!(secs = t0.elapsed().as_secs_f32(), "write-ahead log drained"),
             Err(e) => tracing::warn!("write-ahead log not fully drained, kept for the next start: {e}"),
         }
+    }
+    if ok && api.restart_requested() {
+        restart_process();
     }
     if ok { ExitCode::SUCCESS } else { ExitCode::FAILURE }
 }
@@ -640,6 +742,22 @@ async fn unlock_cli(cfg: &Config, user: &str) -> ExitCode {
     ExitCode::SUCCESS
 }
 
+/// Start this program again in this process, with the same arguments, so a
+/// supervisor (systemd, Docker, a script) sees the same process. Only
+/// returns when that fails; the caller then exits and the supervisor restarts it.
+fn restart_process() {
+    let Ok(exe) = std::env::current_exe() else { return };
+    let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        let e = std::process::Command::new(&exe).args(&args).exec();
+        tracing::error!("restart failed: {e}; exiting so the service manager starts KairoX again");
+    }
+    #[cfg(not(unix))]
+    let _ = (exe, args);
+}
+
 /// Put the Kafka tier in front of the store (ADR 0015). Consumers write into
 /// the backend directly: the topic, not the local WAL, is their buffer, and
 /// an offset is committed only once the backend has the points.
@@ -659,7 +777,11 @@ fn with_kafka(cfg: &Config, store: kairox_api::AppState, backend: kairox_api::Ap
 }
 
 /// Settings the Settings page may change without a restart.
-fn wire_live_settings(api: &Arc<kairox_api::Api>, settings: &kairox_api::settings::SettingsService) {
+fn wire_live_settings(api: &Arc<kairox_api::Api>, settings: &kairox_api::settings::SettingsService, cert_dir: PathBuf) {
+    settings.on_action(config::SHOW_CERTIFICATE, move |tree| {
+        let cert_dir = cert_dir.clone();
+        async move { show_certificate(&tree, &cert_dir) }
+    });
     let secs = |v: &serde_json::Value| v.as_u64().map(Duration::from_secs).ok_or_else(|| "not a number".to_string());
     let a = api.clone();
     settings.on_change("http.query_queue_timeout_secs", move |v| {
@@ -857,12 +979,7 @@ async fn serve_https(
 
 /// Apply a changed client-certificate CA or mode (made on the Security page
 /// of any node) to the HTTPS listener within seconds.
-fn spawn_client_ca_watch(
-    files: Option<TlsFiles>,
-    rustls: axum_server::tls_rustls::RustlsConfig,
-    security: Arc<Security>,
-) {
-    let Some(files) = files else { return };
+fn spawn_client_ca_watch(source: CertSource, rustls: axum_server::tls_rustls::RustlsConfig, security: Arc<Security>) {
     tokio::spawn(async move {
         let key = |s: &Security| {
             let c = s.cert_auth();
@@ -876,7 +993,7 @@ fn spawn_client_ca_watch(
             if now == last {
                 continue;
             }
-            match http_tls_config(&files, &security) {
+            match source.files().and_then(|(files, _)| http_tls_config(&files, &security)) {
                 Ok(c) => {
                     rustls.reload_from_config(c);
                     tracing::info!(client_certificates = now.0, "https: client certificate settings applied");
@@ -891,24 +1008,82 @@ fn spawn_client_ca_watch(
     });
 }
 
-/// Reload the HTTPS certificate on SIGHUP (after renewal).
-fn spawn_cert_reload(files: Option<TlsFiles>, rustls: axum_server::tls_rustls::RustlsConfig, security: Arc<Security>) {
-    #[cfg(unix)]
-    tokio::spawn(async move {
-        let Some(files) = files else { return };
-        let Ok(mut hup) = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::hangup()) else { return };
-        while hup.recv().await.is_some() {
-            match http_tls_config(&files, &security) {
-                Ok(c) => {
-                    rustls.reload_from_config(c);
-                    tracing::info!("https certificate reloaded");
+/// What the Show certificate button reports, for the settings as edited.
+fn show_certificate(tree: &serde_json::Value, cert_dir: &std::path::Path) -> serde_json::Value {
+    use kairox_api::tls::self_signed;
+    use kairox_core::settings::get_path;
+    use serde_json::json;
+    if let Some(f) = get_path(tree, "http.tls.cert_file").and_then(|v| v.as_str()) {
+        return match self_signed::file_fingerprint(std::path::Path::new(f)) {
+            Ok(fp) => {
+                json!({"ok": true, "title": "Your certificate", "message": format!("{f}, SHA-256 fingerprint {fp}"), "fingerprint": fp})
+            }
+            Err(e) => json!({"ok": false, "title": "Cannot read the certificate", "message": e}),
+        };
+    }
+    let auto = get_path(tree, "http.self_signed_tls").and_then(|v| v.as_bool()).unwrap_or(false);
+    match self_signed::describe(cert_dir) {
+        Some(c) => json!({
+            "ok": true,
+            "title": if auto { "Automatic certificate" } else { "Automatic certificate (turned off)" },
+            "message": format!(
+                "SHA-256 fingerprint {}. Valid until {} for {}. File: {}",
+                c.fingerprint, c.valid_until, c.names.join(", "), c.cert_file.display()
+            ),
+            "fingerprint": c.fingerprint,
+            "valid_until": c.valid_until,
+            "names": c.names,
+        }),
+        None if auto => {
+            json!({"ok": true, "title": "Automatic certificate", "message": "Made when KairoX restarts with this setting saved."})
+        }
+        None => {
+            json!({"ok": false, "title": "HTTPS is off", "message": "Turn on the automatic certificate or give certificate files."})
+        }
+    }
+}
+
+/// Reload the HTTPS certificate on SIGHUP (after renewal). The automatic
+/// certificate is also checked daily and renewed before it expires.
+fn spawn_cert_reload(source: CertSource, rustls: axum_server::tls_rustls::RustlsConfig, security: Arc<Security>) {
+    let reload = move |rustls: &axum_server::tls_rustls::RustlsConfig, always: bool| match source.files() {
+        Ok((files, created)) if always || created => match http_tls_config(&files, &security) {
+            Ok(c) => {
+                rustls.reload_from_config(c);
+                tracing::info!("https certificate reloaded");
+                if created {
+                    tracing::warn!("restart KairoX for the connector port to use the new certificate too");
                 }
-                Err(e) => tracing::error!("https certificate reload failed, keeping the old one: {e}"),
+            }
+            Err(e) => tracing::error!("https certificate reload failed, keeping the old one: {e}"),
+        },
+        Ok(_) => {}
+        Err(e) => tracing::error!("https certificate renewal failed, keeping the old one: {e}"),
+    };
+    tokio::spawn(async move {
+        #[cfg(unix)]
+        let mut hup = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::hangup()).ok();
+        let mut daily = tokio::time::interval(Duration::from_secs(24 * 3600));
+        daily.tick().await;
+        loop {
+            #[cfg(unix)]
+            let hangup = async {
+                match hup.as_mut() {
+                    Some(h) => h.recv().await,
+                    None => std::future::pending().await,
+                }
+            };
+            #[cfg(not(unix))]
+            let hangup = std::future::pending::<Option<()>>();
+            tokio::select! {
+                r = hangup => {
+                    if r.is_none() { return }
+                    reload(&rustls, true);
+                }
+                _ = daily.tick() => reload(&rustls, false),
             }
         }
     });
-    #[cfg(not(unix))]
-    let _ = (files, rustls, security);
 }
 
 /// SIGTERM (systemd, Docker, Kubernetes) or Ctrl-C.
@@ -932,4 +1107,28 @@ async fn shutdown_signal() {
         _ = term => {},
     }
     tracing::info!("shutting down");
+}
+
+/// `kairox helper`: the storage helper (Docker backend), configured by
+/// environment variables.
+async fn run_helper() -> ExitCode {
+    let env = |k: &str, d: &str| std::env::var(k).unwrap_or_else(|_| d.to_string());
+    let docker = kairox_helper::docker::Docker {
+        socket: env("KAIROX_HELPER_DOCKER_SOCKET", "/var/run/docker.sock").into(),
+        project: env("KAIROX_HELPER_PROJECT", "kairox"),
+        service: env("KAIROX_HELPER_SERVICE", "cassandra"),
+    };
+    let h = kairox_helper::Helper::new(
+        docker,
+        env("KAIROX_HELPER_CASSANDRA_CONF", "/cassandra/conf").into(),
+        env("KAIROX_HELPER_CASSANDRA_DATA", "/cassandra/data").into(),
+    );
+    let socket = PathBuf::from(env("KAIROX_HELPER_SOCKET", kairox_helper::DEFAULT_SOCKET));
+    match kairox_helper::serve(h, &socket).await {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            tracing::error!("storage helper: {e}");
+            ExitCode::FAILURE
+        }
+    }
 }
