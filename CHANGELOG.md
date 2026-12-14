@@ -8,6 +8,10 @@ All notable changes to KairoX are recorded here. The format follows
 
 ### Fixed
 
+- The data folder is created with mode 0750 (no access for others, as the
+  IQ check requires) by the release bundle installer, the Docker image and
+  the systemd unit; the installer fixes it on upgrade, and KairoX removes
+  access for others from its data folder on every start.
 - A fresh install can restore a database snapshot taken elsewhere: upload
   the `.kxsnap` file on Jobs > Database snapshots
   (`POST /api/v1/jobs/snapshots/upload`); it is checked completely before it

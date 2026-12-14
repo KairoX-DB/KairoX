@@ -21,8 +21,10 @@ Environment=RUST_LOG=info
 
 # Directories (created and owned by systemd)
 StateDirectory=kairox
+StateDirectoryMode=0750
 ConfigurationDirectory=kairox
 LogsDirectory=kairox
+LogsDirectoryMode=0750
 
 # Hardening (IEC 62443 / NERC CIP: least privilege)
 NoNewPrivileges=yes

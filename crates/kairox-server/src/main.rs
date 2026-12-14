@@ -328,6 +328,7 @@ async fn main() -> ExitCode {
         }
     }
     kairox_api::tls::install_default_provider();
+    restrict_data_dir(&cfg.node.data_dir);
 
     let mut secrets: Arc<dyn SecretStore> = Arc::new(FileStore::new(cfg.node.data_dir.join("security.json")));
     let mut job_records: Arc<dyn SecretStore> = Arc::new(FileStore::new(cfg.node.data_dir.join("jobs.json")));
@@ -837,6 +838,37 @@ fn wire_live_settings(api: &Arc<kairox_api::Api>, settings: &kairox_api::setting
 
 /// Password policy, sign-in limits and electronic signatures: applied now
 /// and whenever they change on the Settings page.
+/// The data folder holds the security records, the write-ahead log and job
+/// files: create it with no access for others (mode 0750), and take that
+/// access away from a folder an older installer created 0755 (IQ check
+/// iq:data-dir).
+fn restrict_data_dir(dir: &std::path::Path) {
+    if let Err(e) = std::fs::create_dir_all(dir) {
+        tracing::warn!(data_dir = %dir.display(), "cannot create the data folder: {e}");
+        return;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let Ok(meta) = std::fs::metadata(dir) else { return };
+        let mode = meta.permissions().mode() & 0o7777;
+        if mode & 0o007 != 0 {
+            match std::fs::set_permissions(dir, std::fs::Permissions::from_mode(mode & !0o007)) {
+                Ok(()) => tracing::info!(
+                    data_dir = %dir.display(),
+                    "data folder access for others removed (mode {:o} -> {:o})",
+                    mode,
+                    mode & !0o007
+                ),
+                Err(e) => tracing::warn!(
+                    data_dir = %dir.display(),
+                    "the data folder is open to others (mode {mode:o}) and cannot be changed: {e}"
+                ),
+            }
+        }
+    }
+}
+
 /// Keep the security policy settings cluster-wide in the shared security
 /// store: apply what is saved there now, copy this server's own values
 /// there on the first start after an upgrade, and apply changes made on
@@ -1156,5 +1188,29 @@ async fn run_helper() -> ExitCode {
             tracing::error!("storage helper: {e}");
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// Field report: the release bundle made the data folder 0755 and
+    /// IQ requires no access for others. KairoX closes it on start.
+    #[cfg(unix)]
+    #[test]
+    fn data_dir_is_closed_to_others() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let mode = |p: &std::path::Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        let old = tmp.path().join("old");
+        std::fs::create_dir(&old).unwrap();
+        std::fs::set_permissions(&old, std::fs::Permissions::from_mode(0o755)).unwrap();
+        super::restrict_data_dir(&old);
+        assert_eq!(mode(&old), 0o750, "an existing 0755 folder is fixed");
+        let new = tmp.path().join("new/data");
+        super::restrict_data_dir(&new);
+        assert_eq!(mode(&new) & 0o007, 0, "a new folder is closed to others");
+        std::fs::set_permissions(&old, std::fs::Permissions::from_mode(0o700)).unwrap();
+        super::restrict_data_dir(&old);
+        assert_eq!(mode(&old), 0o700, "a stricter mode is kept");
     }
 }

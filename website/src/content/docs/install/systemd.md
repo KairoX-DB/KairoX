@@ -25,6 +25,7 @@ Restart=on-failure
 TimeoutStopSec=60s                     # time to flush the WAL on stop
 LimitNOFILE=1048576
 StateDirectory=kairox                  # /var/lib/kairox
+StateDirectoryMode=0750                # no access for others
 ConfigurationDirectory=kairox          # /etc/kairox
 ```
 
@@ -32,7 +33,9 @@ It is hardened for least privilege (IEC 62443 and NERC CIP style):
 `NoNewPrivileges`, `ProtectSystem=strict`, `ProtectHome`, `PrivateTmp`,
 `PrivateDevices`, kernel and cgroup protection, a native-only syscall
 architecture, `MemoryDenyWriteExecute`, an empty capability set, and write
-access only to `/var/lib/kairox`.
+access only to `/var/lib/kairox`. The data folder is mode 0750; KairoX also
+removes access for others from it on every start, so a folder created 0755
+by an older setup passes the IQ check after an upgrade.
 
 ## Everyday commands
 
