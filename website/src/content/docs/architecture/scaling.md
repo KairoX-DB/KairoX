@@ -4,8 +4,9 @@ description: How KairoX scales from one node to a cluster handling a billion poi
 ---
 
 KairoX is sized for **1 billion points per hour** (about 280,000 points per
-second) with 10x headroom by adding nodes. This page describes the design; [Run a cluster](../../install/cluster/)
-shows how to set one up.
+second) with 10x headroom by adding nodes. This page describes the design. [Set up a cluster](../cluster-setup/)
+walks through building one from the web UI, step by step with screenshots,
+and [Run a cluster](../../install/cluster/) covers the config-file setup.
 
 ## Topologies
 

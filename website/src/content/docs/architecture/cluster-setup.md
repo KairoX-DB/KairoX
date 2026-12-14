@@ -12,7 +12,7 @@ nothing to type on the command line.
 ## Before you start
 
 - Install KairoX on every server with the install bundle (see
-  [One-step install](/install/one-step/)). Each server gets its own KairoX and its own
+  [One-step install](../../install/one-step/)). Each server gets its own KairoX and its own
   Cassandra.
 - The servers must reach each other. KairoX uses TCP ports 8080 (web UI
   and API) and 8091 (cluster), and UDP 8093 to find waiting servers on the

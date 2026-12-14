@@ -11,6 +11,8 @@ export default defineConfig({
   site,
   base,
   trailingSlash: 'ignore',
+  // Old URL of the cluster how-to, before it moved under Architecture and scaling.
+  redirects: { '/guides/cluster': `${base}/architecture/cluster-setup/` },
   integrations: [
     starlight({
       title: 'KairoX',
@@ -70,7 +72,6 @@ export default defineConfig({
             { label: 'Historian features', slug: 'guides/historian' },
             { label: 'ISA-95 asset hierarchy', slug: 'guides/assets' },
             { label: 'Compression', slug: 'guides/compression' },
-            { label: 'Set up a cluster', slug: 'guides/cluster' },
           ],
         },
         {
@@ -122,6 +123,7 @@ export default defineConfig({
             { label: 'Storage', slug: 'architecture/storage' },
             { label: 'Scaling and clusters', slug: 'architecture/scaling' },
             { label: 'Run a cluster', slug: 'install/cluster' },
+            { label: 'Set up a cluster (web UI)', slug: 'architecture/cluster-setup' },
             { label: 'Scale to N nodes', slug: 'install/scale' },
             { label: 'Kafka tier', slug: 'architecture/kafka' },
             { label: 'Design decisions', slug: 'architecture/decisions' },
