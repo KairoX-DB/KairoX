@@ -10,6 +10,7 @@
 //!   the normal write path. A dry run only validates.
 //! - [`backup`]: the security records and the config file in one
 //!   passphrase-encrypted file; [`backup::restore`] reads it back.
+//! - [`pack`]: pack closed hours of stored points into compressed blocks.
 //!
 //! Exports can be encrypted with a passphrase ([`crypt`]); imports detect
 //! encrypted files and decrypt them.
@@ -30,6 +31,7 @@ pub mod crypt;
 pub mod export;
 pub mod import;
 pub mod kairosdb;
+pub mod pack;
 pub mod schedule;
 pub mod storage;
 
@@ -88,6 +90,8 @@ pub enum JobSpec {
     ConfigBackup(backup::BackupSpec),
     /// Apply a compression rule to stored data.
     Compress(compress::CompressSpec),
+    /// Pack closed hours into compressed blocks (Cassandra).
+    PackBlocks(pack::PackSpec),
 }
 
 impl JobSpec {
@@ -97,7 +101,7 @@ impl JobSpec {
             JobSpec::ConfigBackup(_) => true,
             JobSpec::Export(e) => e.encrypted,
             JobSpec::Import(i) => i.encrypted,
-            JobSpec::ImportKairosdb(_) | JobSpec::Compress(_) => false,
+            JobSpec::ImportKairosdb(_) | JobSpec::Compress(_) | JobSpec::PackBlocks(_) => false,
         }
     }
 
@@ -108,6 +112,7 @@ impl JobSpec {
             JobSpec::ImportKairosdb(_) => "import_kairosdb",
             JobSpec::ConfigBackup(_) => "config_backup",
             JobSpec::Compress(_) => "compress",
+            JobSpec::PackBlocks(_) => "pack_blocks",
         }
     }
 }
@@ -343,6 +348,8 @@ pub(crate) struct Inner {
     slots: Semaphore,
     /// Reads KairosDB keyspaces; set when the backend is Cassandra.
     kairosdb: std::sync::OnceLock<Arc<dyn kairosdb::KairosDbConnect>>,
+    /// Packs points into compressed blocks; set when the backend is Cassandra.
+    packer: std::sync::OnceLock<Arc<dyn kairox_storage::BlockPacking>>,
     /// In a cluster: true while this node is the leader that runs schedules.
     leader: std::sync::OnceLock<Box<dyn Fn() -> bool + Send + Sync>>,
 }
@@ -408,6 +415,7 @@ impl Jobs {
                 remote,
                 schedules: Mutex::default(),
                 kairosdb: Default::default(),
+                packer: Default::default(),
                 leader: Default::default(),
             }),
         };
@@ -486,6 +494,11 @@ impl Jobs {
         let _ = self.inner.kairosdb.set(c);
     }
 
+    /// Enable `pack_blocks` jobs.
+    pub fn set_packer(&self, p: Arc<dyn kairox_storage::BlockPacking>) {
+        let _ = self.inner.packer.set(p);
+    }
+
     pub fn config(&self) -> &JobsConfig {
         &self.inner.cfg
     }
@@ -536,6 +549,12 @@ impl Jobs {
                 }
             }
             JobSpec::Compress(c) => c.validate().map_err(SubmitError::Invalid)?,
+            JobSpec::PackBlocks(p) => {
+                p.validate().map_err(SubmitError::Invalid)?;
+                if self.inner.packer.get().is_none() {
+                    return Err(SubmitError::Invalid(pack::not_available().to_string()));
+                }
+            }
             JobSpec::ConfigBackup(b) => {
                 backup::check_passphrase(&b.passphrase).map_err(SubmitError::Invalid)?;
                 secret = Some(std::mem::take(&mut b.passphrase));
@@ -733,6 +752,10 @@ impl Jobs {
                     None => Err(kairosdb::not_available()),
                 },
                 JobSpec::Compress(s) => compress::run(&ctx, s).await,
+                JobSpec::PackBlocks(s) => match inner.packer.get() {
+                    Some(p) => pack::run(&ctx, s, p.as_ref()).await,
+                    None => Err(pack::not_available()),
+                },
                 JobSpec::ConfigBackup(_) => match secret {
                     Some(p) => backup::run(&ctx, &p).await,
                     None => Err(Error::Storage("the passphrase is gone; start the backup again".into())),

@@ -44,6 +44,10 @@ export function describeJob(j: Job): string {
     }
     case 'config_backup':
       return 'Configuration and security backup'
+    case 'pack_blocks': {
+      const m = (s.metrics as string[] | undefined) ?? []
+      return `${s.dry_run ? 'Measure' : 'Compress'} stored history${m.length ? ` of ${m.join(', ')}` : ''}`
+    }
     default:
       return String(s.type)
   }

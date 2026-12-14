@@ -226,6 +226,56 @@ pub struct Metric {
     pub value: f64,
 }
 
+/// What packing one storage partition into compressed blocks did (or, in a
+/// dry run, would do).
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PackStats {
+    /// Closed windows written as blocks.
+    pub windows: u64,
+    /// Point rows moved into blocks.
+    pub points: u64,
+    /// Point rows that stay rows: booleans, text, mixed kinds, too many.
+    pub kept_rows: u64,
+    /// Windows skipped because a delete changed them meanwhile (packed on a later run).
+    pub skipped: u64,
+    /// Bytes of the rows packed (timestamp and encoded value, without
+    /// Cassandra's own per-row overhead).
+    pub row_bytes: u64,
+    /// Bytes of the blocks written for them.
+    pub block_bytes: u64,
+}
+
+impl PackStats {
+    pub fn add(&mut self, o: &PackStats) {
+        self.windows += o.windows;
+        self.points += o.points;
+        self.kept_rows += o.kept_rows;
+        self.skipped += o.skipped;
+        self.row_bytes += o.row_bytes;
+        self.block_bytes += o.block_bytes;
+    }
+}
+
+/// Packing closed time windows of stored points into compressed blocks
+/// (Cassandra, ADR 0019). Reads see the same points before and after.
+#[async_trait]
+pub trait BlockPacking: Send + Sync {
+    /// Start times of the storage partitions of the series that may hold
+    /// points before `before`.
+    async fn pack_parts(&self, metric: &str, tags: &Tags, before: Timestamp) -> Result<Vec<Timestamp>>;
+
+    /// Pack the windows of partition `part` that end before `before`.
+    /// `dry_run` counts without writing.
+    async fn pack_part(
+        &self,
+        metric: &str,
+        tags: &Tags,
+        part: Timestamp,
+        before: Timestamp,
+        dry_run: bool,
+    ) -> Result<PackStats>;
+}
+
 /// Everything a KairoX node needs from a backend.
 pub trait Storage: SeriesIndex + PointStore + MetaStore {}
 impl<T: SeriesIndex + PointStore + MetaStore> Storage for T {}

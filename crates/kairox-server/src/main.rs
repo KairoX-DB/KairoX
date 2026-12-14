@@ -234,6 +234,8 @@ async fn main() -> ExitCode {
     let backend: kairox_api::AppState;
     // The write-ahead log, drained into Cassandra on a clean stop.
     let mut wal_store = None;
+    // The Cassandra store itself, for jobs that work below the WAL.
+    let mut cassandra_store: Option<Arc<CassandraStore>> = None;
     let store: kairox_api::AppState = match cfg.storage.backend {
         Backend::Memory => match MemoryStore::open(&cfg.node.data_dir) {
             Ok(s) => {
@@ -259,6 +261,7 @@ async fn main() -> ExitCode {
             }
             let cassandra = Arc::new(CassandraStore::new(ccfg));
             backend = cassandra.clone();
+            cassandra_store = Some(cassandra.clone());
             secrets = Arc::new(CassandraSecrets(cassandra.clone()));
             job_records = Arc::new(CassandraJobs(cassandra.clone()));
             let ttl = cfg.security.audit_retention_days.saturating_mul(86_400).min(i32::MAX as u64) as i32;
@@ -316,6 +319,9 @@ async fn main() -> ExitCode {
     };
     if let (Backend::Cassandra, Some(c)) = (cfg.storage.backend, cfg.storage.cassandra.clone()) {
         jobs.set_kairosdb(Arc::new(KairosDbOnCassandra(c)));
+    }
+    if let Some(c) = &cassandra_store {
+        jobs.set_packer(c.clone());
     }
 
     let http_tls = match cfg.http.tls.as_ref().map(|f| tls_config(f, HTTP_ALPN)).transpose() {

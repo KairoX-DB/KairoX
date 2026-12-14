@@ -2,6 +2,7 @@ import {
   IconDatabaseExport,
   IconDatabaseImport,
   IconDownload,
+  IconFileZip,
   IconCalendarRepeat,
   IconPlayerPlay,
   IconPlayerStop,
@@ -40,6 +41,15 @@ function Summary({ job }: { job: Job }) {
   return (
     <div className="small text-secondary">
       {s.dry_run === true && <span>Dry run: nothing was written. </span>}
+      {s.ratio !== undefined && s.row_bytes !== undefined && (
+        <span>
+          {Number(s.points).toLocaleString()} points in {Number(s.hours).toLocaleString()} hours:{' '}
+          {bytes(Number(s.row_bytes))} as rows, {bytes(Number(s.block_bytes))} as blocks
+          {s.ratio !== null && ` (${Number(s.ratio).toFixed(1)}× smaller)`}.{' '}
+          {Number(s.kept_rows) > 0 && `${Number(s.kept_rows).toLocaleString()} text or boolean points stay rows. `}
+          {Number(s.skipped_hours) > 0 && `${Number(s.skipped_hours)} hours changed meanwhile and wait for the next run. `}
+        </span>
+      )}
       {Number(s.rejected) > 0 && <span className="text-warning">{Number(s.rejected)} invalid records skipped. </span>}
       {Number(s.skipped_rows) > 0 && (
         <span className="text-warning">
@@ -619,6 +629,73 @@ function Backup() {
   )
 }
 
+function PackBlocks() {
+  const invalidate = useInvalidate()
+  const navigate = useNavigate()
+  const [metrics, setMetrics] = useState('')
+  const [age, setAge] = useState(24)
+  const [dryRun, setDryRun] = useState(true)
+  const start_ = useMutation({
+    mutationFn: () =>
+      api.startJob({ type: 'pack_blocks', metrics: parseMetrics(metrics), min_age_hours: age, dry_run: dryRun }),
+    onSuccess: () => {
+      invalidate()
+      navigate('/jobs')
+    },
+  })
+  return (
+    <Card className="mb-3">
+      <Card.Header>
+        <Card.Title>
+          <IconFileZip size={18} className="me-1" />
+          Compress stored history
+        </Card.Title>
+      </Card.Header>
+      <Card.Body>
+        <p className="text-secondary small">
+          Packs each finished hour of a series into one compressed block (Gorilla encoding), usually 5 to 15 times
+          smaller on disk. Nothing is lost: queries return exactly the same values, quality codes included. New data
+          keeps arriving as before and is packed by the next run; add a daily schedule to keep up. Text and on/off
+          values stay as they are. Run a dry run first to see the saving. Needs the Cassandra backend.
+        </p>
+        <Form
+          onSubmit={(e) => {
+            e.preventDefault()
+            start_.mutate()
+          }}
+        >
+          <Row className="g-2 mb-2">
+            <Col sm={8}>
+              <Form.Label className="small">Metrics (blank: all)</Form.Label>
+              <Form.Control placeholder="boiler.*, line1.speed" value={metrics} onChange={(e) => setMetrics(e.target.value)} />
+            </Col>
+            <Col sm={4}>
+              <Form.Label className="small">Only hours older than</Form.Label>
+              <Select value={age} onChange={(e) => setAge(Number(e.target.value))}>
+                <option value={1}>1 hour</option>
+                <option value={24}>1 day</option>
+                <option value={168}>1 week</option>
+                <option value={720}>30 days</option>
+              </Select>
+            </Col>
+          </Row>
+          <Form.Check
+            className="mb-2"
+            id="pack-dry-run"
+            label="Dry run: measure the saving, change nothing"
+            checked={dryRun}
+            onChange={(e) => setDryRun(e.target.checked)}
+          />
+          {start_.isError && <Alert variant="danger">{start_.error.message}</Alert>}
+          <Button type="submit" disabled={start_.isPending}>
+            {dryRun ? 'Measure' : 'Start compressing'}
+          </Button>
+        </Form>
+      </Card.Body>
+    </Card>
+  )
+}
+
 const EVERY: [number, string][] = [
   [1, 'every hour'],
   [6, 'every 6 hours'],
@@ -632,7 +709,7 @@ function Schedules() {
   const list = useQuery({ queryKey: ['schedules'], queryFn: api.schedules, refetchInterval: 30_000 })
   const refresh = () => client.invalidateQueries({ queryKey: ['schedules'] })
   const [name, setName] = useState('')
-  const [kind, setKind] = useState<'export' | 'config_backup'>('config_backup')
+  const [kind, setKind] = useState<'export' | 'config_backup' | 'pack_blocks'>('config_backup')
   const [every, setEvery] = useState(24)
   const [metrics, setMetrics] = useState('')
   const [format, setFormat] = useState<'jsonl' | 'csv' | 'parquet'>('jsonl')
@@ -642,7 +719,9 @@ function Schedules() {
       const job: NewSchedule['job'] =
         kind === 'export'
           ? { type: 'export', metrics: parseMetrics(metrics), lookback_hours: every, format }
-          : { type: 'config_backup', passphrase: pass, include_config: true }
+          : kind === 'pack_blocks'
+            ? { type: 'pack_blocks', min_age_hours: 24 }
+            : { type: 'config_backup', passphrase: pass, include_config: true }
       return api.createSchedule({ name, every_hours: every, job })
     },
     onSuccess: () => {
@@ -688,7 +767,11 @@ function Schedules() {
                   <td>
                     {s.name}
                     <div className="small text-secondary">
-                      {s.job.type === 'export' ? `Export ${s.job.metrics.join(', ')}` : 'Configuration backup'}
+                      {s.job.type === 'export'
+                        ? `Export ${s.job.metrics.join(', ')}`
+                        : s.job.type === 'pack_blocks'
+                          ? 'Compress stored history'
+                          : 'Configuration backup'}
                     </div>
                   </td>
                   <td>{label(s.every_hours)}</td>
@@ -729,6 +812,7 @@ function Schedules() {
               <Select value={kind} onChange={(e) => setKind(e.target.value as typeof kind)}>
                 <option value="config_backup">Configuration backup</option>
                 <option value="export">Export</option>
+                <option value="pack_blocks">Compress stored history</option>
               </Select>
             </Col>
             <Col md={4}>
@@ -754,6 +838,8 @@ function Schedules() {
                 </Select>
               </Col>
             </Row>
+          ) : kind === 'pack_blocks' ? (
+            <p className="small text-secondary">Each run packs the hours that ended more than a day before it.</p>
           ) : (
             <Form.Control
               className="mb-2"
@@ -832,6 +918,15 @@ export function BackupPage() {
     <>
       <SubPageHeader title="Backup and restore">Save or restore the configuration and security records.</SubPageHeader>
       <Backup />
+    </>
+  )
+}
+
+export function PackPage() {
+  return (
+    <>
+      <SubPageHeader title="Compress stored history">Store finished hours in compressed blocks to save disk.</SubPageHeader>
+      <PackBlocks />
     </>
   )
 }

@@ -91,7 +91,9 @@ off. Dedicated ingest and query nodes (phase 3) separate them fully.
 Three traits in `kairox-storage`: `SeriesIndex`, `PointStore`, `MetaStore`.
 Every backend runs `kairox_storage::conformance::run_all` in its tests.
 See [ADR 0002](adr/0002-cassandra-first-storage-abstraction.md) and the schema
-in `crates/kairox-storage-cassandra/src/lib.rs`.
+in `crates/kairox-storage-cassandra/src/lib.rs`. Finished hours are packed
+into compressed Gorilla blocks by the `pack_blocks` job; reads merge blocks
+with rows, rows winning ([ADR 0019](adr/0019-compressed-point-blocks.md)).
 
 ## Security
 

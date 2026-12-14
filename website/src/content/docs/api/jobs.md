@@ -158,6 +158,32 @@ curl -u admin -X POST http://localhost:8080/api/v1/config/restore \
 The config file is returned in the preview for you to copy into place;
 KairoX does not overwrite it.
 
+## Compress stored history
+
+An admin can pack finished hours of stored points into compressed blocks
+(Cassandra backend; see [Storage](../../architecture/storage/)). Queries
+return exactly the same points before, during and after. Start with a dry
+run, which measures the saving and changes nothing:
+
+```sh
+curl -u admin -X POST http://localhost:8080/api/v1/jobs \
+  -H 'Content-Type: application/json' \
+  -d '{"type": "pack_blocks", "metrics": ["boiler.*"], "min_age_hours": 24, "dry_run": true}'
+```
+
+| Field | Default | |
+|---|---|---|
+| `metrics` | every metric | Metric names or `*` patterns |
+| `min_age_hours` | 24 | Only hours that ended at least this long ago (1 to 8760) |
+| `dry_run` | false | Count and measure, write nothing |
+
+The summary lists the series, hours and points packed, `row_bytes` and
+`block_bytes` (the stored size before and after) and the `ratio`. Text and
+boolean points stay rows (`kept_rows`). The job can be cancelled at any
+time; only one runs in the cluster at once. Add a daily schedule
+(`{"type": "pack_blocks", "min_age_hours": 24}`) to pack new hours as they
+age.
+
 ## Schedules
 
 An admin can repeat a backup or an export every N hours, from the
@@ -177,7 +203,7 @@ curl -u admin -X POST http://localhost:8080/api/v1/schedules \
 |---|---|---|
 | `every_hours` | required | 1 to 8760 |
 | `first_run` | one interval from now | Milliseconds since the epoch |
-| `job` | required | `{"type": "export", ...}` with `lookback_hours` (each run exports the hours before it) instead of `start`/`end`, or `{"type": "config_backup", "passphrase": ...}` |
+| `job` | required | `{"type": "export", ...}` with `lookback_hours` (each run exports the hours before it) instead of `start`/`end`, `{"type": "config_backup", "passphrase": ...}` or `{"type": "pack_blocks", "min_age_hours": 24}` |
 
 Each run starts an ordinary job, owned by the admin, that shows up in the
 job list and expires like any other. A run missed while KairoX was stopped

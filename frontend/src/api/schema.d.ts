@@ -2134,6 +2134,18 @@ export interface components {
             dry_run?: boolean | null;
             /** @enum {string} */
             type: "compress";
+        } | {
+            /** @description Metric names or `*` patterns; default: every metric. */
+            metrics?: string[] | null;
+            /**
+             * Format: int32
+             * @description Only hours that ended at least this many hours ago (1 to 8760, default 24).
+             */
+            min_age_hours?: number | null;
+            /** @description Count and measure, write nothing. */
+            dry_run?: boolean | null;
+            /** @enum {string} */
+            type: "pack_blocks";
         };
         NewKey: {
             name: string;
@@ -2437,6 +2449,11 @@ export interface components {
             include_config?: boolean | null;
             /** @enum {string} */
             type: "config_backup";
+        } | {
+            /** Format: int32 */
+            min_age_hours?: number | null;
+            /** @enum {string} */
+            type: "pack_blocks";
         };
         ScoreThreshold: {
             /** Format: double */

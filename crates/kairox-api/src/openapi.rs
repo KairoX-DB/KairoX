@@ -686,6 +686,17 @@ pub enum NewJob {
         /// Count what would go, delete nothing.
         dry_run: Option<bool>,
     },
+    /// Pack closed hours of stored points into compressed (Gorilla) blocks
+    /// (admin, Cassandra backend). Queries return the same points; the
+    /// summary reports the bytes before and after. Safe to stop any time.
+    PackBlocks {
+        /// Metric names or `*` patterns; default: every metric.
+        metrics: Option<Vec<String>>,
+        /// Only hours that ended at least this many hours ago (1 to 8760, default 24).
+        min_age_hours: Option<u32>,
+        /// Count and measure, write nothing.
+        dry_run: Option<bool>,
+    },
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -780,6 +791,8 @@ pub enum ScheduledJob {
         passphrase: Option<String>,
         include_config: Option<bool>,
     },
+    /// Pack hours older than `min_age_hours` (default 24) into compressed blocks.
+    PackBlocks { min_age_hours: Option<u32> },
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]

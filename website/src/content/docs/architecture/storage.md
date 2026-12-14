@@ -26,13 +26,29 @@ follow in phase 4.
 | `tag_index` | Tag name and value to series, as roaring bitmaps |
 | `series_rows` | Which time rows exist for a series |
 | `points` | One row per point, partitioned in rows of three weeks per series |
+| `point_blocks` | One compressed (Gorilla) block per series and hour, in the same partitions |
 | `string_index` | Metric names, tag names and tag values for listings |
 | `metadata` | The KairosDB metadata store: service, service key, key, value |
 | `jobs` | Background job records (export, import, backup), one JSON document per job |
 
-A series ID is the XXH3-64 hash of the metric name and tags. Compressed point
-blocks (Gorilla encoding) are the next storage optimisation and will also let
-query nodes merge unflushed tails from ingest nodes.
+A series ID is the XXH3-64 hash of the metric name and tags.
+
+## Compressed point blocks
+
+New points are always written as rows. The **Compress history** job
+(Jobs page, job type `pack_blocks`) later packs each finished hour of a
+series into one block: timestamps and longs as delta-of-delta, doubles as
+Gorilla XOR, quality codes and server timestamps only when present. Every
+value comes back bit for bit (NaN and infinities included). Queries read
+blocks and rows together, a row winning for the same timestamp, so writing
+into a packed hour simply overrides it, and data never packed reads as
+before. Text and boolean values stay rows.
+
+On a sample of 1 Hz sensor data the disk use dropped about 12 times (from
+7.9 to 0.67 bytes a point after Cassandra's own compression). Run a dry
+run first to see the saving for your data, then add a daily schedule so new
+hours are packed as they age. Details and the safety argument (concurrent
+writes and deletes) are in ADR 0019.
 
 The schema is new, so KairoX cannot read a KairosDB keyspace directly. An
 import tool is planned for phase 2.

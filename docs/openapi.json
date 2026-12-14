@@ -6390,6 +6390,47 @@
                 ]
               }
             }
+          },
+          {
+            "type": "object",
+            "description": "Pack closed hours of stored points into compressed (Gorilla) blocks\n(admin, Cassandra backend). Queries return the same points; the\nsummary reports the bytes before and after. Safe to stop any time.",
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "metrics": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "string"
+                },
+                "description": "Metric names or `*` patterns; default: every metric."
+              },
+              "min_age_hours": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int32",
+                "description": "Only hours that ended at least this many hours ago (1 to 8760, default 24).",
+                "minimum": 0
+              },
+              "dry_run": {
+                "type": [
+                  "boolean",
+                  "null"
+                ],
+                "description": "Count and measure, write nothing."
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "pack_blocks"
+                ]
+              }
+            }
           }
         ],
         "description": "A job to start. `export` needs read access; `import_kairosdb` and\n`config_backup` need admin."
@@ -7280,6 +7321,29 @@
                 "type": "string",
                 "enum": [
                   "config_backup"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Pack hours older than `min_age_hours` (default 24) into compressed blocks.",
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "min_age_hours": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int32",
+                "minimum": 0
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "pack_blocks"
                 ]
               }
             }
