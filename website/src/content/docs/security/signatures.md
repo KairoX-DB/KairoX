@@ -22,8 +22,10 @@ at once:
 | Sign user and access changes | Users, groups, metric access rules, API keys |
 | Sign restores | Applying a configuration backup (a preview is not signed) |
 
-All are off by default. In a cluster, set the same switches on every server
-that serves the web UI or the API.
+All are off by default. The switches apply to every server of a cluster:
+they are kept with the users and access rules in the shared security store,
+and other servers apply a change within about 30 seconds (the setting shows
+an **All servers** badge).
 
 Also set, under **Settings > Security**:
 

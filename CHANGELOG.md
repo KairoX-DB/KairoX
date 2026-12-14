@@ -8,6 +8,11 @@ All notable changes to KairoX are recorded here. The format follows
 
 ### Fixed
 
+- The security policy (electronic signature switches, password length,
+  session limits, lockout, sign-in notice, API key life, audit-safe changes)
+  applies to every server of a cluster: it is kept in the shared security
+  store like users and access rules, not per server in `settings.json`.
+  Existing per-server values are copied there on upgrade.
 - Queries no longer fail with 503 while Cassandra is down: they answer with
   the points still in the write-ahead log, marked with the response header
   `X-KairoX-Partial: storage-unavailable` and a warning in the Query explorer.

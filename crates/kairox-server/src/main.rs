@@ -521,7 +521,9 @@ async fn main() -> ExitCode {
     }
     wire_live_settings(&api, &settings, auto_cert_dir(&cfg));
     wire_security_settings(&security, &settings, &cfg.security);
-    api.set_settings(Arc::new(settings));
+    let settings = Arc::new(settings);
+    share_security_policy(&settings, &security);
+    api.set_settings(settings);
     kairox_api::stats::spawn_sampler(api.clone(), cfg.node.data_dir.clone());
     // Alert rules are evaluated on one node: the coordinator lease holder.
     if coordinates {
@@ -834,6 +836,29 @@ fn wire_live_settings(api: &Arc<kairox_api::Api>, settings: &kairox_api::setting
 
 /// Password policy, sign-in limits and electronic signatures: applied now
 /// and whenever they change on the Settings page.
+/// Keep the security policy settings cluster-wide in the shared security
+/// store: apply what is saved there now, copy this server's own values
+/// there on the first start after an upgrade, and apply changes made on
+/// other servers within seconds of the store being read again.
+fn share_security_policy(settings: &Arc<kairox_api::settings::SettingsService>, security: &Arc<Security>) {
+    settings.set_shared(config::CLUSTER_WIDE_SETTINGS.iter().map(|k| k.to_string()), security.clone());
+    let (settings, security) = (settings.clone(), security.clone());
+    tokio::spawn(async move {
+        let mut migrated = false;
+        loop {
+            security.reload_if_stale().await;
+            if !migrated {
+                match settings.migrate_to_shared().await {
+                    Ok(_) => migrated = true,
+                    Err(e) => tracing::debug!("security policy not yet shared: {e}"),
+                }
+            }
+            settings.refresh_shared();
+            tokio::time::sleep(Duration::from_secs(5)).await;
+        }
+    });
+}
+
 fn wire_security_settings(
     security: &Arc<kairox_auth::Security>,
     settings: &kairox_api::settings::SettingsService,

@@ -1887,6 +1887,8 @@ pub enum SettingSource {
     Default,
     File,
     Ui,
+    /// Saved cluster-wide (the security policy): the same on every server.
+    Cluster,
     Env,
 }
 
@@ -1936,6 +1938,9 @@ pub struct SettingEntry {
     pub pending_restart: bool,
     /// Value in the config file, if any (null for secrets).
     pub file_value: Option<J>,
+    /// Applies to every server of the cluster (kept in the shared security store).
+    #[serde(default)]
+    pub cluster_wide: bool,
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]

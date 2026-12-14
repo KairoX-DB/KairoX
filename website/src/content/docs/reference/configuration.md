@@ -119,6 +119,22 @@ Background jobs: [export, import and backup](../../api/jobs/).
 | `audit_required` | `false` | Refuse changes (503) while the [audit log](../../security/audit/) cannot record them (`KAIROX_AUDIT_REQUIRED`). Recommended for regulated sites. |
 | `trusted_origins` | `[]` | Extra web addresses (`https://name`) whose pages may send changes with the UI's session cookie, for a reverse proxy that does not pass the Host header. |
 
+### Cluster-wide settings
+
+The security policy applies to every server of a cluster:
+`password_min_length`, `session_max_hours`, `session_idle_minutes`,
+`login_banner`, `login_banner_accept`, `lockout_failures`,
+`lockout_window_minutes`, `lockout_minutes`, `api_key_max_days`,
+`audit_required` and every `signatures.*` switch. A change on the Settings
+page of any server is saved in the shared security store (Cassandra, with
+users, access rules and limits; `security.json` with the memory backend) and
+the other servers apply it within about 30 seconds. On the first start after
+an upgrade, a server copies its own values (from the Settings page or this
+file) into the shared store for keys not saved there yet. Once saved
+cluster-wide, a value overrides the file; an environment variable (such as
+`KAIROX_AUDIT_REQUIRED`) still wins on its server. Every other setting is
+per server.
+
 ## `[kafka]`
 
 Optional Kafka / Redpanda tier, off by default. See

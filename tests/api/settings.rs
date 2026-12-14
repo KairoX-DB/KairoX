@@ -110,3 +110,75 @@ async fn settings_api() {
     let (s, _, _) = send_full(&app, req("PATCH", "/api/v1/settings", c, Some(json!({"values": {}})))).await;
     assert_eq!(s, 400);
 }
+
+/// Field report: e-signature settings were saved per server. The
+/// security policy is now kept in the shared security store: a change on
+/// one server applies on the others once they read the store again, and a
+/// server's own values are copied there on the first start after an upgrade.
+#[tokio::test]
+async fn security_policy_is_cluster_wide() {
+    use kairox_auth::{MemorySecretStore, SecretStore, SignedAction};
+    let shared: Arc<dyn SecretStore> = Arc::new(MemorySecretStore::default());
+    let reg = || {
+        let mut r = Registry::new();
+        r.section("security", "Security", "")
+            .add(Setting::int("security.password_min_length", "Shortest", 8, 128).default(12).live().help("h"))
+            .add(Setting::bool("security.signatures.deletes", "Sign deletions").default(false).live().help("h"))
+            .add(Setting::int("http.query_cache_points", "Cache", 0, 1000).default(100).help("h"));
+        r
+    };
+    let keys = || ["security.password_min_length", "security.signatures.deletes"].map(String::from);
+    let node = |dir: &std::path::Path, overrides: Vec<(&str, Value)>, sec: Arc<Security>| {
+        let o = overrides.into_iter().map(|(k, v)| (k.to_string(), v)).collect();
+        let svc = Arc::new(SettingsService::new(reg(), Layers::default(), dir.join("settings.json"), o));
+        let s = sec.clone();
+        svc.on_change("security.password_min_length", move |v| {
+            s.set_min_password_len(v.as_u64().unwrap() as usize);
+            Ok(())
+        });
+        let s = sec.clone();
+        svc.on_change("security.signatures.deletes", move |v| {
+            s.signature_policy().set(SignedAction::Deletes, v.as_bool().unwrap());
+            Ok(())
+        });
+        svc.set_shared(keys(), sec);
+        svc
+    };
+    let (da, db) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let sec_a = Arc::new(Security::open(AccessMode::Authenticated, shared.clone()).await);
+    let sec_b = Arc::new(Security::open(AccessMode::Authenticated, shared.clone()).await);
+    // Server A was upgraded with a password length saved on it alone.
+    let a = node(da.path(), vec![("security.password_min_length", json!(16))], sec_a.clone());
+    let b = node(db.path(), vec![], sec_b.clone());
+    assert_eq!(a.migrate_to_shared().await.unwrap(), vec!["security.password_min_length".to_string()]);
+    sec_b.reload().await.unwrap();
+    assert_eq!(b.refresh_shared(), vec!["security.password_min_length".to_string()]);
+    assert_eq!(sec_b.min_password_len(), 16, "B applies A's value");
+
+    // Signatures turned on on A apply on B; A's settings file is not used.
+    let v = a.update_async([("security.signatures.deletes".to_string(), json!(true))].into()).await.unwrap();
+    assert!(v.applied.contains(&"security.signatures.deletes".to_string()));
+    assert!(sec_a.signature_policy().required(SignedAction::Deletes));
+    assert!(!sec_b.signature_policy().required(SignedAction::Deletes));
+    sec_b.reload().await.unwrap();
+    assert_eq!(b.refresh_shared(), vec!["security.signatures.deletes".to_string()]);
+    assert!(sec_b.signature_policy().required(SignedAction::Deletes));
+    let view = serde_json::to_value(b.view()).unwrap();
+    let e = entry(&view, "security.signatures.deletes");
+    assert_eq!(
+        (e["value"].clone(), e["source"].clone(), e["cluster_wide"].clone()),
+        (json!(true), json!("cluster"), json!(true))
+    );
+    assert!(entry(&view, "http.query_cache_points").get("cluster_wide").is_none(), "per-server setting");
+
+    // Reset on B turns it off everywhere; a new server starts with the shared policy.
+    b.reset_async(vec!["security.signatures.deletes".into()]).await.unwrap();
+    assert!(!sec_b.signature_policy().required(SignedAction::Deletes));
+    let dc = tempfile::tempdir().unwrap();
+    let sec_c = Arc::new(Security::open(AccessMode::Authenticated, shared.clone()).await);
+    let _c = node(dc.path(), vec![], sec_c.clone());
+    assert_eq!(sec_c.min_password_len(), 16);
+    assert!(!sec_c.signature_policy().required(SignedAction::Deletes));
+    let saved = std::fs::read_to_string(da.path().join("settings.json")).unwrap_or_default();
+    assert!(!saved.contains("security."), "cluster-wide values are not kept per server: {saved}");
+}

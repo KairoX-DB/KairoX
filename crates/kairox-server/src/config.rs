@@ -591,6 +591,27 @@ pub fn check(tree: &Value, changed: &BTreeSet<String>) -> Vec<Problem> {
 
 /// Every setting of `kairox.toml`, described for the Settings page.
 /// Other crates add their own sections here (see [`kairox_core::settings`]).
+/// Security policy settings kept cluster-wide in the shared security store
+/// (with users, rules and limits), so every server applies the same policy
+/// (21 CFR Part 11, IEC 62443). The rest of the settings are per server.
+pub const CLUSTER_WIDE_SETTINGS: &[&str] = &[
+    "security.password_min_length",
+    "security.session_max_hours",
+    "security.session_idle_minutes",
+    "security.login_banner",
+    "security.login_banner_accept",
+    "security.lockout_failures",
+    "security.lockout_window_minutes",
+    "security.lockout_minutes",
+    "security.api_key_max_days",
+    "security.audit_required",
+    "security.signatures.corrections",
+    "security.signatures.deletes",
+    "security.signatures.settings",
+    "security.signatures.accounts",
+    "security.signatures.restores",
+];
+
 pub fn registry() -> Registry {
     let mut r = Registry::new();
     r.section("node", "General", "What this server does and where it keeps its files.")
@@ -1099,7 +1120,7 @@ pub fn registry() -> Registry {
             .help("Password of the Kafka user. Stored on this server only and never shown again."),
     );
 
-    r.section("security", "Security", "Who may read and write data. The admin pages always need the admin password.")
+    r.section("security", "Security", "Who may read and write data. The admin pages always need the admin password. The password, sign-in, lockout, API key and audit policy below applies to every server of the cluster.")
         .add(
             Setting::choice(
                 "security.access_mode",
@@ -1212,7 +1233,7 @@ pub fn registry() -> Registry {
     r.section(
         "signatures",
         "Electronic signatures",
-        "For 21 CFR Part 11 and EU GMP Annex 11. A chosen action is only carried out after the person enters their password again with the meaning of their signature (approved, reviewed, performed, verified) and a reason. Signatures are kept in the audit log and cannot be changed. API keys cannot sign, so turn these on only where people make these changes.",
+        "For 21 CFR Part 11 and EU GMP Annex 11. These apply to every server of the cluster. A chosen action is only carried out after the person enters their password again with the meaning of their signature (approved, reviewed, performed, verified) and a reason. Signatures are kept in the audit log and cannot be changed. API keys cannot sign, so turn these on only where people make these changes.",
     );
     for (key, label, help) in [
         (

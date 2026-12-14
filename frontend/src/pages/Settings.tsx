@@ -532,6 +532,7 @@ function SettingRow({ e }: { e: SettingEntry }) {
           {edited && <Badge kind="unsaved">Unsaved</Badge>}
           {!edited && e.modified && <Badge kind="changed">Changed</Badge>}
           {e.pending_restart && <Badge kind="warn">Restart needed</Badge>}
+          {e.cluster_wide && <Badge>All servers</Badge>}
           {lock && (
             <Badge>
               <IconLock size={11} className="me-1" aria-hidden="true" />
@@ -544,6 +545,7 @@ function SettingRow({ e }: { e: SettingEntry }) {
           Default: {describe(e, e.default)}
           {' · '}
           {e.restart ? 'applies after a restart' : 'applies at once'}
+          {e.cluster_wide && ' on every server of the cluster'}
           {e.source === 'file' && ' · set in kairox.toml'}
           {' · '}
           <code>{e.key}</code>

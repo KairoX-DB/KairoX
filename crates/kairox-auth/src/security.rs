@@ -49,6 +49,8 @@ pub(crate) const KEY_APIKEY: &str = "apikey/";
 pub(crate) const KEY_USER: &str = "user/";
 pub(crate) const KEY_GROUP: &str = "group/";
 pub(crate) const KEY_ACL: &str = "acl/";
+/// Cluster-wide settings: `setting/<settings key>` -> JSON value.
+pub(crate) const KEY_SETTING: &str = "setting/";
 
 /// Who is making a request.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -225,6 +227,8 @@ pub(crate) struct Cache {
     pub limits: BTreeMap<crate::limits::LimitTarget, crate::limits::LimitRecord>,
     /// Failed sign-ins and locks by account name ([`crate::lockout`]).
     pub locks: BTreeMap<String, crate::lockout::Lockout>,
+    /// Cluster-wide settings (security policy) by settings key.
+    pub settings: BTreeMap<String, serde_json::Value>,
     /// Records were read from the store at least once.
     pub loaded: bool,
 }
@@ -499,6 +503,10 @@ impl Security {
                 if let Some(l) = parse::<crate::lockout::Lockout>(&k, &v) {
                     cache.locks.insert(name.to_string(), l);
                 }
+            } else if let Some(key) = k.strip_prefix(KEY_SETTING) {
+                if let Some(v) = parse::<serde_json::Value>(&k, &v) {
+                    cache.settings.insert(key.to_string(), v);
+                }
             } else if !crate::limits::load(&mut cache, &k, &v) {
                 crate::cert::load(&mut cache, &k, &v);
             }
@@ -513,6 +521,23 @@ impl Security {
             lock(&self.setup_token).take();
         } else if self.setup_token().is_none() {
             self.new_setup_token();
+        }
+        Ok(())
+    }
+
+    /// Settings kept cluster-wide in the security store (the security
+    /// policy: signatures, passwords, sessions, lockout, ...), as last read.
+    /// Every node reads them within [`RELOAD_EVERY`].
+    pub fn shared_settings(&self) -> BTreeMap<String, serde_json::Value> {
+        self.read().settings.clone()
+    }
+
+    /// Save cluster-wide settings (settings key -> value), one record each.
+    pub async fn put_shared_settings(&self, values: &BTreeMap<String, serde_json::Value>) -> Result<()> {
+        for (k, v) in values {
+            let text = serde_json::to_string(v).map_err(|e| Error::Storage(e.to_string()))?;
+            self.store.put(&format!("{KEY_SETTING}{k}"), &text).await?;
+            self.write().settings.insert(k.clone(), v.clone());
         }
         Ok(())
     }

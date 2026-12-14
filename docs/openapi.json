@@ -10063,6 +10063,10 @@
                 "type": "null"
               }
             ]
+          },
+          "cluster_wide": {
+            "type": "boolean",
+            "description": "Applies to every server of the cluster (kept in the shared security store)."
           }
         }
       },
@@ -10100,6 +10104,7 @@
           "default",
           "file",
           "ui",
+          "cluster",
           "env"
         ]
       },

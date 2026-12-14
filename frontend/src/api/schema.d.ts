@@ -3455,6 +3455,8 @@ export interface components {
             /** @description Changed since start; needs a restart. */
             pending_restart: boolean;
             file_value?: components["schemas"]["Value"] | null;
+            /** @description Applies to every server of the cluster (kept in the shared security store). */
+            cluster_wide?: boolean;
         };
         /** @description A group of settings (one sub-page of the Settings page). */
         SettingSection: {
@@ -3465,7 +3467,7 @@ export interface components {
             actions: components["schemas"]["SettingAction"][];
         };
         /** @enum {string} */
-        SettingSource: "default" | "file" | "ui" | "env";
+        SettingSource: "default" | "file" | "ui" | "cluster" | "env";
         /** @enum {string} */
         SettingType: "bool" | "integer" | "text" | "paragraph" | "path" | "address" | "choice" | "list" | "map" | "options";
         /**
