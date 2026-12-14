@@ -78,6 +78,11 @@ pub fn attach(api: &Arc<Api>, cluster: Arc<kairox_cluster::Cluster>) {
     cluster.set_writer(Arc::downgrade(&w));
     let weak = Arc::downgrade(api);
     cluster.set_stats_source(move || weak.upgrade().map(|a| node_stats(&a)).unwrap_or_default());
+    let weak = Arc::downgrade(api);
+    cluster.set_command_handler(move |kind, role| match weak.upgrade() {
+        Some(a) => crate::join::run_command(&a, kind, role),
+        None => Err("shutting down".into()),
+    });
     let _ = api.cluster.set(cluster);
 }
 
@@ -98,6 +103,7 @@ pub async fn get(State(api): State<Ctx>) -> Json<ClusterView> {
             last_seen_ms: 0,
             shards: VIRTUAL_SHARDS as usize,
             stats,
+            clock_offset_ms: Some(0),
         };
         return Json(ClusterView {
             enabled: false,
@@ -242,15 +248,12 @@ pub fn advise(t: Option<&kairox_storage::StorageTopology>, disks: &[(String, u64
                 add(
                     "warning",
                     format!(
-                        "Keyspace {} keeps {rf} cop{} in {dc} with {nodes} nodes: one node down loses {}. Use 3 copies (HA).",
+                        "Keyspace {} keeps {rf} cop{} in {dc} with {nodes} nodes: one node down loses {}. Use 3 copies (HA): Change under Copies of every point.",
                         ks.name,
                         if *rf == 1 { "y" } else { "ies" },
                         if *rf == 1 { "part of the data" } else { "quorum for part of the data" }
                     ),
-                    Some(format!(
-                        "ALTER KEYSPACE {} WITH replication = {{'class': 'NetworkTopologyStrategy', '{dc}': 3}}; then nodetool repair -full {}",
-                        ks.name, ks.name
-                    )),
+                    None,
                 );
             } else if *rf == 1 {
                 add(

@@ -13,6 +13,22 @@ service Cluster {
   // Write points for series this node owns, sent by the node that
   // received them. Answered once they are in this node's write-ahead log.
   rpc Forward(ForwardRequest) returns (ForwardReply);
+  // An administrator's change, sent by the node where it was made:
+  // "leave" (leave the cluster and work alone), "role" (take `role`), or
+  // "forget" (drop member `target` from the member list).
+  rpc Command(CommandRequest) returns (CommandReply);
+}
+
+message CommandRequest {
+  string kind = 1;
+  string role = 2;
+  string target = 3;
+  // Node that sends the command.
+  string from = 4;
+}
+
+message CommandReply {
+  string message = 1;
 }
 
 message MemberState {
@@ -40,6 +56,11 @@ message GossipRequest {
 
 message GossipReply {
   repeated MemberState members = 1;
+  // The answering node's clock, ms since the epoch, read just before the
+  // reply is sent; the caller compares it with its own to see clock skew.
+  int64 now_ms = 2;
+  // The answering node's id.
+  string id = 3;
 }
 
 message ForwardRequest {

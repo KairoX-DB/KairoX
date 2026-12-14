@@ -334,6 +334,150 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/cluster/add": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["add"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/cluster/find": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["find"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/cluster/join-key": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_key"];
+        put?: never;
+        post: operations["issue_key"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/cluster/joining": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["joining"];
+        put?: never;
+        post: operations["wait"];
+        delete: operations["stop_waiting"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/cluster/joining/accept": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["accept"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/cluster/joining/hello": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["hello"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/cluster/members/{id}/remove": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["remove_member"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/cluster/members/{id}/role": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["change_role"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/cluster/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["start"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/cluster/storage": {
         parameters: {
             query?: never;
@@ -344,6 +488,38 @@ export interface paths {
         get: operations["storage"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/cluster/storage/control": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["control"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/cluster/storage/copies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["set_copies"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1243,6 +1419,18 @@ export interface components {
              */
             created: number;
         };
+        AddBody: {
+            /** @description The candidate's `address` from the search. */
+            address: string;
+            /** @description `all` (Full), `ingest` (Write-only) or `query` (Read-only). */
+            role: string;
+        };
+        AddResult: {
+            /** @description The new server's name in the cluster. */
+            node_id: string;
+            /** @description Its own Cassandra joins the storage cluster too. */
+            storage_joins: boolean;
+        };
         Advice: {
             /** @description `error`, `warning` or `info`. */
             level: string;
@@ -1524,6 +1712,31 @@ export interface components {
             unit?: string | null;
             description?: string | null;
         };
+        /** @description A server waiting to join, as it describes itself. */
+        Candidate: {
+            name: string;
+            /** @description Where its web API answers, `host:port`. */
+            address: string;
+            version: string;
+            cpus: number;
+            /** Format: int64 */
+            memory_total: number;
+            /** Format: int64 */
+            disk_total: number;
+            /** Format: int64 */
+            disk_used: number;
+            /**
+             * Format: int64
+             * @description Waiting since, ms since the epoch.
+             */
+            waiting_since_ms: number;
+            /** @description Its storage backend (`memory` or `cassandra`). */
+            storage: string;
+            /** @description It has a certificate for the cluster port ([cluster.tls] set), needed to join a cluster that uses mutual TLS. */
+            cluster_tls?: boolean;
+            /** @description A storage helper runs next to its Cassandra, so that Cassandra can join the storage cluster. */
+            storage_helper?: boolean;
+        };
         /** @enum {string} */
         CheckKind: "user" | "api_key" | "anonymous";
         /** @description Whose access to test: a user, an API key (by id) or anonymous clients. */
@@ -1677,6 +1890,16 @@ export interface components {
             untracked: number;
             metrics: components["schemas"]["CompressionMetricStats"][];
         };
+        CopiesBody: {
+            /**
+             * Format: int32
+             * @description Copies of every point: 1, 2 or 3.
+             */
+            copies: number;
+        };
+        CopiesResult: {
+            message: string;
+        };
         Corrected: {
             /** Format: int64 */
             corrected: number;
@@ -1784,6 +2007,18 @@ export interface components {
         ExportCompression: "zstd" | "gzip" | "none";
         /** @enum {string} */
         ExportFormat: "jsonl" | "csv" | "parquet";
+        FindBody: {
+            /** @description Ask this address (`host` or `host:port`) instead of searching the local network. */
+            address?: string | null;
+        };
+        FindResult: {
+            /** @description Servers waiting with the key in force. */
+            servers: components["schemas"]["Candidate"][];
+            /** @description Servers that answered but wait with another key (never listed by name). */
+            other_key: number;
+            /** @description What went wrong asking a typed address. */
+            problem?: string | null;
+        };
         Group: {
             name: string;
             description: string;
@@ -1815,6 +2050,10 @@ export interface components {
         };
         GroupUpdate: {
             description: string;
+        };
+        HelloBody: {
+            /** @description 16 random bytes, hex. */
+            challenge: string;
         };
         /** @enum {string} */
         ImportFormat: "auto" | "jsonl" | "json" | "csv" | "parquet";
@@ -1875,6 +2114,30 @@ export interface components {
         };
         /** @enum {string} */
         JobStatus: "queued" | "running" | "succeeded" | "failed" | "cancelled";
+        /** @description The join key in force on this server. */
+        JoinKey: {
+            /** @description As `ABCD-EFGH`; type it on the new server. */
+            key: string;
+            /**
+             * Format: int64
+             * @description When it stops working, ms since the epoch.
+             */
+            expires_ms: number;
+        };
+        /** @description This server's joining state. */
+        JoiningView: {
+            /** @description Already in a cluster: nothing to join. */
+            in_cluster: boolean;
+            waiting: boolean;
+            /** Format: int64 */
+            since_ms?: number | null;
+            /** @description Set once a cluster sent its settings; the server then restarts. */
+            joined_as?: string | null;
+            /** @description Storage backend; a cluster needs Cassandra on the server that adds this one. */
+            storage: string;
+            /** @description Data stored here so far, in bytes of the data folder's disk (a hint). */
+            name: string;
+        };
         KeyList: {
             keys: components["schemas"]["ApiKey"][];
         };
@@ -1932,6 +2195,16 @@ export interface components {
             /** @description Shards it owns now. */
             shards: number;
             stats: components["schemas"]["NodeStats"];
+            /**
+             * Format: int64
+             * @description Its clock minus this node's clock, in ms, measured on direct gossip
+             *     exchanges (0 for this node; none until measured).
+             */
+            clock_offset_ms?: number | null;
+        };
+        MemberChange: {
+            /** @description What happened, in plain words. */
+            message: string;
         };
         /**
          * @description One metric in a write. Give `datapoints`, or `timestamp` and `value`, or both.
@@ -2326,6 +2599,10 @@ export interface components {
         Results: {
             results: string[];
         };
+        RoleBody: {
+            /** @description `all` (Full), `ingest` (Write-only), `query` (Read-only) or `coordinator`. */
+            role: string;
+        };
         Rollup: {
             /** @description Metric the result is written to. */
             save_as: string;
@@ -2560,6 +2837,18 @@ export interface components {
             token: string;
             password: string;
         };
+        StartResult: {
+            node_id: string;
+            /** @description Address other servers use to reach this one. */
+            rpc: string;
+        };
+        StorageControl: {
+            /** @description A storage helper runs next to this server's Cassandra. */
+            helper: boolean;
+            /** @description What the helper reports (address, seeds, nodes, data moving, job). */
+            status: Record<string, never>;
+            problem?: string | null;
+        };
         StorageNode: {
             address: string;
             datacenter?: string | null;
@@ -2638,6 +2927,10 @@ export interface components {
         Value: unknown;
         Version: {
             version: string;
+        };
+        WaitBody: {
+            /** @description The join key from a server already in the cluster. */
+            key: string;
         };
     };
     responses: never;
@@ -3388,6 +3681,380 @@ export interface operations {
             };
         };
     };
+    add: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddBody"];
+            };
+        };
+        responses: {
+            /** @description The server has the cluster's settings and restarts into the cluster */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AddResult"];
+                };
+            };
+            /** @description No key in force, or the server no longer waits with it */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The server could not be reached or refused */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    find: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FindBody"];
+            };
+        };
+        responses: {
+            /** @description Servers waiting with the key in force */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FindResult"];
+                };
+            };
+            /** @description No join key in force */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_key: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The join key in force */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JoinKey"];
+                };
+            };
+            /** @description No key in force */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    issue_key: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A new one-time join key; the old one stops working */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JoinKey"];
+                };
+            };
+            /** @description This server is not in a cluster yet */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    joining: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Whether this server waits to join a cluster */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JoiningView"];
+                };
+            };
+        };
+    };
+    wait: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WaitBody"];
+            };
+        };
+        responses: {
+            /** @description Waiting to be added, with this key */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JoiningView"];
+                };
+            };
+            /** @description Not a join key */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Already in a cluster */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    stop_waiting: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No longer waiting */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JoiningView"];
+                };
+            };
+        };
+    };
+    accept: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Settings taken; this server restarts into the cluster */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Sealed with another key */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not waiting to join */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Too many wrong keys from this address */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    hello: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HelloBody"];
+            };
+        };
+        responses: {
+            /** @description This server waits to join; with proof it holds the key */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not waiting to join */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    remove_member: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Server name */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemberChange"];
+                };
+            };
+            /** @description This server, the last one, or not in a cluster */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The server could not be told to leave */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    change_role: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Server name */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RoleBody"];
+            };
+        };
+        responses: {
+            /** @description The server takes the role and restarts */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemberChange"];
+                };
+            };
+            /** @description Not in a cluster, or the server is down */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The server could not be told */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    start: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Cluster turned on; the server restarts as its first member */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StartResult"];
+                };
+            };
+            /** @description Already in a cluster, or not on Cassandra storage */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     storage: {
         parameters: {
             query?: never;
@@ -3405,6 +4072,57 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["StorageView"];
                 };
+            };
+        };
+    };
+    control: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description This server's storage helper and what it sees */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StorageControl"];
+                };
+            };
+        };
+    };
+    set_copies: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CopiesBody"];
+            };
+        };
+        responses: {
+            /** @description Changed; the data is being copied or dropped to match */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CopiesResult"];
+                };
+            };
+            /** @description More copies than storage servers */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

@@ -2,15 +2,20 @@
 //   /cluster          overview: members alive, leader, shard spread, routing counters
 //   /cluster/nodes    every node with role, version, load and write-ahead log
 //   /cluster/shards   which node owns each of the 4,096 shards
-//   /cluster/storage  the Cassandra cluster: snitch, datacenters, racks, copies, and advice
+//   /cluster/sync     is every server caught up: alive, log backlog drained, storage reachable, clock agreeing
+//   /cluster/shards   (Advanced) which node owns each of the 4,096 shards
+//   /cluster/storage  (Advanced) the Cassandra cluster: snitch, datacenters, racks, copies, and advice
+//   /cluster/settings (Advanced) the [cluster] settings, moved here from Settings
 
-import { useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { type ReactNode, useMemo, useState } from 'react'
-import { Alert, Badge, Card, Table } from 'react-bootstrap'
+import { Alert, Badge, Button, Card, Form, Modal, Table } from 'react-bootstrap'
 import { Link } from 'react-router'
 import { ApiError, type ClusterMember, type ClusterView, type StorageView, api } from '../api/client.ts'
 import { useAuth } from '../auth.tsx'
 import { SubPageHeader } from '../components/SectionLayout.tsx'
+import { SettingsPanel } from './Settings.tsx'
+import { Select } from '../components/Select.tsx'
 import { bytes } from '../jobs/util.ts'
 import { palette, useThemeName } from '../theme.ts'
 
@@ -120,9 +125,8 @@ function OverviewBody({ v }: { v: ClusterView }) {
     <>
       {!v.enabled && (
         <Alert variant="info" className="flex-none">
-          This server works alone and stores everything it receives. To add servers, turn on{' '}
-          <Link to="/settings/cluster">Join a cluster</Link> on every server, with the same cluster name and secret,
-          and Cassandra storage.
+          This server works alone and stores everything it receives. <Link to="/cluster/add">Start a cluster here</Link>{' '}
+          and add servers to it, or <Link to="/cluster/join">join a cluster</Link> that already runs.
         </Alert>
       )}
       <div className="kx-sec-counts mb-3">
@@ -208,10 +212,107 @@ export function ClusterNodes() {
   )
 }
 
+/** Role names in the words the Add a server stepper uses. */
+const ROLE_PLAIN: Record<string, string> = {
+  all: 'Full',
+  ingest: 'Write-only',
+  query: 'Read-only',
+  coordinator: 'Coordinator',
+}
+
+type Change = { kind: 'role' | 'remove'; m: ClusterMember }
+
+/** Remove a server or change its role, after a confirmation. */
+function ChangeDialog({ change, onClose }: { change: Change | null; onClose: () => void }) {
+  const qc = useQueryClient()
+  const [role, setRole] = useState('all')
+  const [done, setDone] = useState<string | null>(null)
+  const run = useMutation({
+    mutationFn: () =>
+      change!.kind === 'remove' ? api.removeServer(change!.m.id) : api.changeRole(change!.m.id, role),
+    onSuccess: (r) => {
+      setDone(r.message)
+      void qc.invalidateQueries({ queryKey: ['cluster'] })
+    },
+  })
+  const close = () => {
+    setDone(null)
+    run.reset()
+    onClose()
+  }
+  if (!change) return null
+  const m = change.m
+  return (
+    <Modal show onHide={close} centered onEnter={() => setRole(m.role === 'all' ? 'ingest' : 'all')}>
+      <Modal.Header closeButton>
+        <Modal.Title>{change.kind === 'remove' ? `Remove ${m.id}` : `Change the role of ${m.id}`}</Modal.Title>
+      </Modal.Header>
+      <Modal.Body>
+        {done ? (
+          <Alert variant="success" className="mb-0">
+            {done}
+          </Alert>
+        ) : change.kind === 'remove' ? (
+          m.alive ? (
+            <p className="mb-0">
+              {m.id} writes what it still holds to storage, leaves the cluster and works alone again. Its share of the
+              writes moves to the other servers within seconds. Data already stored stays where it is.
+            </p>
+          ) : (
+            <p className="mb-0">
+              {m.id} is down. It is taken off the list of servers. If it is started again later, it comes back by
+              itself.
+            </p>
+          )
+        ) : (
+          <>
+            <p>
+              Now <strong>{ROLE_PLAIN[m.role] ?? m.role}</strong>. {m.id} restarts with the new role; its writes go to
+              the other servers for those few seconds.
+            </p>
+            <Select value={role} onChange={(e) => setRole(e.target.value)} aria-label="New role">
+              <option value="all">Full: stores data, takes writes and answers queries</option>
+              <option value="ingest">Write-only: takes writes, no queries</option>
+              <option value="query">Read-only: answers queries, no writes</option>
+            </Select>
+          </>
+        )}
+        {!!run.error && (
+          <Alert variant="danger" className="mt-3 mb-0">
+            {errorText(run.error)}
+          </Alert>
+        )}
+      </Modal.Body>
+      <Modal.Footer>
+        {done ? (
+          <Button onClick={close}>Done</Button>
+        ) : (
+          <>
+            <Button variant="secondary" onClick={close} disabled={run.isPending}>
+              Cancel
+            </Button>
+            <Button
+              variant={change.kind === 'remove' ? 'danger' : 'primary'}
+              onClick={() => run.mutate()}
+              disabled={run.isPending || (change.kind === 'role' && role === m.role)}
+            >
+              {run.isPending ? 'Working…' : change.kind === 'remove' ? `Remove ${m.id}` : 'Change role'}
+            </Button>
+          </>
+        )}
+      </Modal.Footer>
+    </Modal>
+  )
+}
+
 function NodesBody({ v }: { v: ClusterView }) {
   const colors = useOwnerColors(v)
+  const auth = useAuth()
+  const [change, setChange] = useState<Change | null>(null)
+  const manage = auth.isAdmin && v.enabled
   return (
     <Card>
+      <ChangeDialog change={change} onClose={() => setChange(null)} />
       <div className="table-responsive">
         <Table hover className="card-table mb-0 kx-num">
           <thead>
@@ -227,6 +328,7 @@ function NodesBody({ v }: { v: ClusterView }) {
               <th className="text-end">Disk</th>
               <th>Version</th>
               <th>Last heard</th>
+              {manage && <th className="kx-sticky-end" />}
             </tr>
           </thead>
           <tbody>
@@ -246,7 +348,7 @@ function NodesBody({ v }: { v: ClusterView }) {
                 <td>
                   <State m={m} />
                 </td>
-                <td>{ROLE_TEXT[m.role] ?? m.role}</td>
+                <td>{ROLE_PLAIN[m.role] ?? ROLE_TEXT[m.role] ?? m.role}</td>
                 <td className="text-end">{count(m.shards)}</td>
                 <td className="text-end">{rate(m.stats.points_per_sec)}</td>
                 <td className="text-end">{rate(m.stats.queries_per_sec)}</td>
@@ -257,6 +359,20 @@ function NodesBody({ v }: { v: ClusterView }) {
                 </td>
                 <td>{m.version}</td>
                 <td>{m.id === v.node_id ? 'now' : ago(m.last_seen_ms)}</td>
+                {manage && (
+                  <td className="text-end text-nowrap kx-sticky-end">
+                    {m.alive && (
+                      <Button size="sm" variant="secondary" className="me-1" onClick={() => setChange({ kind: 'role', m })}>
+                        Role
+                      </Button>
+                    )}
+                    {m.id !== v.node_id && (
+                      <Button size="sm" variant="outline-danger" onClick={() => setChange({ kind: 'remove', m })}>
+                        Remove
+                      </Button>
+                    )}
+                  </td>
+                )}
               </tr>
             ))}
           </tbody>
@@ -376,8 +492,139 @@ export function ClusterStorage() {
   )
 }
 
+/** Copies kept of every point: usable space and what the cluster survives. */
+function CopiesDialog({ show, onClose, servers, now }: { show: boolean; onClose: () => void; servers: number; now: number }) {
+  const qc = useQueryClient()
+  const [copies, setCopies] = useState(now || 3)
+  const [done, setDone] = useState<string | null>(null)
+  const run = useMutation({
+    mutationFn: () => api.setCopies(copies),
+    onSuccess: (r) => {
+      setDone(r.message)
+      void qc.invalidateQueries({ queryKey: ['cluster-storage'] })
+    },
+  })
+  const close = () => {
+    setDone(null)
+    run.reset()
+    onClose()
+  }
+  const options = [
+    { n: 1, title: '1 copy', text: 'All the disk space is usable. A storage server that fails takes its part of the data with it.' },
+    { n: 2, title: '2 copies', text: 'Half the space. One server can fail without losing data; writes wait until it is back.' },
+    { n: 3, title: '3 copies (high availability)', text: 'A third of the space. One server can fail and everything keeps working.' },
+  ]
+  return (
+    <Modal show={show} onHide={close} centered onEnter={() => setCopies(now || 3)}>
+      <Modal.Header closeButton>
+        <Modal.Title>Copies of every point</Modal.Title>
+      </Modal.Header>
+      <Modal.Body>
+        {done ? (
+          <Alert variant="success" className="mb-0">
+            {done}
+          </Alert>
+        ) : (
+          <>
+            <p className="mb-2">
+              {servers} storage server{servers === 1 ? '' : 's'}. More copies survive more failures; fewer copies leave
+              more space.
+            </p>
+            {options.map((o) => (
+              <Form.Check
+                key={o.n}
+                type="radio"
+                id={`copies-${o.n}`}
+                name="copies"
+                className="mb-2"
+                disabled={o.n > servers}
+                checked={copies === o.n}
+                onChange={() => setCopies(o.n)}
+                label={
+                  <span>
+                    <strong>{o.title}</strong>
+                    {o.n === now && <span className="text-secondary"> (now)</span>}
+                    <span className="d-block small text-secondary">
+                      {o.n > servers ? `Needs ${o.n} storage servers.` : o.text}
+                    </span>
+                  </span>
+                }
+              />
+            ))}
+            {copies !== now && (
+              <div className="small text-secondary">
+                Afterwards every server {copies > now ? 'copies' : 'drops'} the data to match. That runs in the background
+                and can take a while with a lot of data.
+              </div>
+            )}
+          </>
+        )}
+        {!!run.error && (
+          <Alert variant="danger" className="mt-3 mb-0">
+            {errorText(run.error)}
+          </Alert>
+        )}
+      </Modal.Body>
+      <Modal.Footer>
+        {done ? (
+          <Button onClick={close}>Done</Button>
+        ) : (
+          <>
+            <Button variant="secondary" onClick={close} disabled={run.isPending}>
+              Cancel
+            </Button>
+            <Button onClick={() => run.mutate()} disabled={run.isPending || copies === now}>
+              {run.isPending ? 'Changing…' : 'Change'}
+            </Button>
+          </>
+        )}
+      </Modal.Footer>
+    </Modal>
+  )
+}
+
+/** Data moving between storage servers, and the helper's running job. */
+function StorageActivity() {
+  const auth = useAuth()
+  const q = useQuery({
+    queryKey: ['storage-control'],
+    queryFn: api.storageControl,
+    enabled: auth.isAdmin,
+    refetchInterval: 5000,
+  })
+  const s = q.data?.status
+  if (!s) return null
+  const st = s.streams
+  const moving = st.receive_total + st.send_total
+  const moved = st.received + st.sent
+  const busy = s.nodes.filter((n) => n.state !== 'UN')
+  const job = s.job
+  if (!moving && !busy.length && !(job && job.finished_ms == null) && !(job && job.ok === false)) return null
+  return (
+    <div className="kx-glass kx-panel d-flex flex-column gap-1">
+      {busy.map((n) => (
+        <div key={n.address}>
+          Storage server <strong>{n.address}</strong> is {STORAGE_STATE[n.state] ?? n.state}
+          {n.state === 'UJ' && moving > 0 && ` (copying its share: ${Math.round((moved / moving) * 100)}%)`}
+        </div>
+      ))}
+      {job && job.finished_ms == null && (
+        <div>
+          {job.kind === 'repair' ? 'Copying data to match the number of copies' : job.kind === 'cleanup' ? 'Dropping extra copies' : job.kind}{' '}
+          on this server, since {new Date(job.started_ms).toLocaleTimeString()}…
+        </div>
+      )}
+      {job && job.ok === false && <div className="text-danger">The last {job.kind} failed: {job.message}</div>}
+    </div>
+  )
+}
+
+const STORAGE_STATE: Record<string, string> = { UJ: 'joining', UL: 'leaving', UM: 'moving', DN: 'down', DJ: 'down', DL: 'down' }
+
 function StorageBody({ s }: { s: StorageView }) {
   const t = s.topology
+  const isAdmin = useAuth().isAdmin
+  const [copiesOpen, setCopiesOpen] = useState(false)
   const dcs = useMemo(() => {
     const m = new Map<string, { nodes: number; racks: Set<string>; down: number }>()
     for (const n of t?.nodes ?? []) {
@@ -408,16 +655,32 @@ function StorageBody({ s }: { s: StorageView }) {
           ))}
         </div>
       )}
+      <StorageActivity />
       {!t ? (
         <div className="kx-glass kx-panel kx-empty">This server stores data in memory; there is no storage cluster to show.</div>
       ) : (
         <>
+          <CopiesDialog
+            show={copiesOpen}
+            onClose={() => setCopiesOpen(false)}
+            servers={t.nodes.filter((n) => n.datacenter === t.write_datacenter).length}
+            now={data?.replication[t.write_datacenter] ?? 0}
+          />
           <div className="kx-grid-4" style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 12 }}>
             <Tile label="Snitch" value={<span className="d-block text-truncate" style={{ fontSize: 16 }} title={t.snitch ?? undefined}>{t.snitch ?? 'unknown'}</span>} hint={t.version ? `Cassandra ${t.version}` : undefined} />
             <Tile label="Nodes" value={t.nodes.length} hint={`${dcs.length} datacenter${dcs.length === 1 ? '' : 's'}`} />
             <Tile
-              label="Copies of the data"
-              value={data ? Object.values(data.replication).join(' + ') || '–' : '–'}
+              label="Copies of every point"
+              value={
+                <span className="d-flex align-items-baseline gap-2">
+                  {data ? Object.values(data.replication).join(' + ') || '–' : '–'}
+                  {isAdmin && data && (
+                    <Button size="sm" variant="link" className="p-0" onClick={() => setCopiesOpen(true)}>
+                      Change
+                    </Button>
+                  )}
+                </span>
+              }
               hint={data ? `${data.strategy}` : undefined}
             />
             <Tile label="KairoX uses" value={<span className="d-block text-truncate" style={{ fontSize: 16 }}>{t.write_datacenter}</span>} hint={`reads: ${t.read_datacenter}, ${t.read_consistency}`} />
@@ -492,4 +755,119 @@ function StorageBody({ s }: { s: StorageView }) {
       )}
     </div>
   )
+}
+
+// ---------------------------------------------------------------- sync
+
+/** A clock this far from this server's gets a warning. */
+const CLOCK_WARN_MS = 1000
+
+type SyncState = { ok: boolean; text: string }
+
+function syncOf(m: ClusterMember): SyncState[] {
+  const off = m.clock_offset_ms
+  return [
+    m.alive ? { ok: true, text: 'Connected' } : { ok: false, text: `Not heard for ${ago(m.last_seen_ms)}` },
+    m.stats.storage_ok ? { ok: true, text: 'Storage reachable' } : { ok: false, text: 'Cannot reach storage' },
+    m.stats.wal_backlog === 0
+      ? { ok: true, text: 'Everything written to storage' }
+      : { ok: false, text: `${count(m.stats.wal_backlog)} records waiting (${bytes(m.stats.wal_bytes)})` },
+    off == null
+      ? { ok: true, text: 'Clock not measured yet' }
+      : Math.abs(off) < CLOCK_WARN_MS
+        ? { ok: true, text: `Clock within ${Math.max(1, Math.abs(off))} ms` }
+        : { ok: false, text: `Clock ${off > 0 ? 'ahead' : 'behind'} by ${(Math.abs(off) / 1000).toFixed(1)} s` },
+  ]
+}
+
+export function ClusterSync() {
+  return (
+    <>
+      <SubPageHeader title="Sync">
+        Whether every server is caught up: connected, its incoming data all written to storage, and its clock agreeing
+        with this server.
+      </SubPageHeader>
+      <Gate>{(v) => <SyncBody v={v} />}</Gate>
+    </>
+  )
+}
+
+function SyncBody({ v }: { v: ClusterView }) {
+  const rows = v.members.map((m) => ({ m, checks: syncOf(m) }))
+  const behind = rows.filter((r) => r.checks.some((c) => !c.ok))
+  return (
+    <div className="d-flex flex-column gap-3" style={{ minHeight: 0, flex: 1 }}>
+      <div className="kx-sec-counts">
+        <Tile
+          label="In sync"
+          value={`${rows.length - behind.length} / ${rows.length}`}
+          hint={behind.length ? `${behind.length} catching up or down` : 'every server is caught up'}
+        />
+        <Tile
+          label="Waiting to be stored"
+          value={count(rows.reduce((a, r) => a + (r.m.alive ? r.m.stats.wal_backlog : 0), 0))}
+          hint="records, all servers"
+        />
+        <Tile
+          label="Largest clock difference"
+          value={(() => {
+            const o = rows.map((r) => Math.abs(r.m.clock_offset_ms ?? 0))
+            const max = Math.max(0, ...o)
+            return max < 1000 ? `${max} ms` : `${(max / 1000).toFixed(1)} s`
+          })()}
+          hint={`warning past ${CLOCK_WARN_MS / 1000} s`}
+        />
+      </div>
+      <Card style={{ minHeight: 0, flex: 1 }}>
+        <div className="table-responsive" style={{ overflowY: 'auto' }}>
+          <Table className="card-table mb-0 kx-num">
+            <thead>
+              <tr>
+                <th>Server</th>
+                <th>State</th>
+                <th>Connection</th>
+                <th>Storage</th>
+                <th>Write-ahead log</th>
+                <th>Clock</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map(({ m, checks }) => {
+                const ok = checks.every((c) => c.ok)
+                return (
+                  <tr key={m.id}>
+                    <td>
+                      <strong>{m.id}</strong>
+                      {m.id === v.node_id && <span className="text-secondary"> (this server)</span>}
+                      <div className="text-secondary small">{m.http || m.rpc}</div>
+                    </td>
+                    <td>
+                      <Badge bg={ok ? 'success' : m.alive ? 'warning' : 'danger'}>
+                        {ok ? 'In sync' : m.alive ? 'Catching up' : 'Down'}
+                      </Badge>
+                    </td>
+                    {checks.map((c) => (
+                      <td key={c.text} className={c.ok ? 'text-secondary' : undefined} style={c.ok ? undefined : { color: 'var(--kx-warn)' }}>
+                        {c.text}
+                      </td>
+                    ))}
+                  </tr>
+                )
+              })}
+            </tbody>
+          </Table>
+        </div>
+      </Card>
+      <div className="text-secondary small flex-none">
+        Clocks are compared on the messages servers already exchange. KairoX stores every time in UTC, so time zones
+        never matter; keep time sync (NTP) on for every server.
+      </div>
+    </div>
+  )
+}
+
+// ---------------------------------------------------------------- settings
+
+export function ClusterSettings() {
+  return <SettingsPanel section="cluster" title="Cluster settings" />
 }

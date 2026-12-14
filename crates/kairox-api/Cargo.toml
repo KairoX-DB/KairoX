@@ -8,6 +8,8 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+aes-gcm.workspace = true
+argon2.workspace = true
 axum.workspace = true
 base64.workspace = true
 futures.workspace = true
@@ -15,14 +17,18 @@ jiff.workspace = true
 kairox-auth.workspace = true
 kairox-connector-sdk.workspace = true
 kairox-cluster.workspace = true
+kairox-helper.workspace = true
 kairox-core.workspace = true
 kairox-ingest.workspace = true
 kairox-jobs.workspace = true
 kairox-query.workspace = true
 kairox-storage.workspace = true
+reqwest.workspace = true
 serde.workspace = true
 rustls.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
+socket2.workspace = true
 sysinfo.workspace = true
 tokio.workspace = true
 tokio-stream.workspace = true

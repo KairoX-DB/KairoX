@@ -112,6 +112,26 @@ export type ClusterView = Schemas['ClusterView']
 export type ClusterMember = Schemas['Member']
 export type StorageView = Schemas['StorageView']
 export type NodeRole = Schemas['NodeRole']
+export type JoinKey = Schemas['JoinKey']
+export type JoinCandidate = Schemas['Candidate']
+/** What the storage helper reports (kairox-helper Status). */
+export type HelperStatus = {
+  backend: string
+  running: boolean
+  cluster_name: string
+  address: string
+  open: boolean
+  seeds: string[]
+  datacenter: string
+  rack: string
+  nodes: { address: string; datacenter: string; rack: string; state: string; load: string; host_id: string }[]
+  streams: { mode: string; receive_total: number; received: number; send_total: number; sent: number }
+  job: { kind: string; started_ms: number; finished_ms: number | null; ok: boolean | null; message: string } | null
+  problem: string | null
+}
+export type StorageControl = { helper: boolean; status: HelperStatus | null; problem: string | null }
+export type FindResult = Schemas['FindResult']
+export type JoiningView = Schemas['JoiningView']
 export type Annotation = Schemas['Annotation']
 
 // ISA-95 assets and compression (types from the OpenAPI spec, narrowed where the spec is loose).
@@ -196,6 +216,26 @@ export const api = {
   stats: (range: string) => request<Stats>(`/api/v1/stats?range=${encodeURIComponent(range)}`),
   cluster: () => request<ClusterView>('/api/v1/cluster'),
   clusterStorage: () => request<StorageView>('/api/v1/cluster/storage'),
+  /** Turn the cluster on with this server as its first member; it restarts. */
+  clusterStart: () => request<{ node_id: string; rpc: string }>('/api/v1/cluster/start', post({})),
+  joinKey: () => request<JoinKey>('/api/v1/cluster/join-key'),
+  newJoinKey: () => request<JoinKey>('/api/v1/cluster/join-key', post({})),
+  /** Servers waiting with the key in force: a network search, or one address. */
+  findServers: (address?: string) => request<FindResult>('/api/v1/cluster/find', post({ address: address || null })),
+  addServer: (address: string, role: string) =>
+    request<{ node_id: string; storage_joins: boolean }>('/api/v1/cluster/add', post({ address, role })),
+  /** This server's storage helper and what it sees of the storage cluster. */
+  storageControl: () => request<StorageControl>('/api/v1/cluster/storage/control'),
+  /** Keep this many copies of every point; the data is then copied or dropped to match. */
+  setCopies: (copies: number) => request<{ message: string }>('/api/v1/cluster/storage/copies', post({ copies })),
+  /** The server leaves the cluster (works alone again), or a down one is forgotten. */
+  removeServer: (id: string) =>
+    request<{ message: string }>(`/api/v1/cluster/members/${encodeURIComponent(id)}/remove`, post({})),
+  changeRole: (id: string, role: string) =>
+    request<{ message: string }>(`/api/v1/cluster/members/${encodeURIComponent(id)}/role`, post({ role })),
+  joining: () => request<JoiningView>('/api/v1/cluster/joining'),
+  waitToJoin: (key: string) => request<JoiningView>('/api/v1/cluster/joining', post({ key })),
+  stopWaiting: () => request<JoiningView>('/api/v1/cluster/joining', { method: 'DELETE' }),
   /** The server's Prometheus counters and gauges, by name (labels dropped). */
   serverMetrics: async () => {
     const res = await fetch('/metrics', { credentials: 'same-origin', headers: UI_HEADERS })

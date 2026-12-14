@@ -186,6 +186,9 @@ async fn main() -> ExitCode {
         .with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
         .init();
 
+    if std::env::args().nth(1).as_deref() == Some("helper") {
+        return run_helper().await;
+    }
     let mut args = std::env::args().skip(1);
     let mut config_path: Option<PathBuf> = None;
     while let Some(a) = args.next() {
@@ -197,6 +200,7 @@ async fn main() -> ExitCode {
             }
             "--help" | "-h" => {
                 println!("usage: kairox [--config <path>]  (default {})", config::DEFAULT_CONFIG_PATH);
+                println!("       kairox helper   (the storage helper; runs next to Cassandra, see kairox-helper)");
                 return ExitCode::SUCCESS;
             }
             other => {
@@ -480,8 +484,13 @@ async fn main() -> ExitCode {
         c.start();
     }
     tracing::info!(data_dir = %cfg.node.data_dir.display(), "ready");
+    let restart = api.clone();
     tokio::spawn(async move {
-        shutdown_signal().await;
+        tokio::select! {
+            _ = shutdown_signal() => {}
+            // Joined a cluster from the web UI: start again with the new settings.
+            _ = restart.restart_wanted() => tracing::info!("restarting with the new settings"),
+        }
         // Leave first, so the others move this node's shards at once.
         if let Some(c) = &cluster {
             c.leave().await;
@@ -507,7 +516,26 @@ async fn main() -> ExitCode {
             Err(e) => tracing::warn!("write-ahead log not fully drained, kept for the next start: {e}"),
         }
     }
+    if ok && api.restart_requested() {
+        restart_process();
+    }
     if ok { ExitCode::SUCCESS } else { ExitCode::FAILURE }
+}
+
+/// Start this program again in this process, with the same arguments, so a
+/// supervisor (systemd, Docker, a script) sees the same process. Only
+/// returns when that fails; the caller then exits and the supervisor restarts it.
+fn restart_process() {
+    let Ok(exe) = std::env::current_exe() else { return };
+    let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        let e = std::process::Command::new(&exe).args(&args).exec();
+        tracing::error!("restart failed: {e}; exiting so the service manager starts KairoX again");
+    }
+    #[cfg(not(unix))]
+    let _ = (exe, args);
 }
 
 /// Put the Kafka tier in front of the store (ADR 0015). Consumers write into
@@ -652,4 +680,28 @@ async fn shutdown_signal() {
         _ = term => {},
     }
     tracing::info!("shutting down");
+}
+
+/// `kairox helper`: the storage helper (Docker backend), configured by
+/// environment variables.
+async fn run_helper() -> ExitCode {
+    let env = |k: &str, d: &str| std::env::var(k).unwrap_or_else(|_| d.to_string());
+    let docker = kairox_helper::docker::Docker {
+        socket: env("KAIROX_HELPER_DOCKER_SOCKET", "/var/run/docker.sock").into(),
+        project: env("KAIROX_HELPER_PROJECT", "kairox"),
+        service: env("KAIROX_HELPER_SERVICE", "cassandra"),
+    };
+    let h = kairox_helper::Helper::new(
+        docker,
+        env("KAIROX_HELPER_CASSANDRA_CONF", "/cassandra/conf").into(),
+        env("KAIROX_HELPER_CASSANDRA_DATA", "/cassandra/data").into(),
+    );
+    let socket = PathBuf::from(env("KAIROX_HELPER_SOCKET", kairox_helper::DEFAULT_SOCKET));
+    match kairox_helper::serve(h, &socket).await {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            tracing::error!("storage helper: {e}");
+            ExitCode::FAILURE
+        }
+    }
 }

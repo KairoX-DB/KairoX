@@ -2,7 +2,9 @@
 
 use crate::proto::cluster_client::ClusterClient;
 use crate::proto::cluster_server::{Cluster as ClusterApi, ClusterServer};
-use crate::proto::{ForwardReply, ForwardRequest, GossipReply, GossipRequest, MemberState};
+use crate::proto::{
+    CommandReply, CommandRequest, ForwardReply, ForwardRequest, GossipReply, GossipRequest, MemberState,
+};
 use crate::{Cluster, ClusterConfig, ClusterTls};
 use kairox_core::WriteBatch;
 use std::collections::HashMap;
@@ -78,18 +80,20 @@ impl Peers {
         r
     }
 
-    pub async fn gossip(
-        &self,
-        addr: &str,
-        cluster_id: &str,
-        members: Vec<MemberState>,
-    ) -> Result<Vec<MemberState>, String> {
+    pub async fn gossip(&self, addr: &str, cluster_id: &str, members: Vec<MemberState>) -> Result<GossipReply, String> {
         let mut c = self.client(addr)?;
         let r = c
             .gossip(self.request(GossipRequest { cluster_id: cluster_id.to_string(), members }))
             .await
             .map_err(|s| status_text(&s))?;
-        Ok(r.into_inner().members)
+        Ok(r.into_inner())
+    }
+
+    /// Send an administrator's command to the node at `addr`.
+    pub async fn command(&self, addr: &str, req: CommandRequest) -> Result<String, String> {
+        let mut c = self.client(addr)?;
+        let r = c.command(self.request(req)).await.map_err(|s| s.message().to_string())?;
+        Ok(r.into_inner().message)
     }
 
     pub async fn forward(&self, addr: &str, from: &str, batches: &[WriteBatch]) -> Result<u64, String> {
@@ -134,7 +138,22 @@ impl ClusterApi for Service {
             )));
         }
         self.cluster.merge(r.members);
-        Ok(Response::new(GossipReply { members: self.cluster.snapshot() }))
+        let members = self.cluster.snapshot();
+        Ok(Response::new(GossipReply { members, now_ms: crate::membership::now_ms(), id: self.cluster.id.clone() }))
+    }
+
+    async fn command(&self, req: Request<CommandRequest>) -> Result<Response<CommandReply>, Status> {
+        self.check(&req)?;
+        let r = req.into_inner();
+        tracing::info!(kind = %r.kind, from = %r.from, target = %r.target, role = %r.role, "cluster: command");
+        if r.kind == "forget" {
+            self.cluster.forget(&r.target);
+            return Ok(Response::new(CommandReply { message: format!("{} forgotten", r.target) }));
+        }
+        match self.cluster.run_command(&r.kind, &r.role) {
+            Ok(message) => Ok(Response::new(CommandReply { message })),
+            Err(m) => Err(Status::failed_precondition(m)),
+        }
     }
 
     async fn forward(&self, req: Request<ForwardRequest>) -> Result<Response<ForwardReply>, Status> {

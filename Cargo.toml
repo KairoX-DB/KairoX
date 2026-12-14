@@ -14,6 +14,7 @@ members = [
     "crates/kairox-api",
     "crates/kairox-kafka",
     "crates/kairox-server",
+    "crates/kairox-helper",
     "tools/loadgen",
     "tests",
     "benches",
@@ -41,6 +42,7 @@ kairox-api = { path = "crates/kairox-api" }
 kairox-jobs = { path = "crates/kairox-jobs" }
 kairox-connector-sdk = { path = "crates/kairox-connector-sdk" }
 kairox-kafka = { path = "crates/kairox-kafka" }
+kairox-helper = { path = "crates/kairox-helper" }
 
 # External crates
 aes-gcm = { version = "0.10.3", default-features = false, features = ["aes", "alloc"] }
@@ -72,9 +74,12 @@ axum-server = { version = "0.9.2", features = ["tls-rustls"] }
 serde = { version = "1.0.230", features = ["derive", "rc"] }
 serde_json = "1.0.157"
 sha2 = "0.10.9"
+# Plain HTTP between KairoX servers (adding a server to a cluster).
+reqwest = { version = "0.13.5", default-features = false }
 subtle = "2.6.1"
 # Host CPU, memory and disk for the Overview page.
-sysinfo = { version = "0.40.5", default-features = false, features = ["system", "disk"] }
+sysinfo = { version = "0.40.5", default-features = false, features = ["system", "disk", "network"] }
+socket2 = "0.6.5"
 thiserror = "2"
 tokio = { version = "1.54.1", features = ["full"] }
 # Connector gRPC API (ADR 0004). TLS through rustls with aws-lc-rs, as the HTTP listeners.
@@ -92,6 +97,8 @@ url = "2.5"
 
 # Test and bench only
 http-body-util = "0.1.5"
+hyper = { version = "1.13.1", features = ["client", "http1"] }
+hyper-util = { version = "0.1.21", features = ["tokio"] }
 rcgen = { version = "0.14.12", default-features = false, features = ["aws_lc_rs", "pem"] }
 tempfile = "3.27.0"
 tower = { version = "0.5.3", features = ["util"] }

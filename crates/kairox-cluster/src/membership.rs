@@ -20,7 +20,8 @@ const FANOUT: usize = 3;
 /// F1: 10 s stalls at p99 with the old 10 s limit).
 const FORWARD_TIMEOUT: Duration = Duration::from_secs(2);
 
-fn now_ms() -> i64 {
+/// Wall-clock time, ms since the epoch.
+pub(crate) fn now_ms() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
 }
 
@@ -32,6 +33,8 @@ pub trait LocalWriter: Send + Sync {
 }
 
 type StatsSource = Box<dyn Fn() -> NodeStats + Send + Sync>;
+/// Runs an administrator's command on this node: kind (`leave`, `role`) and role.
+type CommandHandler = Box<dyn Fn(&str, &str) -> std::result::Result<String, String> + Send + Sync>;
 
 struct Entry {
     state: MemberState,
@@ -66,7 +69,7 @@ pub struct ClusterCounters {
 pub struct Cluster {
     pub(crate) cfg: ClusterConfig,
     discovery: Discovery,
-    id: String,
+    pub(crate) id: String,
     role: NodeRole,
     generation: i64,
     http: String,
@@ -82,8 +85,14 @@ pub struct Cluster {
     pub(crate) peers: Peers,
     writer: OnceLock<Weak<dyn LocalWriter>>,
     stats_source: OnceLock<StatsSource>,
+    commands: OnceLock<CommandHandler>,
+    /// Members removed by an administrator, with the generation removed:
+    /// gossip about that generation is ignored; a restart (newer generation) brings it back.
+    forgotten: Mutex<HashMap<String, (i64, Instant)>>,
     /// Addresses found by mDNS, used as extra seeds.
     pub(crate) found: Mutex<HashSet<String>>,
+    /// Clock offset of peers, measured on each direct gossip exchange.
+    clocks: Mutex<HashMap<String, Clock>>,
     pub counters: ClusterCounters,
     stop: watch::Sender<bool>,
 }
@@ -131,7 +140,10 @@ impl Cluster {
             peers,
             writer: OnceLock::new(),
             stats_source: OnceLock::new(),
+            commands: OnceLock::new(),
+            forgotten: Mutex::new(HashMap::new()),
             found: Mutex::new(HashSet::new()),
+            clocks: Mutex::new(HashMap::new()),
             counters: ClusterCounters::default(),
             stop,
             cfg,
@@ -164,6 +176,71 @@ impl Cluster {
     /// Figures gossiped about this node, read every round.
     pub fn set_stats_source(&self, f: impl Fn() -> NodeStats + Send + Sync + 'static) {
         let _ = self.stats_source.set(Box::new(f));
+    }
+
+    /// What runs an administrator's `leave` or `role` command on this node.
+    pub fn set_command_handler(
+        &self,
+        f: impl Fn(&str, &str) -> std::result::Result<String, String> + Send + Sync + 'static,
+    ) {
+        let _ = self.commands.set(Box::new(f));
+    }
+
+    pub(crate) fn run_command(&self, kind: &str, role: &str) -> std::result::Result<String, String> {
+        match self.commands.get() {
+            Some(f) => f(kind, role),
+            None => Err("this node cannot change its settings remotely".into()),
+        }
+    }
+
+    /// Drop a member from the list (an administrator removed it). Gossip
+    /// about the same run of that node is ignored from now on.
+    pub fn forget(&self, id: &str) {
+        if id == self.id {
+            return;
+        }
+        let generation = {
+            let mut t = self.table.lock().unwrap_or_else(|e| e.into_inner());
+            t.remove(id).map_or(i64::MAX, |e| e.state.generation)
+        };
+        let mut f = self.forgotten.lock().unwrap_or_else(|e| e.into_inner());
+        f.retain(|_, (_, at)| at.elapsed() < FORGET_AFTER);
+        f.insert(id.to_string(), (generation, Instant::now()));
+        drop(f);
+        self.clocks.lock().unwrap_or_else(|e| e.into_inner()).remove(id);
+        self.recompute();
+    }
+
+    /// Send an administrator's command to member `id`.
+    pub async fn command(&self, id: &str, kind: &str, role: &str) -> std::result::Result<String, String> {
+        let rpc = {
+            let t = self.table.lock().unwrap_or_else(|e| e.into_inner());
+            t.get(id).map(|e| e.state.rpc.clone()).ok_or_else(|| format!("no member {id}"))?
+        };
+        let req = crate::proto::CommandRequest {
+            kind: kind.into(),
+            role: role.into(),
+            target: id.into(),
+            from: self.id.clone(),
+        };
+        tokio::time::timeout(Duration::from_secs(10), self.peers.command(&rpc, req))
+            .await
+            .map_err(|_| format!("{id} did not answer within 10 seconds"))?
+    }
+
+    /// Ask every live member (and this node) to forget member `id`.
+    pub async fn forget_everywhere(&self, id: &str) -> usize {
+        self.forget(id);
+        let req = crate::proto::CommandRequest {
+            kind: "forget".into(),
+            role: String::new(),
+            target: id.into(),
+            from: self.id.clone(),
+        };
+        let peers: Vec<(String, String)> = self.alive_peers().into_iter().filter(|(p, _)| p != id).collect();
+        let calls = peers.iter().map(|(_, rpc)| self.peers.command(rpc, req.clone()));
+        let done = tokio::time::timeout(Duration::from_secs(5), futures::future::join_all(calls)).await;
+        1 + done.map_or(0, |r| r.iter().filter(|r| r.is_ok()).count())
     }
 
     /// Start gossiping (and mDNS, when that is the discovery method).
@@ -228,6 +305,15 @@ impl Cluster {
             let mut t = self.table.lock().unwrap_or_else(|e| e.into_inner());
             for s in states {
                 if s.id.is_empty() || s.id.len() > 128 {
+                    continue;
+                }
+                if self
+                    .forgotten
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .get(&s.id)
+                    .is_some_and(|(g, at)| s.generation <= *g && at.elapsed() < FORGET_AFTER)
+                {
                     continue;
                 }
                 if s.id == self.id {
@@ -298,6 +384,26 @@ impl Cluster {
         self.routing.read().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
+    /// Remember a peer's clock: its time, against the middle of the round
+    /// trip on this node's clock (the NTP estimate). A slow round trip
+    /// makes a poor estimate, so it replaces a good one only when that is old.
+    fn note_clock(&self, id: &str, sent: i64, back: i64, remote: i64) {
+        let rtt = (back - sent).max(0);
+        let offset = remote - (sent + back) / 2;
+        let mut c = self.clocks.lock().unwrap_or_else(|e| e.into_inner());
+        let keep = c.get(id).is_some_and(|o| o.rtt_ms < rtt && o.at.elapsed() < Duration::from_secs(60));
+        if !keep {
+            c.insert(id.to_string(), Clock { offset_ms: offset, rtt_ms: rtt, at: Instant::now() });
+        }
+    }
+
+    /// Measured clock offset of a peer (its clock minus this node's), when
+    /// measured in the last 5 minutes.
+    pub fn clock_offset(&self, id: &str) -> Option<i64> {
+        let c = self.clocks.lock().unwrap_or_else(|e| e.into_inner());
+        c.get(id).filter(|o| o.at.elapsed() < Duration::from_secs(300)).map(|o| o.offset_ms)
+    }
+
     /// Every member this node knows, this node first.
     pub fn members(&self) -> Vec<Member> {
         let routing = self.routing();
@@ -305,12 +411,15 @@ impl Cluster {
             routing.map.nodes().iter().map(String::as_str).zip(routing.map.counts()).collect();
         let me = self.self_state();
         let mut out = vec![member(&me, true, 0, counts.get(self.id.as_str()).copied().unwrap_or(0))];
+        out[0].clock_offset_ms = Some(0);
         let t = self.table.lock().unwrap_or_else(|e| e.into_inner());
         let mut others: Vec<Member> = t
             .values()
             .map(|e| {
                 let shards = counts.get(e.state.id.as_str()).copied().unwrap_or(0);
-                member(&e.state, self.is_alive(e), e.changed.elapsed().as_millis() as u64, shards)
+                let mut m = member(&e.state, self.is_alive(e), e.changed.elapsed().as_millis() as u64, shards);
+                m.clock_offset_ms = self.clock_offset(&e.state.id);
+                m
             })
             .collect();
         others.sort_by(|a, b| (!a.alive, &a.id).cmp(&(!b.alive, &b.id)));
@@ -338,14 +447,18 @@ impl Cluster {
             let calls = targets.iter().map(|addr| {
                 let me = me.clone();
                 async move {
+                    let sent = now_ms();
                     let r = tokio::time::timeout(wait, this.peers.gossip(addr, &this.cfg.cluster_id, me)).await;
-                    (addr, r)
+                    (addr, sent, now_ms(), r)
                 }
             });
-            for (addr, r) in futures::future::join_all(calls).await {
+            for (addr, sent, back, r) in futures::future::join_all(calls).await {
                 match r {
-                    Ok(Ok(states)) => {
-                        self.merge(states);
+                    Ok(Ok(reply)) => {
+                        if !reply.id.is_empty() && reply.now_ms > 0 {
+                            self.note_clock(&reply.id, sent, back, reply.now_ms);
+                        }
+                        self.merge(reply.members);
                     }
                     Ok(Err(e)) => {
                         self.counters.gossip_errors.fetch_add(1, Relaxed);
@@ -544,7 +657,14 @@ fn member(s: &MemberState, alive: bool, last_seen_ms: u64, shards: usize) -> Mem
         last_seen_ms,
         shards,
         stats: serde_json::from_str(&s.stats).unwrap_or_default(),
+        clock_offset_ms: None,
     }
+}
+
+struct Clock {
+    offset_ms: i64,
+    rtt_ms: i64,
+    at: Instant,
 }
 
 fn hostname() -> Option<String> {
