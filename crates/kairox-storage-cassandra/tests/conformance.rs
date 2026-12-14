@@ -82,7 +82,9 @@ async fn security_records() {
     let mut all = store.kv_list().await.unwrap();
     all.sort();
     assert_eq!(all, vec![("admin".into(), "{\"hash\":\"x\"}".into()), ("apikey/1".into(), "b".into())]);
+    assert_eq!(store.kv_get("apikey/1").await.unwrap().as_deref(), Some("b"), "one record, read now");
     store.kv_delete("apikey/1").await.unwrap();
+    assert_eq!(store.kv_get("apikey/1").await.unwrap(), None);
     assert_eq!(store.kv_list().await.unwrap().len(), 1);
 
     // Job records live in their own table.
@@ -212,6 +214,15 @@ async fn cassandra_audit_signatures_on_an_older_table() {
     let day = kairox_storage_cassandra::audit_day(row.time);
     let mut got = store.audit_rows(day, 0, i64::MAX).await.expect("rows");
     got.sort_by(|a, b| a.id.cmp(&b.id));
-    assert_eq!(got, vec![row, unsigned]);
+    assert_eq!(got, vec![row.clone(), unsigned.clone()]);
+    // A change recorded before it runs (`security.audit_required`): its
+    // result, with the same time and id, replaces the pending row.
+    let pending = kairox_storage_cassandra::AuditRow { id: "1-2".into(), outcome: "pending".into(), ..row.clone() };
+    store.audit_append(&pending, 0).await.expect("append pending");
+    let done = kairox_storage_cassandra::AuditRow { outcome: "ok".into(), ..pending.clone() };
+    store.audit_append(&done, 0).await.expect("append result");
+    let mut got = store.audit_rows(day, 0, i64::MAX).await.expect("rows");
+    got.sort_by(|a, b| a.id.cmp(&b.id));
+    assert_eq!(got, vec![row, unsigned, done]);
     drop_keyspace(&store).await;
 }

@@ -695,6 +695,68 @@
             "basic": []
           }
         ]
+      },
+      "patch": {
+        "tags": [
+          "security"
+        ],
+        "summary": "Rename an API key or change its expiry.",
+        "operationId": "update_key",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Key id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/KeyUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UpdatedKey"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "basic": []
+          }
+        ]
       }
     },
     "/api/v1/assets": {
@@ -2979,6 +3041,70 @@
         ]
       }
     },
+    "/api/v1/lockouts": {
+      "get": {
+        "tags": [
+          "security"
+        ],
+        "summary": "Accounts locked now after failed sign-ins or signatures (admin only).",
+        "operationId": "list_lockouts",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LockoutList"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "basic": []
+          }
+        ]
+      }
+    },
+    "/api/v1/lockouts/{name}": {
+      "delete": {
+        "tags": [
+          "security"
+        ],
+        "summary": "Unlock an account (also `admin`).",
+        "operationId": "unlock_account",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "description": "Account name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Unlocked"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "basic": []
+          }
+        ]
+      }
+    },
     "/api/v1/metadata/{service}": {
       "get": {
         "tags": [
@@ -5219,6 +5345,14 @@
             "type": "integer",
             "format": "int64",
             "description": "Milliseconds since the epoch."
+          },
+          "expires": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When the key stops working (milliseconds since the epoch); absent: never."
           }
         }
       },
@@ -5570,6 +5704,13 @@
           "source"
         ],
         "properties": {
+          "id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Set when the event was first written as `pending` (audit-safe changes)."
+          },
           "time": {
             "type": "integer",
             "format": "int64",
@@ -5628,7 +5769,8 @@
         "enum": [
           "ok",
           "denied",
-          "failed"
+          "failed",
+          "pending"
         ]
       },
       "AuthStatus": {
@@ -5638,7 +5780,9 @@
           "setup_required",
           "ready",
           "principal",
-          "policy"
+          "policy",
+          "login_banner",
+          "login_banner_must_accept"
         ],
         "properties": {
           "access_mode": {
@@ -5657,6 +5801,14 @@
           },
           "policy": {
             "$ref": "#/components/schemas/SecurityPolicy"
+          },
+          "login_banner": {
+            "type": "string",
+            "description": "System use notification to show before sign-in (`security.login_banner`); empty: none."
+          },
+          "login_banner_must_accept": {
+            "type": "boolean",
+            "description": "The person must accept the notice (`accept_banner` on login)."
           }
         }
       },
@@ -6871,6 +7023,26 @@
           }
         }
       },
+      "KeyUpdate": {
+        "type": "object",
+        "description": "Change a key: members left out stay as they are.",
+        "properties": {
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "expires": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "New expiry (milliseconds since the epoch); `null` removes it (not\nallowed when a longest key life is set)."
+          }
+        }
+      },
       "KeyspaceReplication": {
         "type": "object",
         "required": [
@@ -7059,6 +7231,59 @@
           }
         }
       },
+      "Lockout": {
+        "type": "object",
+        "description": "An account locked after failed sign-ins or signatures.",
+        "required": [
+          "user",
+          "failures",
+          "locked_until",
+          "locked_at",
+          "source"
+        ],
+        "properties": {
+          "user": {
+            "type": "string",
+            "description": "The account name (`admin` for the built-in administrator)."
+          },
+          "failures": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "Failed attempts in the current window (milliseconds since the epoch)."
+          },
+          "locked_until": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Locked until then (milliseconds since the epoch)."
+          },
+          "locked_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When the lock began."
+          },
+          "source": {
+            "type": "string",
+            "description": "Client address of the attempt that locked the account."
+          }
+        }
+      },
+      "LockoutList": {
+        "type": "object",
+        "required": [
+          "lockouts"
+        ],
+        "properties": {
+          "lockouts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Lockout"
+            }
+          }
+        }
+      },
       "Login": {
         "type": "object",
         "required": [
@@ -7071,6 +7296,13 @@
           },
           "password": {
             "type": "string"
+          },
+          "accept_banner": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "The person accepted the system use notice; required when\n`login_banner_must_accept` is true."
           }
         }
       },
@@ -7855,6 +8087,14 @@
               "$ref": "#/components/schemas/KeyRule"
             },
             "description": "Several pattern and permission pairs (`metric1` read, `metric2`\nwrite); replaces `permission` and `metrics`."
+          },
+          "expires": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When the key stops working (milliseconds since the epoch, in the\nfuture). Leave out for a key that never expires; required within\n`security.api_key_max_days` when that is set."
           }
         }
       },
@@ -8181,6 +8421,14 @@
                 "items": {
                   "$ref": "#/components/schemas/KeyRule"
                 }
+              },
+              "expires": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int64",
+                "description": "When the key stops working (milliseconds since the epoch); null: never."
               },
               "kind": {
                 "type": "string",
@@ -8850,7 +9098,12 @@
           "session_max_hours",
           "session_idle_minutes",
           "signatures_required",
-          "signature_meanings"
+          "signature_meanings",
+          "lockout_failures",
+          "lockout_window_minutes",
+          "lockout_minutes",
+          "api_key_max_days",
+          "audit_required"
         ],
         "properties": {
           "password_min_length": {
@@ -8882,6 +9135,34 @@
               "type": "string"
             },
             "description": "Meanings a signature may have."
+          },
+          "lockout_failures": {
+            "type": "integer",
+            "format": "int64",
+            "description": "An account is locked after this many failed sign-ins or signatures (0: never).",
+            "minimum": 0
+          },
+          "lockout_window_minutes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "... within this many minutes.",
+            "minimum": 0
+          },
+          "lockout_minutes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How long a lock lasts.",
+            "minimum": 0
+          },
+          "api_key_max_days": {
+            "type": "integer",
+            "format": "int64",
+            "description": "New API keys must expire within this many days (0: no limit).",
+            "minimum": 0
+          },
+          "audit_required": {
+            "type": "boolean",
+            "description": "Changes are refused while the audit log cannot record them."
           }
         }
       },
@@ -9169,6 +9450,7 @@
           "bool",
           "integer",
           "text",
+          "paragraph",
           "path",
           "address",
           "choice",
@@ -9572,6 +9854,17 @@
           "months",
           "years"
         ]
+      },
+      "UpdatedKey": {
+        "type": "object",
+        "required": [
+          "key"
+        ],
+        "properties": {
+          "key": {
+            "$ref": "#/components/schemas/ApiKey"
+          }
+        }
       },
       "User": {
         "type": "object",

@@ -3,7 +3,7 @@
 // regenerated (`npm run gen:api`); then these can become aliases of
 // components['schemas']['SettingsView'] and friends.
 
-export type SettingType = 'bool' | 'integer' | 'text' | 'path' | 'address' | 'choice' | 'list' | 'map' | 'options'
+export type SettingType = 'bool' | 'integer' | 'text' | 'paragraph' | 'path' | 'address' | 'choice' | 'list' | 'map' | 'options'
 export type SettingSource = 'default' | 'file' | 'ui' | 'env'
 
 export interface SettingSection {

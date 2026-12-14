@@ -103,6 +103,7 @@ export type LimitTargetKind = Schemas['LimitTargetKind']
 export type AuditOutcome = Schemas['AuditOutcome']
 export type Signature = Schemas['Signature']
 export type SecurityPolicy = Schemas['SecurityPolicy']
+export type Lockout = Schemas['Lockout']
 export interface AuditFilter {
   from?: number
   to?: number
@@ -240,7 +241,9 @@ export const api = {
 
   authStatus: () => request<AuthStatus>('/api/v1/auth/status'),
   setup: (token: string, password: string) => request<void>('/api/v1/auth/setup', post({ token, password })),
-  login: (password: string, username = 'admin') => request<void>('/api/v1/auth/login', post({ username, password })),
+  /** `acceptBanner`: the person ticked "I agree" under the sign-in notice. */
+  login: (password: string, username = 'admin', acceptBanner = false) =>
+    request<void>('/api/v1/auth/login', post({ username, password, accept_banner: acceptBanner })),
   logout: () => request<void>('/api/v1/auth/logout', post({})),
   changePassword: (current: string, next: string) =>
     request<void>('/api/v1/auth/password', post({ current, new: next })),
@@ -250,8 +253,15 @@ export const api = {
   createApiKey: (name: string, permission: Permission, metrics: string[] = []) =>
     request<{ key: ApiKey; secret: string }>('/api/v1/apikeys', post({ name, permission, metrics })),
   /** A key with several rules: `metric1` read, `metric2` write. */
-  createApiKeyRules: (name: string, rules: KeyRule[]) =>
-    request<{ key: ApiKey; secret: string }>('/api/v1/apikeys', post({ name, rules })),
+  createApiKeyRules: (name: string, rules: KeyRule[], expires?: number | null) =>
+    request<{ key: ApiKey; secret: string }>('/api/v1/apikeys', post({ name, rules, expires: expires ?? undefined })),
+  /** Rename a key or change its expiry (`null` removes it). */
+  updateApiKey: (id: string, u: { name?: string; expires?: number | null }) =>
+    request<{ key: ApiKey }>(`/api/v1/apikeys/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(u) }),
+  /** Accounts locked after failed sign-ins. */
+  lockouts: () => request<{ lockouts: Lockout[] }>('/api/v1/lockouts').then((r) => r.lockouts),
+  unlockAccount: (name: string) =>
+    request<void>(`/api/v1/lockouts/${encodeURIComponent(name)}`, { method: 'DELETE' }),
 
   users: () => request<{ users: User[] }>('/api/v1/users').then((r) => r.users),
   createUser: (u: NewUser) => request<User>('/api/v1/users', post(u)),

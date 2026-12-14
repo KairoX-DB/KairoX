@@ -211,7 +211,8 @@ export interface paths {
         delete: operations["revoke_key"];
         options?: never;
         head?: never;
-        patch?: never;
+        /** Rename an API key or change its expiry. */
+        patch: operations["update_key"];
         trace?: never;
     };
     "/api/v1/assets": {
@@ -965,6 +966,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/lockouts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Accounts locked now after failed sign-ins or signatures (admin only). */
+        get: operations["list_lockouts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/lockouts/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Unlock an account (also `admin`). */
+        delete: operations["unlock_account"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/metadata/{service}": {
         parameters: {
             query?: never;
@@ -1681,6 +1716,11 @@ export interface components {
              * @description Milliseconds since the epoch.
              */
             created: number;
+            /**
+             * Format: int64
+             * @description When the key stops working (milliseconds since the epoch); absent: never.
+             */
+            expires?: number | null;
         };
         Asset: {
             id: string;
@@ -1795,6 +1835,8 @@ export interface components {
         };
         /** @description One audit event. */
         AuditEvent: {
+            /** @description Set when the event was first written as `pending` (audit-safe changes). */
+            id?: string | null;
             /**
              * Format: int64
              * @description Milliseconds since the epoch.
@@ -1815,7 +1857,7 @@ export interface components {
             events: components["schemas"]["AuditEvent"][];
         };
         /** @enum {string} */
-        AuditOutcome: "ok" | "denied" | "failed";
+        AuditOutcome: "ok" | "denied" | "failed" | "pending";
         AuthStatus: {
             access_mode: components["schemas"]["AccessMode"];
             /** @description True until the admin password is set. */
@@ -1824,6 +1866,10 @@ export interface components {
             ready: boolean;
             principal: components["schemas"]["Principal"];
             policy: components["schemas"]["SecurityPolicy"];
+            /** @description System use notification to show before sign-in (`security.login_banner`); empty: none. */
+            login_banner: string;
+            /** @description The person must accept the notice (`accept_banner` on login). */
+            login_banner_must_accept: boolean;
         };
         /** @description A named link from an asset to the series that measure it. */
         Binding: {
@@ -2287,6 +2333,16 @@ export interface components {
                 [key: string]: string[];
             };
         };
+        /** @description Change a key: members left out stay as they are. */
+        KeyUpdate: {
+            name?: string | null;
+            /**
+             * Format: int64
+             * @description New expiry (milliseconds since the epoch); `null` removes it (not
+             *     allowed when a longest key life is set).
+             */
+            expires?: number | null;
+        };
         KeyspaceReplication: {
             name: string;
             strategy: string;
@@ -2357,9 +2413,36 @@ export interface components {
              */
             ingest_points_per_second?: number | null;
         };
+        /** @description An account locked after failed sign-ins or signatures. */
+        Lockout: {
+            /** @description The account name (`admin` for the built-in administrator). */
+            user: string;
+            /** @description Failed attempts in the current window (milliseconds since the epoch). */
+            failures: number[];
+            /**
+             * Format: int64
+             * @description Locked until then (milliseconds since the epoch).
+             */
+            locked_until: number;
+            /**
+             * Format: int64
+             * @description When the lock began.
+             */
+            locked_at: number;
+            /** @description Client address of the attempt that locked the account. */
+            source: string;
+        };
+        LockoutList: {
+            lockouts: components["schemas"]["Lockout"][];
+        };
         Login: {
             username: string;
             password: string;
+            /**
+             * @description The person accepted the system use notice; required when
+             *     `login_banner_must_accept` is true.
+             */
+            accept_banner?: boolean | null;
         };
         /** @description One node as this node sees it. */
         Member: {
@@ -2636,6 +2719,13 @@ export interface components {
              *     write); replaces `permission` and `metrics`.
              */
             rules?: components["schemas"]["KeyRule"][] | null;
+            /**
+             * Format: int64
+             * @description When the key stops working (milliseconds since the epoch, in the
+             *     future). Leave out for a key that never expires; required within
+             *     `security.api_key_max_days` when that is set.
+             */
+            expires?: number | null;
         };
         NewRule: {
             subject: components["schemas"]["Subject"];
@@ -2763,6 +2853,11 @@ export interface components {
             permission: components["schemas"]["Permission"];
             metrics: string[];
             rules: components["schemas"]["KeyRule"][];
+            /**
+             * Format: int64
+             * @description When the key stops working (milliseconds since the epoch); null: never.
+             */
+            expires?: number | null;
             /** @enum {string} */
             kind: "api_key";
         };
@@ -2991,6 +3086,28 @@ export interface components {
             signatures_required: string[];
             /** @description Meanings a signature may have. */
             signature_meanings: string[];
+            /**
+             * Format: int64
+             * @description An account is locked after this many failed sign-ins or signatures (0: never).
+             */
+            lockout_failures: number;
+            /**
+             * Format: int64
+             * @description ... within this many minutes.
+             */
+            lockout_window_minutes: number;
+            /**
+             * Format: int64
+             * @description How long a lock lasts.
+             */
+            lockout_minutes: number;
+            /**
+             * Format: int64
+             * @description New API keys must expire within this many days (0: no limit).
+             */
+            api_key_max_days: number;
+            /** @description Changes are refused while the audit log cannot record them. */
+            audit_required: boolean;
         };
         SeriesResult: {
             name: string;
@@ -3073,7 +3190,7 @@ export interface components {
         /** @enum {string} */
         SettingSource: "default" | "file" | "ui" | "env";
         /** @enum {string} */
-        SettingType: "bool" | "integer" | "text" | "path" | "address" | "choice" | "list" | "map" | "options";
+        SettingType: "bool" | "integer" | "text" | "paragraph" | "path" | "address" | "choice" | "list" | "map" | "options";
         /**
          * @description New values by key; null unsets an optional setting.
          * @example {
@@ -3202,6 +3319,9 @@ export interface components {
         SubjectKind: "user" | "group";
         /** @enum {string} */
         TimeUnit: "milliseconds" | "seconds" | "minutes" | "hours" | "days" | "weeks" | "months" | "years";
+        UpdatedKey: {
+            key: components["schemas"]["ApiKey"];
+        };
         /** @description A local user (never the password hash). */
         User: {
             /** @description 1 to 64 of `a-z 0-9 . _ -`. */
@@ -3710,6 +3830,48 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Errors"];
+                };
+            };
+        };
+    };
+    update_key: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Key id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["KeyUpdate"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpdatedKey"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Errors"];
+                };
             };
             404: {
                 headers: {
@@ -5273,6 +5435,54 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["Errors"];
                 };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Errors"];
+                };
+            };
+        };
+    };
+    list_lockouts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LockoutList"];
+                };
+            };
+        };
+    };
+    unlock_account: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Account name */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Unlocked */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             404: {
                 headers: {

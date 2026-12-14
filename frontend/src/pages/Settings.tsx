@@ -630,6 +630,18 @@ function Control({
         )}
       </InputGroup>
     )
+  if (e.type === 'paragraph')
+    return (
+      <Form.Control
+        id={id}
+        as="textarea"
+        rows={4}
+        value={text}
+        disabled={disabled}
+        placeholder={e.placeholder ?? (e.optional ? 'Not set' : '')}
+        onChange={(ev) => onChange(ev.target.value)}
+      />
+    )
   if (e.type === 'list' || e.type === 'map')
     return (
       <>

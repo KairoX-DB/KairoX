@@ -86,6 +86,10 @@ path = "fuzz/fuzz.rs"
 name = "signatures"
 path = "api/signatures.rs"
 
+[[test]]
+name = "sl2"
+path = "api/sl2.rs"
+
 [dependencies]
 axum.workspace = true
 http-body-util.workspace = true

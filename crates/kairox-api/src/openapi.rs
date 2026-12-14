@@ -24,7 +24,7 @@ use utoipa::{OpenApi, ToSchema};
         write, query, query_tags, delete_points, delete_metric, metric_names, tag_names, tag_values, version,
         meta_service_keys, meta_keys, meta_get, meta_put, meta_delete, features, feature,
         health_check, health_status, stats, crate::cluster::get, crate::cluster::storage, metrics, auth_status, auth_setup, auth_login, auth_logout, auth_password,
-        list_keys, create_key, revoke_key, list_jobs, submit_job, import_job, get_job, cancel_job, delete_job,
+        list_keys, create_key, update_key, revoke_key, list_lockouts, unlock_account, list_jobs, submit_job, import_job, get_job, cancel_job, delete_job,
         job_file, test_job_storage, list_schedules, create_schedule, delete_schedule, run_schedule, config_restore,
         list_rollups, create_rollup, get_rollup, update_rollup, delete_rollup, rollup_status, run_rollup,
         list_queries, kill_query, correct, correction_history, create_annotation, query_annotations,
@@ -40,7 +40,7 @@ use utoipa::{OpenApi, ToSchema};
     components(schemas(
         Metric, DataPoint, Quality, QueryRequest, MetricQuery, RelativeTime, TimeUnit, GroupBy, Aggregator,
         QueryResponse, MetricResult, SeriesResult, Errors, Results, Version, AuthStatus, AccessMode, Principal,
-        ScoreThreshold, Permission, KeyRule, ApiKey, NewKey, CreatedKey, KeyList, Setup, Login, PasswordChange, NewJob, ExportFormat,
+        ScoreThreshold, Permission, KeyRule, ApiKey, NewKey, KeyUpdate, UpdatedKey, CreatedKey, KeyList, Lockout, LockoutList, Setup, Login, PasswordChange, NewJob, ExportFormat,
         ExportCompression, ImportFormat, RestoreMode, JobStatus, JobProgress, JobFile, Job, JobList, StorageTest, RestoreRequest, RestoreReport,
         ScheduledJob, NewSchedule, Schedule, ScheduleList, RollupTask, Rollup, RollupCreated, RollupStatus,
         RollupRunStatus, Correction, Corrected, CorrectionQuery, CorrectionHistory, NewAnnotation, Annotation,
@@ -345,6 +345,9 @@ pub enum Principal {
         permission: Permission,
         metrics: Vec<String>,
         rules: Vec<KeyRule>,
+        /// When the key stops working (milliseconds since the epoch); null: never.
+        #[serde(default)]
+        expires: Option<i64>,
     },
 }
 
@@ -370,6 +373,10 @@ pub struct AuthStatus {
     pub ready: bool,
     pub principal: Principal,
     pub policy: SecurityPolicy,
+    /// System use notification to show before sign-in (`security.login_banner`); empty: none.
+    pub login_banner: String,
+    /// The person must accept the notice (`accept_banner` on login).
+    pub login_banner_must_accept: bool,
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -385,6 +392,9 @@ pub struct ApiKey {
     pub rules: Vec<KeyRule>,
     /// Milliseconds since the epoch.
     pub created: i64,
+    /// When the key stops working (milliseconds since the epoch); absent: never.
+    #[serde(default)]
+    pub expires: Option<i64>,
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -407,6 +417,47 @@ pub struct NewKey {
     /// write); replaces `permission` and `metrics`.
     #[serde(default)]
     pub rules: Option<Vec<KeyRule>>,
+    /// When the key stops working (milliseconds since the epoch, in the
+    /// future). Leave out for a key that never expires; required within
+    /// `security.api_key_max_days` when that is set.
+    #[serde(default)]
+    pub expires: Option<i64>,
+}
+
+/// Change a key: members left out stay as they are.
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct KeyUpdate {
+    #[serde(default)]
+    pub name: Option<String>,
+    /// New expiry (milliseconds since the epoch); `null` removes it (not
+    /// allowed when a longest key life is set).
+    #[serde(default)]
+    pub expires: Option<i64>,
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct UpdatedKey {
+    pub key: ApiKey,
+}
+
+/// An account locked after failed sign-ins or signatures.
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct Lockout {
+    /// The account name (`admin` for the built-in administrator).
+    pub user: String,
+    /// Failed attempts in the current window (milliseconds since the epoch).
+    pub failures: Vec<i64>,
+    /// Locked until then (milliseconds since the epoch).
+    pub locked_until: i64,
+    /// When the lock began.
+    pub locked_at: i64,
+    /// Client address of the attempt that locked the account.
+    pub source: String,
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct LockoutList {
+    pub lockouts: Vec<Lockout>,
 }
 
 /// A local user (never the password hash).
@@ -734,11 +785,18 @@ pub enum AuditOutcome {
     Denied,
     /// Allowed but failed (bad input, storage error).
     Failed,
+    /// Recorded before a change ran (`security.audit_required`) and not yet
+    /// replaced by its result: the change was let through, but its result
+    /// could not be recorded.
+    Pending,
 }
 
 /// One audit event.
 #[derive(Serialize, Deserialize, ToSchema)]
 pub struct AuditEvent {
+    /// Set when the event was first written as `pending` (audit-safe changes).
+    #[serde(default)]
+    pub id: Option<String>,
     /// Milliseconds since the epoch.
     pub time: i64,
     /// `admin`, `user:<name>`, `api_key:<id>` or `anonymous`.
@@ -800,6 +858,16 @@ pub struct SecurityPolicy {
     pub signatures_required: Vec<String>,
     /// Meanings a signature may have.
     pub signature_meanings: Vec<String>,
+    /// An account is locked after this many failed sign-ins or signatures (0: never).
+    pub lockout_failures: u64,
+    /// ... within this many minutes.
+    pub lockout_window_minutes: u64,
+    /// How long a lock lasts.
+    pub lockout_minutes: u64,
+    /// New API keys must expire within this many days (0: no limit).
+    pub api_key_max_days: u64,
+    /// Changes are refused while the audit log cannot record them.
+    pub audit_required: bool,
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -825,6 +893,10 @@ pub struct Setup {
 pub struct Login {
     pub username: String,
     pub password: String,
+    /// The person accepted the system use notice; required when
+    /// `login_banner_must_accept` is true.
+    #[serde(default)]
+    pub accept_banner: Option<bool>,
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -1491,6 +1563,24 @@ fn list_keys() {}
 #[utoipa::path(post, path = "/api/v1/apikeys", tag = "security", request_body = NewKey,
     responses((status = 201, body = CreatedKey), (status = 400, body = Errors)), security(("basic" = [])))]
 fn create_key() {}
+
+/// Rename an API key or change its expiry.
+#[utoipa::path(patch, path = "/api/v1/apikeys/{id}", tag = "security", request_body = KeyUpdate,
+    params(("id" = String, Path, description = "Key id")),
+    responses((status = 200, body = UpdatedKey), (status = 400, body = Errors), (status = 404, body = Errors)),
+    security(("basic" = [])))]
+fn update_key() {}
+
+/// Accounts locked now after failed sign-ins or signatures (admin only).
+#[utoipa::path(get, path = "/api/v1/lockouts", tag = "security", responses((status = 200, body = LockoutList)),
+    security(("basic" = [])))]
+fn list_lockouts() {}
+
+/// Unlock an account (also `admin`).
+#[utoipa::path(delete, path = "/api/v1/lockouts/{name}", tag = "security",
+    params(("name" = String, Path, description = "Account name")),
+    responses((status = 204, description = "Unlocked"), (status = 404, body = Errors)), security(("basic" = [])))]
+fn unlock_account() {}
 
 /// Revoke an API key.
 #[utoipa::path(delete, path = "/api/v1/apikeys/{id}", tag = "security",
