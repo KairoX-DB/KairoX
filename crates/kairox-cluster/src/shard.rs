@@ -32,6 +32,15 @@ fn score(node: &str, shard: u16) -> u64 {
     XxHash3_64::oneshot_with_seed(0x6b61_6972_6f78, &b)
 }
 
+/// Rendezvous score of `candidate` as the WAL replication peer of `origin`.
+pub(crate) fn pair_score(origin: &str, candidate: &str) -> u64 {
+    let mut b = Vec::with_capacity(origin.len() + candidate.len() + 1);
+    b.extend_from_slice(origin.as_bytes());
+    b.push(0xff);
+    b.extend_from_slice(candidate.as_bytes());
+    XxHash3_64::oneshot_with_seed(0x7265_706c, &b)
+}
+
 /// Which node owns each shard, for one set of shard-owning nodes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ShardMap {

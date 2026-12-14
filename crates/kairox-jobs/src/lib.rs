@@ -10,6 +10,8 @@
 //!   the normal write path. A dry run only validates.
 //! - [`backup`]: the security records and the config file in one
 //!   passphrase-encrypted file; [`backup::restore`] reads it back.
+//! - [`pack`]: pack closed hours of stored points into compressed blocks.
+//! - [`snapshot`]: a copy of every data table in one file, and restoring it.
 //!
 //! Exports can be encrypted with a passphrase ([`crypt`]); imports detect
 //! encrypted files and decrypt them.
@@ -30,7 +32,9 @@ pub mod crypt;
 pub mod export;
 pub mod import;
 pub mod kairosdb;
+pub mod pack;
 pub mod schedule;
+pub mod snapshot;
 pub mod storage;
 
 use kairox_auth::SecretStore;
@@ -88,6 +92,12 @@ pub enum JobSpec {
     ConfigBackup(backup::BackupSpec),
     /// Apply a compression rule to stored data.
     Compress(compress::CompressSpec),
+    /// Pack closed hours into compressed blocks (Cassandra).
+    PackBlocks(pack::PackSpec),
+    /// Copy every data table into one file (Cassandra).
+    DbSnapshot(snapshot::SnapshotSpec),
+    /// Write a snapshot back.
+    DbRestore(snapshot::RestoreSpec),
 }
 
 impl JobSpec {
@@ -97,7 +107,11 @@ impl JobSpec {
             JobSpec::ConfigBackup(_) => true,
             JobSpec::Export(e) => e.encrypted,
             JobSpec::Import(i) => i.encrypted,
-            JobSpec::ImportKairosdb(_) | JobSpec::Compress(_) => false,
+            JobSpec::ImportKairosdb(_)
+            | JobSpec::Compress(_)
+            | JobSpec::PackBlocks(_)
+            | JobSpec::DbSnapshot(_)
+            | JobSpec::DbRestore(_) => false,
         }
     }
 
@@ -108,6 +122,9 @@ impl JobSpec {
             JobSpec::ImportKairosdb(_) => "import_kairosdb",
             JobSpec::ConfigBackup(_) => "config_backup",
             JobSpec::Compress(_) => "compress",
+            JobSpec::PackBlocks(_) => "pack_blocks",
+            JobSpec::DbSnapshot(_) => "db_snapshot",
+            JobSpec::DbRestore(_) => "db_restore",
         }
     }
 }
@@ -343,6 +360,10 @@ pub(crate) struct Inner {
     slots: Semaphore,
     /// Reads KairosDB keyspaces; set when the backend is Cassandra.
     kairosdb: std::sync::OnceLock<Arc<dyn kairosdb::KairosDbConnect>>,
+    /// Packs points into compressed blocks; set when the backend is Cassandra.
+    packer: std::sync::OnceLock<Arc<dyn kairox_storage::BlockPacking>>,
+    /// Saves and restores the database; set when the backend is Cassandra.
+    snapshots: std::sync::OnceLock<Arc<dyn kairox_storage::Snapshots>>,
     /// In a cluster: true while this node is the leader that runs schedules.
     leader: std::sync::OnceLock<Box<dyn Fn() -> bool + Send + Sync>>,
 }
@@ -408,6 +429,8 @@ impl Jobs {
                 remote,
                 schedules: Mutex::default(),
                 kairosdb: Default::default(),
+                packer: Default::default(),
+                snapshots: Default::default(),
                 leader: Default::default(),
             }),
         };
@@ -432,7 +455,13 @@ impl Jobs {
                 continue;
             };
             if !job.status.finished() {
-                if job.spec.needs_secret() {
+                if matches!(job.spec, JobSpec::DbRestore(_)) {
+                    // Never repeated unattended: a replace would wipe what was written since.
+                    job.status = Status::Failed;
+                    job.error = Some("the node restarted during the restore; check the data and start it again".into());
+                    job.finished = Some(now_ms());
+                    job.expires = Some(now_ms() + jobs.inner.cfg.retention.as_millis() as i64);
+                } else if job.spec.needs_secret() {
                     job.status = Status::Failed;
                     job.error = Some(format!(
                         "the node restarted before the {} finished; passphrases are not stored, so start it again",
@@ -486,6 +515,16 @@ impl Jobs {
         let _ = self.inner.kairosdb.set(c);
     }
 
+    /// Enable `pack_blocks` jobs.
+    pub fn set_packer(&self, p: Arc<dyn kairox_storage::BlockPacking>) {
+        let _ = self.inner.packer.set(p);
+    }
+
+    /// Enable `db_snapshot` and `db_restore` jobs.
+    pub fn set_snapshots(&self, s: Arc<dyn kairox_storage::Snapshots>) {
+        let _ = self.inner.snapshots.set(s);
+    }
+
     pub fn config(&self) -> &JobsConfig {
         &self.inner.cfg
     }
@@ -536,6 +575,26 @@ impl Jobs {
                 }
             }
             JobSpec::Compress(c) => c.validate().map_err(SubmitError::Invalid)?,
+            JobSpec::DbSnapshot(s) => {
+                if s.keep_days > 3650 {
+                    return Err(SubmitError::Invalid("keep_days must be 3650 or less (0 keeps it)".into()));
+                }
+                if self.inner.snapshots.get().is_none() {
+                    return Err(SubmitError::Invalid(snapshot::not_available().to_string()));
+                }
+            }
+            JobSpec::DbRestore(r) => {
+                if self.inner.snapshots.get().is_none() {
+                    return Err(SubmitError::Invalid(snapshot::not_available().to_string()));
+                }
+                snapshot::check_restore(self, r)?;
+            }
+            JobSpec::PackBlocks(p) => {
+                p.validate().map_err(SubmitError::Invalid)?;
+                if self.inner.packer.get().is_none() {
+                    return Err(SubmitError::Invalid(pack::not_available().to_string()));
+                }
+            }
             JobSpec::ConfigBackup(b) => {
                 backup::check_passphrase(&b.passphrase).map_err(SubmitError::Invalid)?;
                 secret = Some(std::mem::take(&mut b.passphrase));
@@ -697,7 +756,13 @@ impl Jobs {
                     j.status = status;
                     j.error = error;
                     j.finished = Some(now_ms());
-                    j.expires = Some(now_ms() + retention);
+                    j.expires = match &j.spec {
+                        // Snapshots are kept for their own time, or until deleted.
+                        JobSpec::DbSnapshot(s) if status == Status::Succeeded => {
+                            (s.keep_days > 0).then(|| now_ms() + s.keep_days as i64 * 86_400_000)
+                        }
+                        _ => Some(now_ms() + retention),
+                    };
                     if let Some(o) = outcome {
                         j.files = o.files;
                         j.summary = Some(o.summary);
@@ -733,6 +798,18 @@ impl Jobs {
                     None => Err(kairosdb::not_available()),
                 },
                 JobSpec::Compress(s) => compress::run(&ctx, s).await,
+                JobSpec::DbSnapshot(_) => match inner.snapshots.get() {
+                    Some(d) => snapshot::run_snapshot(&ctx, d.as_ref()).await,
+                    None => Err(snapshot::not_available()),
+                },
+                JobSpec::DbRestore(s) => match inner.snapshots.get() {
+                    Some(d) => snapshot::run_restore(&ctx, s, d.as_ref()).await,
+                    None => Err(snapshot::not_available()),
+                },
+                JobSpec::PackBlocks(s) => match inner.packer.get() {
+                    Some(p) => pack::run(&ctx, s, p.as_ref()).await,
+                    None => Err(pack::not_available()),
+                },
                 JobSpec::ConfigBackup(_) => match secret {
                     Some(p) => backup::run(&ctx, &p).await,
                     None => Err(Error::Storage("the passphrase is gone; start the backup again".into())),

@@ -748,3 +748,177 @@ async fn compress_existing_data() {
     }
     assert_eq!(stored(store.clone(), series[2].clone()).await.len(), original[2].len(), "other tags untouched");
 }
+
+/// Records what a pack job asks for.
+#[derive(Default)]
+struct FakePacker {
+    calls: Mutex<Vec<(String, i64, i64, bool)>>,
+}
+
+#[async_trait::async_trait]
+impl kairox_storage::BlockPacking for FakePacker {
+    async fn pack_parts(&self, _m: &str, _t: &Tags, before: i64) -> Result<Vec<i64>> {
+        Ok([0, 1000, 2000].into_iter().filter(|&p| p < before).collect())
+    }
+    async fn pack_part(
+        &self,
+        m: &str,
+        _t: &Tags,
+        part: i64,
+        before: i64,
+        dry_run: bool,
+    ) -> Result<kairox_storage::PackStats> {
+        self.calls.lock().unwrap().push((m.to_string(), part, before, dry_run));
+        Ok(kairox_storage::PackStats { windows: 1, points: 10, row_bytes: 170, block_bytes: 17, ..Default::default() })
+    }
+}
+
+#[tokio::test]
+async fn pack_blocks_job() {
+    let dir = tempfile::tempdir().unwrap();
+    let jobs = jobs_on(sample().await, dir.path()).await;
+    let spec = |json: serde_json::Value| -> JobSpec { serde_json::from_value(json).unwrap() };
+    let r = jobs.submit(spec(serde_json::json!({"type": "pack_blocks"})), "admin").await;
+    assert!(matches!(r, Err(SubmitError::Invalid(m)) if m.contains("Cassandra")), "refused without Cassandra");
+    let packer = Arc::new(FakePacker::default());
+    jobs.set_packer(packer.clone());
+    let bad = jobs.submit(spec(serde_json::json!({"type": "pack_blocks", "min_age_hours": 0})), "admin").await;
+    assert!(matches!(bad, Err(SubmitError::Invalid(_))));
+
+    let dry = serde_json::json!({"type": "pack_blocks", "metrics": ["boiler.*"], "dry_run": true, "min_age_hours": 2});
+    let j = finish(&jobs, &jobs.submit(spec(dry), "admin").await.unwrap().id).await;
+    assert_eq!(j.status, Status::Succeeded, "{j:?}");
+    let s = j.summary.unwrap();
+    assert_eq!((s["series"].as_u64(), s["points"].as_u64()), (Some(2), Some(60)), "{s}");
+    assert_eq!(s["ratio"].as_f64(), Some(10.0));
+    assert_eq!(j.progress.done, 2);
+    let calls = packer.calls.lock().unwrap().clone();
+    assert_eq!(calls.len(), 6);
+    assert!(calls.iter().all(|c| c.0.starts_with("boiler.") && c.3), "{calls:?}");
+    let before = calls[0].2;
+    assert!((now_ms() - 2 * 3_600_000 - before).abs() < 60_000, "hours older than min_age_hours");
+}
+
+/// Tables of JSON rows in memory, keyed by their `k` field.
+#[derive(Default)]
+struct FakeDb {
+    tables: Mutex<BTreeMap<String, BTreeMap<String, String>>>,
+    restored: std::sync::atomic::AtomicBool,
+}
+
+struct FakeRows(Vec<String>);
+
+#[async_trait::async_trait]
+impl kairox_storage::RowReader for FakeRows {
+    async fn next_rows(&mut self) -> Result<Option<Vec<String>>> {
+        if self.0.is_empty() {
+            return Ok(None);
+        }
+        let n = self.0.len().min(3);
+        Ok(Some(self.0.drain(..n).collect()))
+    }
+}
+
+#[async_trait::async_trait]
+impl kairox_storage::Snapshots for FakeDb {
+    fn snapshot_source(&self) -> String {
+        "fake".into()
+    }
+    async fn snapshot_tables(&self) -> Result<Vec<String>> {
+        Ok(self.tables.lock().unwrap().keys().cloned().collect())
+    }
+    async fn table_rows(&self, t: &str) -> Result<Box<dyn kairox_storage::RowReader>> {
+        Ok(Box::new(FakeRows(self.tables.lock().unwrap()[t].values().cloned().collect())))
+    }
+    async fn truncate_table(&self, t: &str) -> Result<()> {
+        self.tables.lock().unwrap().get_mut(t).unwrap().clear();
+        Ok(())
+    }
+    async fn insert_rows(&self, t: &str, rows: &[String]) -> Result<()> {
+        let mut all = self.tables.lock().unwrap();
+        for r in rows {
+            let k = serde_json::from_str::<serde_json::Value>(r).unwrap()["k"].as_str().unwrap().to_string();
+            all.get_mut(t).unwrap().insert(k, r.clone());
+        }
+        Ok(())
+    }
+    fn restored(&self) {
+        self.restored.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+#[tokio::test]
+async fn db_snapshot_and_restore() {
+    let dir = tempfile::tempdir().unwrap();
+    let jobs = jobs_on(Arc::new(MemoryStore::new()), dir.path()).await;
+    let spec = |json: serde_json::Value| -> JobSpec { serde_json::from_value(json).unwrap() };
+    let r = jobs.submit(spec(serde_json::json!({"type": "db_snapshot"})), "admin").await;
+    assert!(matches!(r, Err(SubmitError::Invalid(m)) if m.contains("Cassandra")));
+    let db = Arc::new(FakeDb::default());
+    let row = |k: &str, v: i64| serde_json::json!({"k": k, "v": v}).to_string();
+    {
+        let mut t = db.tables.lock().unwrap();
+        t.insert("points".into(), (0..10).map(|i| (format!("p{i}"), row(&format!("p{i}"), i))).collect());
+        t.insert("series".into(), [("s".to_string(), row("s", 1))].into());
+    }
+    jobs.set_snapshots(db.clone());
+
+    let snap =
+        finish(&jobs, &jobs.submit(spec(serde_json::json!({"type": "db_snapshot"})), "admin").await.unwrap().id).await;
+    assert_eq!(snap.status, Status::Succeeded, "{snap:?}");
+    assert_eq!(snap.summary.as_ref().unwrap()["rows"], 11);
+    assert!(snap.files[0].name.ends_with(".kxsnap"));
+    let days = (snap.expires.unwrap() - now_ms()) / 86_400_000;
+    assert!((29..=30).contains(&days), "kept 30 days by default");
+    let forever = jobs.submit(spec(serde_json::json!({"type": "db_snapshot", "keep_days": 0})), "admin").await;
+    assert_eq!(finish(&jobs, &forever.unwrap().id).await.expires, None, "kept until deleted");
+
+    // Change the data after the snapshot.
+    {
+        let mut t = db.tables.lock().unwrap();
+        let p = t.get_mut("points").unwrap();
+        p.insert("p0".into(), row("p0", 99));
+        p.remove("p1");
+        p.insert("new".into(), row("new", 7));
+    }
+    let restore = |extra: serde_json::Value| {
+        let mut j = serde_json::json!({"type": "db_restore", "snapshot": snap.id});
+        j.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        spec(j)
+    };
+    let r = jobs.submit(restore(serde_json::json!({})), "admin").await;
+    assert!(matches!(r, Err(SubmitError::Invalid(m)) if m.contains("RESTORE")), "needs confirmation");
+    let r = jobs.submit(spec(serde_json::json!({"type": "db_restore", "snapshot": "nope", "dry_run": true})), "admin");
+    assert!(matches!(r.await, Err(SubmitError::Invalid(_))));
+
+    let dry =
+        finish(&jobs, &jobs.submit(restore(serde_json::json!({"dry_run": true})), "admin").await.unwrap().id).await;
+    assert_eq!(dry.status, Status::Succeeded, "{dry:?}");
+    assert_eq!(dry.summary.as_ref().unwrap()["rows"], 11);
+    assert_eq!(db.tables.lock().unwrap()["points"]["p0"], row("p0", 99), "a dry run writes nothing");
+
+    let merge = jobs.submit(restore(serde_json::json!({"confirm": "RESTORE"})), "admin").await.unwrap();
+    assert_eq!(finish(&jobs, &merge.id).await.status, Status::Succeeded);
+    {
+        let t = db.tables.lock().unwrap();
+        assert_eq!(t["points"]["p0"], row("p0", 0));
+        assert_eq!(t["points"]["p1"], row("p1", 1));
+        assert!(t["points"].contains_key("new"), "merge keeps newer rows");
+    }
+    assert!(db.restored.load(std::sync::atomic::Ordering::Relaxed));
+    let replace = jobs.submit(restore(serde_json::json!({"confirm": "RESTORE", "mode": "replace"})), "admin");
+    assert_eq!(finish(&jobs, &replace.await.unwrap().id).await.status, Status::Succeeded);
+    assert!(!db.tables.lock().unwrap()["points"].contains_key("new"), "replace is exactly the snapshot");
+    assert_eq!(db.tables.lock().unwrap()["points"].len(), 10);
+
+    // A damaged file is refused before anything is written.
+    let path = jobs.file(&snap.id, &snap.files[0].name).unwrap();
+    let full = std::fs::read(&path).unwrap();
+    std::fs::write(&path, &full[..full.len() / 2]).unwrap();
+    db.tables.lock().unwrap().get_mut("points").unwrap().insert("p0".into(), row("p0", 42));
+    let bad = jobs.submit(restore(serde_json::json!({"confirm": "RESTORE", "mode": "replace"})), "admin");
+    let j = finish(&jobs, &bad.await.unwrap().id).await;
+    assert_eq!(j.status, Status::Failed);
+    assert!(j.error.unwrap().contains("damaged"));
+    assert_eq!(db.tables.lock().unwrap()["points"]["p0"], row("p0", 42), "nothing touched");
+}

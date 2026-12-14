@@ -2134,6 +2134,36 @@ export interface components {
             dry_run?: boolean | null;
             /** @enum {string} */
             type: "compress";
+        } | {
+            /** @description Metric names or `*` patterns; default: every metric. */
+            metrics?: string[] | null;
+            /**
+             * Format: int32
+             * @description Only hours that ended at least this many hours ago (1 to 8760, default 24).
+             */
+            min_age_hours?: number | null;
+            /** @description Count and measure, write nothing. */
+            dry_run?: boolean | null;
+            /** @enum {string} */
+            type: "pack_blocks";
+        } | {
+            /**
+             * Format: int32
+             * @description Days to keep it; 0 keeps it until deleted. Default 30.
+             */
+            keep_days?: number | null;
+            /** @enum {string} */
+            type: "db_snapshot";
+        } | {
+            /** @description Id of the `db_snapshot` job. */
+            snapshot: string;
+            mode?: components["schemas"]["RestoreMode"] | null;
+            /** @description Only check the file. */
+            dry_run?: boolean | null;
+            /** @description `RESTORE`, unless `dry_run`. */
+            confirm?: string | null;
+            /** @enum {string} */
+            type: "db_restore";
         };
         NewKey: {
             name: string;
@@ -2217,6 +2247,18 @@ export interface components {
             disk_used?: number;
             /** Format: int64 */
             disk_total?: number;
+            /** @description The node holding the copy of this node's write-ahead log (ADR 0018). */
+            wal_peer?: string | null;
+            /**
+             * Format: int64
+             * @description Log records not yet copied to `wal_peer`.
+             */
+            wal_replication_lag?: number;
+            /**
+             * Format: int64
+             * @description Bytes of other nodes' log copies kept on this node.
+             */
+            wal_copies_bytes?: number;
         };
         PasswordChange: {
             current: string;
@@ -2302,6 +2344,8 @@ export interface components {
             value: number;
             unit: components["schemas"]["TimeUnit"];
         };
+        /** @enum {string} */
+        RestoreMode: "merge" | "replace";
         RestoreReport: {
             /** Format: int64 */
             created: number;
@@ -2425,6 +2469,16 @@ export interface components {
             include_config?: boolean | null;
             /** @enum {string} */
             type: "config_backup";
+        } | {
+            /** Format: int32 */
+            min_age_hours?: number | null;
+            /** @enum {string} */
+            type: "pack_blocks";
+        } | {
+            /** Format: int32 */
+            keep_days?: number | null;
+            /** @enum {string} */
+            type: "db_snapshot";
         };
         ScoreThreshold: {
             /** Format: double */

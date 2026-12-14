@@ -234,6 +234,8 @@ async fn main() -> ExitCode {
     let backend: kairox_api::AppState;
     // The write-ahead log, drained into Cassandra on a clean stop.
     let mut wal_store = None;
+    // The Cassandra store itself, for jobs that work below the WAL.
+    let mut cassandra_store: Option<Arc<CassandraStore>> = None;
     let store: kairox_api::AppState = match cfg.storage.backend {
         Backend::Memory => match MemoryStore::open(&cfg.node.data_dir) {
             Ok(s) => {
@@ -259,6 +261,7 @@ async fn main() -> ExitCode {
             }
             let cassandra = Arc::new(CassandraStore::new(ccfg));
             backend = cassandra.clone();
+            cassandra_store = Some(cassandra.clone());
             secrets = Arc::new(CassandraSecrets(cassandra.clone()));
             job_records = Arc::new(CassandraJobs(cassandra.clone()));
             let ttl = cfg.security.audit_retention_days.saturating_mul(86_400).min(i32::MAX as u64) as i32;
@@ -277,6 +280,7 @@ async fn main() -> ExitCode {
             };
             let mut bcfg = BufferConfig::new(wal);
             bcfg.replay_points_per_sec = cfg.wal.replay_points_per_sec;
+            bcfg.tail_max_points = cfg.wal.tail_max_points.min(usize::MAX as u64) as usize;
             match BufferedStore::open(cassandra, bcfg) {
                 Ok(s) => {
                     let s = Arc::new(s);
@@ -315,6 +319,10 @@ async fn main() -> ExitCode {
     };
     if let (Backend::Cassandra, Some(c)) = (cfg.storage.backend, cfg.storage.cassandra.clone()) {
         jobs.set_kairosdb(Arc::new(KairosDbOnCassandra(c)));
+    }
+    if let Some(c) = &cassandra_store {
+        jobs.set_packer(c.clone());
+        jobs.set_snapshots(c.clone());
     }
 
     let http_tls = match cfg.http.tls.as_ref().map(|f| tls_config(f, HTTP_ALPN)).transpose() {
@@ -360,6 +368,25 @@ async fn main() -> ExitCode {
             }
         };
         kairox_api::cluster::attach(&api, c.clone());
+        // Keep copies of the others' write-ahead logs, and copy this
+        // node's to one of them (ADR 0018).
+        if let Some(w) = &wal_store {
+            let dir = cfg.node.data_dir.join("wal-replicas");
+            if let Err(e) = c.enable_replicas(&dir) {
+                tracing::error!("{e}");
+                return ExitCode::FAILURE;
+            }
+            if cfg.cluster.replicate_wal {
+                let rcfg = kairox_storage::buffered::ReplicationConfig {
+                    ack: cfg.cluster.replication_ack,
+                    ..Default::default()
+                };
+                tracing::info!(ack = ?rcfg.ack, "wal replication on");
+                w.start_replication(c.clone(), rcfg);
+            } else {
+                tracing::warn!("wal replication is off: writes not yet in Cassandra are lost if this server's disk is");
+            }
+        }
         // Only coordinator and all nodes compete for the lease; on the
         // others roll-ups and schedules never run.
         if cfg.node.role.coordinates() {

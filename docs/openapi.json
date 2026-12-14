@@ -6390,6 +6390,116 @@
                 ]
               }
             }
+          },
+          {
+            "type": "object",
+            "description": "Pack closed hours of stored points into compressed (Gorilla) blocks\n(admin, Cassandra backend). Queries return the same points; the\nsummary reports the bytes before and after. Safe to stop any time.",
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "metrics": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "string"
+                },
+                "description": "Metric names or `*` patterns; default: every metric."
+              },
+              "min_age_hours": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int32",
+                "description": "Only hours that ended at least this many hours ago (1 to 8760, default 24).",
+                "minimum": 0
+              },
+              "dry_run": {
+                "type": [
+                  "boolean",
+                  "null"
+                ],
+                "description": "Count and measure, write nothing."
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "pack_blocks"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Copy every table of the data keyspace into one file (admin,\nCassandra backend), kept with the other job files. Security records\nare saved by `config_backup`.",
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "keep_days": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int32",
+                "description": "Days to keep it; 0 keeps it until deleted. Default 30.",
+                "minimum": 0
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "db_snapshot"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Write a snapshot back (admin). The file is checked completely first.",
+            "required": [
+              "snapshot",
+              "type"
+            ],
+            "properties": {
+              "snapshot": {
+                "type": "string",
+                "description": "Id of the `db_snapshot` job."
+              },
+              "mode": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/RestoreMode",
+                    "description": "`merge` (default): overwrite rows with the same key, keep newer\ndata. `replace`: empty the tables first."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "dry_run": {
+                "type": [
+                  "boolean",
+                  "null"
+                ],
+                "description": "Only check the file."
+              },
+              "confirm": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "`RESTORE`, unless `dry_run`."
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "db_restore"
+                ]
+              }
+            }
           }
         ],
         "description": "A job to start. `export` needs read access; `import_kairosdb` and\n`config_backup` need admin."
@@ -6589,6 +6699,25 @@
           "disk_total": {
             "type": "integer",
             "format": "int64",
+            "minimum": 0
+          },
+          "wal_peer": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The node holding the copy of this node's write-ahead log (ADR 0018)."
+          },
+          "wal_replication_lag": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Log records not yet copied to `wal_peer`.",
+            "minimum": 0
+          },
+          "wal_copies_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Bytes of other nodes' log copies kept on this node.",
             "minimum": 0
           }
         }
@@ -6845,6 +6974,13 @@
             "$ref": "#/components/schemas/TimeUnit"
           }
         }
+      },
+      "RestoreMode": {
+        "type": "string",
+        "enum": [
+          "merge",
+          "replace"
+        ]
       },
       "RestoreReport": {
         "type": "object",
@@ -7261,6 +7397,52 @@
                 "type": "string",
                 "enum": [
                   "config_backup"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Pack hours older than `min_age_hours` (default 24) into compressed blocks.",
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "min_age_hours": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int32",
+                "minimum": 0
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "pack_blocks"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "A database snapshot, kept `keep_days` (default 30, 0: until deleted).",
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "keep_days": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int32",
+                "minimum": 0
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "db_snapshot"
                 ]
               }
             }

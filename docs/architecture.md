@@ -57,8 +57,8 @@ Rules:
    204 after the group commit's fsync.
 5. A flusher (`kairox_storage::buffered`) tails the WAL and writes to
    Cassandra in batches of up to 20,000 points, then checkpoints and deletes
-   finished segments. Today points are stored one per row; in-memory tails
-   and Gorilla blocks are a later optimisation.
+   finished segments. Records not flushed yet stay decoded in memory (the
+   tail, up to `wal.tail_max_points`) for queries.
 6. If Cassandra is down, a circuit breaker backs off (up to 10 s) and the WAL
    keeps filling up to a disk budget, then the node returns 503
    (backpressure). When Cassandra returns, the WAL
@@ -79,9 +79,11 @@ off. Dedicated ingest and query nodes (phase 3) separate them fully.
 
 1. Query JSON is validated (`kairox-query`).
 2. The tag index resolves the series set (roaring bitmaps, phase 1).
-3. Points are read from `dc_read`. Points still in a WAL are not visible
-   yet (normally milliseconds; longer while Cassandra is down). Merging
-   unflushed tails from ingest nodes comes with the block format.
+3. Points are read from `dc_read` and merged with the answering node's
+   unflushed WAL tail, so acknowledged points are visible at once, also
+   while Cassandra is behind ([ADR 0018](adr/0018-wal-peer-replication.md)).
+   Tails of other ingest nodes are not fetched: with forwarding on, a
+   query on another node sees their points once flushed.
 4. Group by, then the aggregator chain, then limit and order.
 
 ## Storage layer
@@ -89,7 +91,9 @@ off. Dedicated ingest and query nodes (phase 3) separate them fully.
 Three traits in `kairox-storage`: `SeriesIndex`, `PointStore`, `MetaStore`.
 Every backend runs `kairox_storage::conformance::run_all` in its tests.
 See [ADR 0002](adr/0002-cassandra-first-storage-abstraction.md) and the schema
-in `crates/kairox-storage-cassandra/src/lib.rs`.
+in `crates/kairox-storage-cassandra/src/lib.rs`. Finished hours are packed
+into compressed Gorilla blocks by the `pack_blocks` job; reads merge blocks
+with rows, rows winning ([ADR 0019](adr/0019-compressed-point-blocks.md)).
 
 ## Security
 
@@ -123,6 +127,9 @@ Phase 1 as built:
 Discovery by seed list, DNS, Kubernetes or mDNS, with a Cassandra registry
 table as fallback. Membership by gossip (`chitchat`). Series hash into 4,096
 virtual shards spread over ingest nodes. See [ADR 0007](adr/0007-gossip-wal-split-clusters.md).
+Each node copies its WAL to one peer (`kairox_storage::buffered` sender,
+`kairox_cluster::replica` receiver), which replays the copy into storage when
+the node dies; see [ADR 0018](adr/0018-wal-peer-replication.md).
 
 ## Deployment (Linux-first)
 

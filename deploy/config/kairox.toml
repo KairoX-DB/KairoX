@@ -69,6 +69,7 @@ max_bytes = 10737418240               # 10 GiB budget; writes get 503 when it is
 segment_bytes = 67108864              # 64 MiB
 sync = "fsync"                        # fsync | os
 replay_points_per_sec = 0             # cap on catch-up rate into Cassandra (0 = none)
+tail_max_points = 1000000             # unflushed points kept in memory so queries see them (0 = none)
 
 # Background jobs: export, import, configuration backup.
 [jobs]
@@ -122,6 +123,8 @@ rpc_listen = "0.0.0.0:8091"           # cluster port: membership and forwarded w
 forward_writes = true
 gossip_interval_ms = 1000
 dead_after_ms = 10000
+replicate_wal = true                  # copy the write-ahead log to one other server (ADR 0018)
+replication_ack = "peer"              # peer: confirm writes once the copy is there too; local: after the local save
 # How servers find each other: seeds, dns, kubernetes or mdns.
 discovery = { method = "seeds", seeds = [] }
 # On Kubernetes: discovery = { method = "kubernetes", service = "kairox-cluster", namespace = "default", port = 8091 }
