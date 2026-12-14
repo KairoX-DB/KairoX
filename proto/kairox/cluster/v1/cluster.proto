@@ -21,6 +21,28 @@ service Cluster {
   // "leave" (leave the cluster and work alone), "role" (take `role`), or
   // "forget" (drop member `target` from the member list).
   rpc Command(CommandRequest) returns (CommandReply);
+  // A finished job's file (a database snapshot, an export) on this node's
+  // local job storage, for a node that serves its download or restore.
+  // Chunked: the first message carries the size, the last the SHA-256 of
+  // the whole file. No user identity travels here: the asking node checks
+  // the user's rights on its HTTP side; this call trusts only the cluster
+  // secret (and mutual TLS with [cluster.tls]).
+  rpc ReadJobFile(ReadJobFileRequest) returns (stream JobFileChunk);
+}
+
+message ReadJobFileRequest {
+  string job_id = 1;
+  string name = 2;
+  // Node that asks.
+  string from = 3;
+}
+
+message JobFileChunk {
+  // Size of the whole file in bytes; set on the first message.
+  uint64 size = 1;
+  bytes data = 2;
+  // Lowercase hex SHA-256 of the whole file; set on the last message only.
+  string sha256 = 3;
 }
 
 message CommandRequest {

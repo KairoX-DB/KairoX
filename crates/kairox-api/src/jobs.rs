@@ -25,7 +25,11 @@
 //! Passphrases (encrypted exports, encrypted imports, backups) travel in
 //! the JSON body or the `X-Passphrase` header, never in the URL, and are
 //! never stored or returned. Job files kept in object storage
-//! (`[jobs] storage`) are streamed from there on download.
+//! (`[jobs] storage`) are streamed from there on download. In a cluster
+//! without job storage, a file on another node's disk is streamed from
+//! that node over the cluster gRPC API (`ReadJobFile`, see
+//! [`connect_cluster`]); the rights checks above run here, on the node the
+//! browser talks to, before anything is fetched.
 
 use axum::{
     Json, Router,
@@ -51,6 +55,30 @@ const UPLOAD_LIMIT: usize = 16 << 30;
 
 /// Header carrying the passphrase of an encrypted import upload.
 const PASSPHRASE: &str = "x-passphrase";
+
+/// Reads job files from other nodes over the cluster gRPC API.
+struct ClusterFiles(std::sync::Weak<kairox_cluster::Cluster>);
+
+#[kairox_cluster::async_trait]
+impl kairox_jobs::PeerFiles for ClusterFiles {
+    async fn read(
+        &self,
+        node: &str,
+        id: &str,
+        name: &str,
+    ) -> Result<(u64, futures::stream::BoxStream<'static, std::io::Result<Bytes>>), String> {
+        let c = self.0.upgrade().ok_or_else(|| "this server is shutting down".to_string())?;
+        c.read_job_file(node, id, name).await
+    }
+}
+
+/// In a cluster: serve this node's job files to other nodes, and fetch
+/// files held by other nodes for downloads and restores here.
+pub fn connect_cluster(cluster: &Arc<kairox_cluster::Cluster>, jobs: &Jobs) {
+    let j = jobs.clone();
+    cluster.set_job_files(move |id, name| j.file(id, name));
+    jobs.set_peer_files(Arc::new(ClusterFiles(Arc::downgrade(cluster))));
+}
 
 #[derive(Clone)]
 pub struct JobsState {
@@ -492,6 +520,8 @@ async fn download(State(st): State<JobsState>, Path((id, name)): Path<(String, S
                 None => err(StatusCode::NOT_FOUND, format!("no such file: {name}")),
             };
         }
+        // The server holding the file is down or lost it.
+        Err(kairox_core::Error::Unavailable(m)) => return err(StatusCode::SERVICE_UNAVAILABLE, m),
         Err(e) => return err(StatusCode::BAD_GATEWAY, e),
     };
     if let Ok(v) = HeaderValue::from_str(&format!("attachment; filename=\"{name}\"")) {

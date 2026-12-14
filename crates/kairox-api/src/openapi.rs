@@ -1778,10 +1778,13 @@ fn cancel_job() {}
     security(("bearer" = []), ("basic" = [])))]
 fn delete_job() {}
 
-/// Download a file of a finished job.
+/// Download a file of a finished job. In a cluster without job storage, a
+/// file on another server's disk is fetched from that server; 503 names it
+/// when it is down.
 #[utoipa::path(get, path = "/api/v1/jobs/{id}/files/{name}", tag = "jobs",
     params(("id" = String, Path), ("name" = String, Path)),
-    responses((status = 200, content_type = "application/octet-stream", body = Vec<u8>), (status = 404, body = Errors)),
+    responses((status = 200, content_type = "application/octet-stream", body = Vec<u8>), (status = 404, body = Errors),
+        (status = 503, body = Errors)),
     security(("bearer" = []), ("basic" = [])))]
 fn job_file() {}
 

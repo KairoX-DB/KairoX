@@ -8,6 +8,11 @@ All notable changes to KairoX are recorded here. The format follows
 
 ### Fixed
 
+- A job file (database snapshot, export) on one server's disk now downloads
+  and restores from any server in the cluster: the server you use fetches
+  it from the holder over the cluster gRPC port (new `ReadJobFile` call,
+  chunked, size and SHA-256 checked) and says so plainly if that server is
+  down. The Snapshots page shows where each file lives.
 - In a cluster without shared job storage, every server lists finished jobs
   (picked up from the shared records within about 30 seconds) and names the
   server holding a job's files (`node`); downloads and restores elsewhere

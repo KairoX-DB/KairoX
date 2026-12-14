@@ -1114,7 +1114,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Download a file of a finished job. */
+        /**
+         * Download a file of a finished job. In a cluster without job storage, a
+         *     file on another server's disk is fetched from that server; 503 names it
+         *     when it is down.
+         */
         get: operations["job_file"];
         put?: never;
         post?: never;
@@ -6174,6 +6178,14 @@ export interface operations {
                 };
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Errors"];
+                };
+            };
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -3373,7 +3373,7 @@
         "tags": [
           "jobs"
         ],
-        "summary": "Download a file of a finished job.",
+        "summary": "Download a file of a finished job. In a cluster without job storage, a\nfile on another server's disk is fetched from that server; 503 names it\nwhen it is down.",
         "operationId": "job_file",
         "parameters": [
           {
@@ -3409,6 +3409,15 @@
             }
           },
           "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          },
+          "503": {
             "content": {
               "application/json": {
                 "schema": {

@@ -508,6 +508,7 @@ async fn main() -> ExitCode {
             });
         }
         jobs.set_node(c.id());
+        kairox_api::jobs::connect_cluster(&c, &jobs);
         tracing::info!(node_id = c.id(), role = ?cfg.node.role, rpc = c.rpc_addr(), "cluster: joining {}", cfg.cluster.cluster_id);
         cluster = Some(c);
     }

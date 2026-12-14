@@ -3,11 +3,12 @@
 use crate::proto::cluster_client::ClusterClient;
 use crate::proto::cluster_server::{Cluster as ClusterApi, ClusterServer};
 use crate::proto::{
-    CommandReply, CommandRequest, ForwardReply, ForwardRequest, GossipReply, GossipRequest, MemberState,
-    ReplicateReply, ReplicateRequest,
+    CommandReply, CommandRequest, ForwardReply, ForwardRequest, GossipReply, GossipRequest, JobFileChunk, MemberState,
+    ReadJobFileRequest, ReplicateReply, ReplicateRequest,
 };
 use crate::{Cluster, ClusterConfig, ClusterTls};
 use kairox_core::WriteBatch;
+use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::future::Future;
 use std::sync::atomic::Ordering::Relaxed;
@@ -22,6 +23,18 @@ use tonic::{Request, Response, Status};
 pub const SECRET_HEADER: &str = "x-kairox-cluster";
 /// Largest gRPC message between nodes (a forwarded write).
 pub const MAX_MESSAGE: usize = 64 << 20;
+/// Bytes per `ReadJobFile` message.
+pub const FILE_CHUNK: usize = 256 << 10;
+/// Longest wait for the next `ReadJobFile` message before the transfer
+/// counts as cut off (the holder died or the network broke).
+const FILE_IDLE: Duration = Duration::from_secs(30);
+
+/// A job file's bytes, read from another node.
+pub type FileStream = futures::stream::BoxStream<'static, std::io::Result<bytes::Bytes>>;
+
+fn hex(b: &[u8]) -> String {
+    b.iter().map(|b| format!("{b:02x}")).collect()
+}
 
 fn read(path: &std::path::Path, what: &str) -> Result<Vec<u8>, String> {
     std::fs::read(path).map_err(|e| format!("[cluster.tls] {what} {}: {e}", path.display()))
@@ -114,6 +127,137 @@ impl Peers {
     }
 }
 
+impl Peers {
+    /// Stream a job file from `addr` (see [`Cluster::read_job_file`]).
+    pub async fn read_job_file(&self, addr: &str, req: ReadJobFileRequest) -> Result<(u64, FileStream), String> {
+        let mut c = self.client(addr)?;
+        let call = async {
+            let mut s = c.read_job_file(self.request(req)).await?.into_inner();
+            let first = s.message().await?;
+            Ok::<_, Status>((s, first))
+        };
+        let (s, first) = match tokio::time::timeout(Duration::from_secs(10), call).await {
+            Err(_) => return Err("did not answer within 10 seconds (is it down?)".into()),
+            Ok(Err(st)) if st.code() == tonic::Code::NotFound => return Err(st.message().to_string()),
+            Ok(Err(st)) if st.code() == tonic::Code::Unavailable => {
+                return Err(format!("cannot be reached (is it down?): {}", st.message()));
+            }
+            Ok(Err(st)) => return Err(status_text(&st)),
+            Ok(Ok((_, None))) => return Err("sent no file".into()),
+            Ok(Ok((s, Some(first)))) => (s, first),
+        };
+        let size = first.size;
+        let state = Receive { stream: s, pending: Some(first), hash: Sha256::new(), got: 0, size, done: false };
+        Ok((size, Box::pin(futures::stream::unfold(state, Receive::next))))
+    }
+}
+
+/// The receiving side of `ReadJobFile`: checks size and checksum.
+struct Receive {
+    stream: tonic::Streaming<JobFileChunk>,
+    pending: Option<JobFileChunk>,
+    hash: Sha256,
+    got: u64,
+    size: u64,
+    done: bool,
+}
+
+impl Receive {
+    async fn next(mut self) -> Option<(std::io::Result<bytes::Bytes>, Receive)> {
+        let fail = |m: String| std::io::Error::other(m);
+        loop {
+            if self.done {
+                return None;
+            }
+            let msg = match self.pending.take() {
+                Some(m) => m,
+                None => match tokio::time::timeout(FILE_IDLE, self.stream.message()).await {
+                    Err(_) => {
+                        self.done = true;
+                        return Some((Err(fail("the file transfer stalled".into())), self));
+                    }
+                    Ok(Err(st)) => {
+                        self.done = true;
+                        return Some((Err(fail(format!("the file transfer broke: {}", st.message()))), self));
+                    }
+                    Ok(Ok(None)) => {
+                        self.done = true;
+                        return Some((Err(fail("the file transfer was cut off".into())), self));
+                    }
+                    Ok(Ok(Some(m))) => m,
+                },
+            };
+            self.got += msg.data.len() as u64;
+            self.hash.update(&msg.data);
+            if self.got > self.size {
+                self.done = true;
+                return Some((Err(fail(format!("received more than the {} bytes announced", self.size))), self));
+            }
+            if !msg.sha256.is_empty() {
+                self.done = true;
+                let sum = hex(&std::mem::take(&mut self.hash).finalize());
+                if self.got != self.size {
+                    return Some((Err(fail(format!("received {} of {} bytes", self.got, self.size))), self));
+                }
+                if sum != msg.sha256 {
+                    return Some((Err(fail("the file's checksum does not match: damaged in transfer".into())), self));
+                }
+            }
+            if !msg.data.is_empty() {
+                return Some((Ok(bytes::Bytes::from(msg.data)), self));
+            }
+        }
+    }
+}
+
+/// Send `path` as `ReadJobFile` messages into `tx`.
+async fn send_file(path: std::path::PathBuf, tx: tokio::sync::mpsc::Sender<Result<JobFileChunk, Status>>) {
+    use tokio::io::AsyncReadExt;
+    let mut f = match tokio::fs::File::open(&path).await {
+        Ok(f) => f,
+        Err(e) => {
+            let _ = tx.send(Err(Status::not_found(format!("cannot open the file: {e}")))).await;
+            return;
+        }
+    };
+    let size = match f.metadata().await {
+        Ok(m) => m.len(),
+        Err(e) => {
+            let _ = tx.send(Err(Status::internal(e.to_string()))).await;
+            return;
+        }
+    };
+    if tx.send(Ok(JobFileChunk { size, ..Default::default() })).await.is_err() {
+        return;
+    }
+    let mut hash = Sha256::new();
+    let mut sent = 0u64;
+    loop {
+        let mut buf = vec![0u8; FILE_CHUNK];
+        let n = match f.read(&mut buf).await {
+            Ok(n) => n,
+            Err(e) => {
+                let _ = tx.send(Err(Status::internal(format!("reading the file: {e}")))).await;
+                return;
+            }
+        };
+        if n == 0 {
+            break;
+        }
+        buf.truncate(n);
+        hash.update(&buf);
+        sent += n as u64;
+        if tx.send(Ok(JobFileChunk { data: buf, ..Default::default() })).await.is_err() {
+            return;
+        }
+    }
+    if sent != size {
+        let _ = tx.send(Err(Status::aborted("the file changed while it was read"))).await;
+        return;
+    }
+    let _ = tx.send(Ok(JobFileChunk { sha256: hex(&hash.finalize()), ..Default::default() })).await;
+}
+
 fn status_text(s: &Status) -> String {
     format!("{:?}: {}", s.code(), s.message())
 }
@@ -137,6 +281,23 @@ impl Service {
 
 #[tonic::async_trait]
 impl ClusterApi for Service {
+    type ReadJobFileStream = tokio_stream::wrappers::ReceiverStream<Result<JobFileChunk, Status>>;
+
+    async fn read_job_file(
+        &self,
+        req: Request<ReadJobFileRequest>,
+    ) -> Result<Response<Self::ReadJobFileStream>, Status> {
+        self.check(&req)?;
+        let r = req.into_inner();
+        let Some(path) = self.cluster.job_file(&r.job_id, &r.name) else {
+            return Err(Status::not_found(format!("file {} of job {} is not on this server", r.name, r.job_id)));
+        };
+        tracing::info!(job = %r.job_id, file = %r.name, to = %r.from, "cluster: sending a job file");
+        let (tx, rx) = tokio::sync::mpsc::channel(4);
+        tokio::spawn(send_file(path, tx));
+        Ok(Response::new(tokio_stream::wrappers::ReceiverStream::new(rx)))
+    }
+
     async fn gossip(&self, req: Request<GossipRequest>) -> Result<Response<GossipReply>, Status> {
         self.check(&req)?;
         let r = req.into_inner();
