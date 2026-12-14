@@ -64,19 +64,23 @@ async fn send(app: &Router, path: &str, ctype: &str, encoding: Option<&str>, bod
 /// Longest a request may take before the case fails (a hang is a finding).
 const SLOW: std::time::Duration = std::time::Duration::from_secs(20);
 
-/// POST JSON; a request that takes longer than [`SLOW`] is reported as
-/// (0, input) so the case fails with it.
+/// POST JSON. A request that takes longer than [`SLOW`] stops the run as
+/// a finding: the input is printed and kept in the target directory.
 fn post(path: &str, body: &Value) -> (u16, String) {
     let (tx, rx) = std::sync::mpsc::channel();
-    let (path, bytes) = (path.to_string(), body.to_string().into_bytes());
+    let (owned, bytes) = (path.to_string(), body.to_string().into_bytes());
     std::thread::spawn(move || {
-        let _ = tx.send(rt().block_on(send(app(), &path, "application/json", None, bytes)));
+        let _ = tx.send(rt().block_on(send(app(), &owned, "application/json", None, bytes)));
     });
     match rx.recv_timeout(SLOW) {
         Ok((s, b)) => (s, String::from_utf8_lossy(&b).into_owned()),
         Err(_) => {
-            // Shrinking would wait on every hanging attempt: stop here.
-            eprintln!("request took over {SLOW:?}: {}", truncate(body));
+            // Shrinking would wait on every hanging attempt: stop here. The
+            // test harness captures eprintln!, so write to stderr directly.
+            use std::io::Write;
+            let msg = format!("request to {path} took over {SLOW:?}: {body}\n");
+            let _ = std::io::stderr().write_all(msg.as_bytes());
+            let _ = std::fs::write(concat!(env!("CARGO_TARGET_TMPDIR"), "/fuzz-slow-input.json"), body.to_string());
             std::process::exit(101);
         }
     }
