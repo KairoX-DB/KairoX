@@ -637,6 +637,7 @@ async fn encrypted_job_fails_after_restart() {
         files: vec![],
         location: None,
         error: None,
+        node: None,
         summary: None,
     };
     records.put("job/abc", &serde_json::to_string(&job).unwrap()).await.unwrap();
@@ -921,4 +922,41 @@ async fn db_snapshot_and_restore() {
     assert_eq!(j.status, Status::Failed);
     assert!(j.error.unwrap().contains("damaged"));
     assert_eq!(db.tables.lock().unwrap()["points"]["p0"], row("p0", 42), "nothing touched");
+}
+
+/// Field report: job files on local disk download only from the node
+/// that ran the job. Every node lists the finished jobs (records are
+/// shared) and names the node holding the files.
+#[tokio::test]
+async fn other_nodes_list_finished_jobs_and_name_the_holder() {
+    let records: Arc<dyn SecretStore> = Arc::new(MemorySecretStore::default());
+    let open = |dir: &Path| {
+        let mut cfg = JobsConfig::new(dir);
+        cfg.points_per_sec = 0;
+        Jobs::open(sample_sync(), records.clone(), Arc::new(MemorySecretStore::default()), None, cfg)
+    };
+    let (da, db) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let a = open(da.path()).await.unwrap();
+    let b = open(db.path()).await.unwrap();
+    a.set_node("node-a");
+    b.set_node("node-b");
+    let spec = JobSpec::Export(ExportSpec { metrics: vec!["*".into()], ..Default::default() });
+    let job = finish(&a, &a.submit(spec, "admin").await.unwrap().id).await;
+    assert_eq!(job.status, Status::Succeeded, "{job:?}");
+    assert_eq!(job.node.as_deref(), Some("node-a"));
+    assert!(b.get(&job.id).is_none());
+    b.refresh().await;
+    let seen = b.get(&job.id).expect("listed on node b");
+    assert_eq!(b.held_elsewhere(&seen).as_deref(), Some("node-a"));
+    assert_eq!(a.held_elsewhere(&job), None);
+    assert!(b.open_file(&job.id, &job.files[0].name).await.unwrap().is_none(), "not on b's disk");
+    assert!(a.open_file(&job.id, &job.files[0].name).await.unwrap().is_some());
+    // Deleted on a: gone from b's list too.
+    a.delete(&job.id).await.unwrap();
+    b.refresh().await;
+    assert!(b.get(&job.id).is_none());
+}
+
+fn sample_sync() -> Arc<dyn Storage> {
+    Arc::new(MemoryStore::new())
 }

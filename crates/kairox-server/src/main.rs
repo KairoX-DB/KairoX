@@ -507,6 +507,7 @@ async fn main() -> ExitCode {
                 async move { s.try_lease("coordinator", &holder, ttl).await }
             });
         }
+        jobs.set_node(c.id());
         tracing::info!(node_id = c.id(), role = ?cfg.node.role, rpc = c.rpc_addr(), "cluster: joining {}", cfg.cluster.cluster_id);
         cluster = Some(c);
     }

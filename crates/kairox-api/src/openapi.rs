@@ -1091,6 +1091,9 @@ pub struct Job {
     /// or null when they are on the node's disk.
     pub location: Option<String>,
     pub error: Option<String>,
+    /// The cluster node that ran the job. Without job storage (`location`
+    /// null) its files are on that node's disk only.
+    pub node: Option<String>,
     /// Export: metrics, points, missing names. Import: points, metrics,
     /// rejected, errors. Backup: records, config_included.
     #[schema(value_type = Object)]

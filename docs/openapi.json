@@ -7562,6 +7562,13 @@
               "null"
             ]
           },
+          "node": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The cluster node that ran the job. Without job storage (`location`\nnull) its files are on that node's disk only."
+          },
           "summary": {
             "type": "object",
             "description": "Export: metrics, points, missing names. Import: points, metrics,\nrejected, errors. Backup: records, config_included."

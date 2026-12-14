@@ -8,6 +8,10 @@ All notable changes to KairoX are recorded here. The format follows
 
 ### Fixed
 
+- In a cluster without shared job storage, every server lists finished jobs
+  (picked up from the shared records within about 30 seconds) and names the
+  server holding a job's files (`node`); downloads and restores elsewhere
+  say which server to use, and the Snapshots page suggests shared storage.
 - The data folder is created with mode 0750 (no access for others, as the
   IQ check requires) by the release bundle installer, the Docker image and
   the systemd unit; the installer fixes it on upgrade, and KairoX removes

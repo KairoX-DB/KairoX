@@ -196,6 +196,7 @@ async fn fetch(ctx: &Ctx, id: &str) -> Result<std::path::PathBuf> {
     let jobs = Jobs { inner: ctx.jobs.clone() };
     let job = jobs.get(id).ok_or_else(|| Error::Storage("the snapshot was deleted".into()))?;
     let file = job.files.first().ok_or_else(|| Error::Storage("the snapshot has no file".into()))?;
+
     match jobs.open_file(id, &file.name).await? {
         Some(FileBody::Local(p)) => Ok(p),
         Some(FileBody::Remote { mut stream, .. }) => {
@@ -208,7 +209,12 @@ async fn fetch(ctx: &Ctx, id: &str) -> Result<std::path::PathBuf> {
             tokio::io::AsyncWriteExt::flush(&mut f).await?;
             Ok(p)
         }
-        None => Err(Error::Storage("the snapshot file is gone".into())),
+        None => Err(Error::Storage(match jobs.held_elsewhere(&job) {
+            Some(node) => format!(
+                "the snapshot file is on server {node}: restore it there, or keep job files in shared storage (Settings > Background jobs > Storage location)"
+            ),
+            None => "the snapshot file is gone".into(),
+        })),
     }
 }
 

@@ -188,6 +188,10 @@ pub struct Job {
     #[serde(default)]
     pub location: Option<String>,
     pub error: Option<String>,
+    /// The cluster node that ran the job; without job storage its files
+    /// are on that node's disk only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node: Option<String>,
     /// Kind-specific result, e.g. the points per metric of an export.
     pub summary: Option<serde_json::Value>,
 }
@@ -369,6 +373,8 @@ pub(crate) struct Inner {
     snapshots: std::sync::OnceLock<Arc<dyn kairox_storage::Snapshots>>,
     /// In a cluster: true while this node is the leader that runs schedules.
     leader: std::sync::OnceLock<Box<dyn Fn() -> bool + Send + Sync>>,
+    /// This node's cluster id, recorded on the jobs it runs.
+    node: std::sync::OnceLock<String>,
 }
 
 impl Inner {
@@ -435,6 +441,7 @@ impl Jobs {
                 packer: Default::default(),
                 snapshots: Default::default(),
                 leader: Default::default(),
+                node: Default::default(),
             }),
         };
         let mut restart = Vec::new();
@@ -498,6 +505,7 @@ impl Jobs {
                 if jobs.inner.cfg.run_schedules && jobs.inner.leader.get().is_none_or(|is_leader| is_leader()) {
                     jobs.run_due(now_ms()).await;
                 }
+                jobs.refresh().await;
                 ticks += 1;
                 if ticks.is_multiple_of(120) {
                     jobs.sweep().await;
@@ -512,6 +520,50 @@ impl Jobs {
     /// coordinator lease), so each scheduled job starts on one node.
     pub fn set_leader(&self, is_leader: impl Fn() -> bool + Send + Sync + 'static) {
         let _ = self.inner.leader.set(Box::new(is_leader));
+    }
+
+    /// This node's id in a cluster, recorded on the jobs it runs.
+    pub fn set_node(&self, id: &str) {
+        let _ = self.inner.node.set(id.to_string());
+    }
+
+    /// The node whose disk holds the files of `job`, when that is another
+    /// node (no job storage): downloads and restores must happen there.
+    pub fn held_elsewhere(&self, job: &Job) -> Option<String> {
+        if job.location.is_some() {
+            return None;
+        }
+        let holder = job.node.as_ref()?;
+        (Some(holder) != self.inner.node.get()).then(|| holder.clone())
+    }
+
+    /// Pick up finished jobs other nodes ran (job records are shared in a
+    /// cluster), and drop finished ones another node deleted, so every node
+    /// lists the same finished jobs. Jobs running here are left alone.
+    pub async fn refresh(&self) {
+        let Ok(records) = self.inner.records.list().await else { return };
+        let mut seen = std::collections::HashSet::new();
+        let mut found = Vec::new();
+        for (k, v) in records {
+            let Some(id) = k.strip_prefix(RECORD_PREFIX) else { continue };
+            seen.insert(id.to_string());
+            if let Ok(job) = serde_json::from_str::<Job>(&v)
+                && job.status.finished()
+            {
+                found.push(job);
+            }
+        }
+        let running = self.inner.cancel.lock().unwrap_or_else(|e| e.into_inner()).keys().cloned().collect::<Vec<_>>();
+        let mut jobs = self.inner.jobs.lock().unwrap_or_else(|e| e.into_inner());
+        for job in found {
+            if running.contains(&job.id) {
+                continue;
+            }
+            jobs.insert(job.id.clone(), job);
+        }
+        // Another node's finished job whose record is gone was deleted there.
+        let me = self.inner.node.get();
+        jobs.retain(|id, j| seen.contains(id) || !j.status.finished() || j.node.as_ref() == me);
     }
 
     pub fn set_kairosdb(&self, c: Arc<dyn kairosdb::KairosDbConnect>) {
@@ -624,6 +676,7 @@ impl Jobs {
             files: Vec::new(),
             location: None,
             error: None,
+            node: self.inner.node.get().cloned(),
             summary: None,
         };
         self.inner.jobs.lock().unwrap_or_else(|e| e.into_inner()).insert(id.clone(), job.clone());

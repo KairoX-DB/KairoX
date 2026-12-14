@@ -2549,6 +2549,11 @@ export interface components {
             location?: string | null;
             error?: string | null;
             /**
+             * @description The cluster node that ran the job. Without job storage (`location`
+             *     null) its files are on that node's disk only.
+             */
+            node?: string | null;
+            /**
              * @description Export: metrics, points, missing names. Import: points, metrics,
              *     rejected, errors. Backup: records, config_included.
              */

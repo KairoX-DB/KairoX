@@ -19,6 +19,7 @@ import { useNavigate } from 'react-router'
 import { SubPageHeader } from '../components/SectionLayout.tsx'
 import { bytes, describeJob, fileBase64, parseMetrics, parseTags, percent } from '../jobs/util.ts'
 import { Select } from '../components/Select.tsx'
+import { settingsApi } from '../settings/api.ts'
 
 const STATUS_BG: Record<Job['status'], string> = {
   queued: 'secondary-lt',
@@ -743,6 +744,17 @@ function Snapshots() {
     },
   })
   const remove = useMutation({ mutationFn: api.deleteJob, onSettled: invalidate })
+  // Files on a server's own disk download only from that server: say so in a cluster.
+  const cluster = useQuery({ queryKey: ['cluster'], queryFn: api.cluster })
+  const settings = useQuery({ queryKey: ['settings'], queryFn: settingsApi.get })
+  const servers = cluster.data?.enabled ? cluster.data.members.length : 1
+  const storage = settings.data?.settings.find((e) => e.key === 'jobs.storage')?.value
+  const onLocalDisk = settings.isSuccess && !storage
+  const here = cluster.data?.node_id
+  const holder = (j: Job) => {
+    const m = cluster.data?.members.find((x) => x.id === j.node)
+    return m ? `${m.id} (${m.http})` : (j.node ?? '')
+  }
   const [file, setFile] = useState<File | null>(null)
   const upload = useMutation({
     mutationFn: () => api.uploadSnapshot(file!, keep),
@@ -819,6 +831,13 @@ function Snapshots() {
             </Alert>
           )}
         </Card.Body>
+        {servers > 1 && onLocalDisk && (
+          <Alert variant="warning" className="mx-3">
+            Snapshot files are kept on the disk of the server that took them, so they download and restore only from
+            that server (named under each file). For a cluster, set shared job storage (S3, Azure or Google Cloud
+            Storage) under Settings &gt; Background jobs &gt; Storage location; every server then reaches every file.
+          </Alert>
+        )}
         {snaps.length > 0 && (
           <Table responsive className="card-table table-vcenter mb-0">
             <thead>
@@ -854,6 +873,11 @@ function Snapshots() {
                           <IconDownload size={16} className="me-1" />
                           {bytes(f.bytes)}
                         </a>
+                      )}
+                      {f && servers > 1 && !j.location && j.node && (
+                        <div className="small text-secondary">
+                          on {j.node === here ? 'this server' : `server ${holder(j)}`}
+                        </div>
                       )}
                     </td>
                     <td>{j.status === 'succeeded' ? when(j.expires) || 'until deleted' : ''}</td>

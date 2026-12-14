@@ -481,7 +481,17 @@ async fn download(State(st): State<JobsState>, Path((id, name)): Path<(String, S
             res.headers_mut().insert(header::CONTENT_LENGTH, HeaderValue::from(size));
             res
         }
-        Ok(None) => return err(StatusCode::NOT_FOUND, format!("no such file: {name}")),
+        Ok(None) => {
+            return match st.jobs.get(&id).and_then(|j| st.jobs.held_elsewhere(&j)) {
+                Some(node) => err(
+                    StatusCode::NOT_FOUND,
+                    format!(
+                        "the file is on server {node}, which ran the job: download it from that server's web UI, or keep job files in shared storage (Settings > Background jobs > Storage location)"
+                    ),
+                ),
+                None => err(StatusCode::NOT_FOUND, format!("no such file: {name}")),
+            };
+        }
         Err(e) => return err(StatusCode::BAD_GATEWAY, e),
     };
     if let Ok(v) = HeaderValue::from_str(&format!("attachment; filename=\"{name}\"")) {

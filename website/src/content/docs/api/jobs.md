@@ -199,6 +199,16 @@ series exist for up to 5 minutes). This works with the one KairoX and one
 Cassandra per server layout, with no extra container; see ADR 0019 for why
 it is a CQL-level copy rather than `nodetool snapshot`.
 
+### Snapshots in a cluster
+
+Without job storage (`[jobs] storage`), a snapshot file stays on the disk of
+the server that took it: every server lists it (job records are shared, and
+picked up within about 30 seconds), but only that server can download or
+restore it. Jobs and downloads elsewhere name that server (the job's `node`
+field). The Snapshots page shows a note when the cluster has more than one
+server and job files are on local disk; set shared job storage (S3, Azure
+or Google Cloud Storage) so every server reaches every file.
+
 ### Restore a snapshot from another installation
 
 On a fresh install (or any other), upload the `.kxsnap` file on **Jobs >
