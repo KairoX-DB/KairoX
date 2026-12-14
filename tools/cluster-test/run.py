@@ -2,7 +2,16 @@
 """Multi-server cluster tests (docs/testing/cluster-test-plan.md).
 
 Test tool only. Drives KairoX nodes on real servers over SSH, writes load with
-kairox-loadgen, and checks /api/v1/cluster on every node.
+kairox-loadgen, and checks /api/v1/cluster on every node. See README.md.
+
+Bundle mode: test the servers as installed by the bundle (deploy/bundle, one
+kairox and one cassandra container per server, already in one cluster);
+failures are `docker kill` / `docker start` of those containers:
+
+    python3 tools/cluster-test/run.py --servers 10.0.0.11,10.0.0.12,10.0.0.13 \
+        --ssh-key ~/.ssh/id_ed25519 phase4
+
+Own-process mode (the build copied to the servers and started by this tool):
 
     python tools/cluster-test/run.py hosts.json setup        # copy build, write configs
     python tools/cluster-test/run.py hosts.json T1 T2 ...    # run tests
@@ -28,9 +37,12 @@ this machine, and never printed.
 
 from __future__ import annotations
 
+import argparse
 import base64
+import hashlib
 import json
 import os
+import re
 import secrets
 import subprocess
 import sys
@@ -43,6 +55,8 @@ from pathlib import Path
 DIR = "kx-cluster-test"
 HTTP, RPC = 8180, 8191
 KEYSPACE = "kx_cluster_test"
+# Written by deploy/bundle/install.sh (root only): admin_password=, api_key=.
+CREDENTIALS = "/etc/kairox/credentials.txt"
 
 
 def d(n: dict) -> str:
@@ -58,16 +72,26 @@ def rpc_port(n: dict) -> int:
 
 
 class Env:
-    def __init__(self, path: str):
-        self.cfg = json.loads(Path(path).read_text())
+    """The servers under test. `bundle` is true for servers installed with
+    the bundle (containers), false when this tool runs its own processes."""
+
+    def __init__(self, cfg: dict, bundle: bool = False):
+        self.cfg = cfg
+        self.bundle = bundle
         self.key = os.path.expanduser(self.cfg["ssh_key"])
         self.user = self.cfg["user"]
         self.nodes = self.cfg["nodes"]
         self.first = self.nodes[0]["host"]
+        self.sudo = "" if self.user == "root" else "sudo -n "
+        self.project = self.cfg.get("project", "kairox")
         state = Path(os.path.expanduser(self.cfg.get("state_dir", "~/.kairox-cluster-test")))
         state.mkdir(parents=True, exist_ok=True)
-        self.secret = self._keep(state / "secret", lambda: secrets.token_urlsafe(24))
-        self.password = self._keep(state / "admin", lambda: secrets.token_urlsafe(18))
+        self.secret = "" if bundle else self._keep(state / "secret", lambda: secrets.token_urlsafe(24))
+        self.password = self.cfg.get("password") or ("" if bundle else self._keep(state / "admin", lambda: secrets.token_urlsafe(18)))
+
+    @classmethod
+    def from_file(cls, path: str) -> "Env":
+        return cls(json.loads(Path(path).read_text()))
 
     @staticmethod
     def _keep(p: Path, make) -> str:
@@ -76,11 +100,11 @@ class Env:
             p.chmod(0o600)
         return p.read_text().strip()
 
-    def ssh(self, host: str, cmd: str, check=True, timeout=600) -> str:
+    def ssh(self, host: str, cmd: str, check=True, timeout=600, stdin: str | None = None) -> str:
         r = subprocess.run(
             ["ssh", "-i", self.key, "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new",
              f"{self.user}@{host}", cmd],
-            capture_output=True, text=True, timeout=timeout,
+            capture_output=True, text=True, timeout=timeout, input=stdin,
         )
         if check and r.returncode != 0:
             raise RuntimeError(f"{host}: {cmd[:80]}: {r.stderr.strip()[-400:]}")
@@ -92,11 +116,14 @@ class Env:
     def get(self, n: dict, path: str, admin=True, timeout=5):
         req = urllib.request.Request(self.url(n, path))
         if admin:
-            tok = base64.b64encode(f"admin:{self.password}".encode()).decode()
-            req.add_header("authorization", f"Basic {tok}")
+            req.add_header("authorization", basic(self.password))
         with urllib.request.urlopen(req, timeout=timeout) as r:
             body = r.read()
             return json.loads(body) if body and path != "/metrics" else body.decode()
+
+
+def basic(password: str, user: str = "admin") -> str:
+    return "Basic " + base64.b64encode(f"{user}:{password}".encode()).decode()
 
 
 def config(env: Env, n: dict, role="all", secret=None, tls=True) -> str:
@@ -169,11 +196,26 @@ def write_config(env: Env, n: dict, **kw):
     env.ssh(n["host"], f"mkdir -p ~/{d(n)}/data && printf '%s' '{text}' > ~/{d(n)}/kairox.toml && chmod 600 ~/{d(n)}/kairox.toml")
 
 
+def docker_cmd(sudo: str, project: str, service: str, action: str) -> str:
+    """Shell command running `docker <action>` on the bundle's container of `service`."""
+    find = (f"{sudo}docker ps -aq --filter label=com.docker.compose.project={project} "
+            f"--filter label=com.docker.compose.service={service} | head -n1")
+    return f'c=$({find}); [ -n "$c" ] || {{ echo "no {service} container" >&2; exit 1; }}; {sudo}docker {action} "$c" >/dev/null'
+
+
+def docker(env: Env, n: dict, service: str, action: str, check=True):
+    env.ssh(n["host"], docker_cmd(env.sudo, env.project, service, action), check=check, timeout=300)
+
+
 def start(env: Env, n: dict):
+    if env.bundle:
+        return docker(env, n, "kairox", "start")
     env.ssh(n["host"], f"cd ~/{d(n)} && (nohup ~/{DIR}/kairox --config /home/{env.user}/{d(n)}/kairox.toml >> {log_path(env, n)} 2>&1 &) ; sleep 0.5")
 
 
 def stop(env: Env, n: dict, signal="TERM"):
+    if env.bundle:
+        return docker(env, n, "kairox", "kill" if signal == "KILL" else "stop", check=False)
     env.ssh(n["host"], f"pkill -{signal} -f -- '[k]airox --config /home/{env.user}/{d(n)}/kairox.toml$' ; sleep 1", check=False)
 
 
@@ -223,10 +265,10 @@ def loadgen(env: Env, targets: list[dict], prefix: str, rate: int, secs: int, ve
     procs = []
     per = max(1, rate // len(targets))
     for n in targets:
-        cmd = (f"~/{DIR}/kairox-loadgen --url {env.url(n, '')} --series 2000 --rate {per} --duration {secs} "
-               f"--prefix {prefix}_{n['name']} --verify --verify-wait {verify_wait}")
+        cmd = (f"{loadgen_env(env)}~/{DIR}/kairox-loadgen --url {env.url(n, '')} --series 2000 --rate {per} --duration {secs} "
+               f"--prefix {prefix}_{safe(n['name'])} --verify --verify-wait {verify_wait}")
         # Keep the output on the host too, so a timeout here never loses the counts.
-        log = f"~/{DIR}/{prefix}_{n['name']}.log"
+        log = f"~/{DIR}/{prefix}_{safe(n['name'])}.log"
         cmd = f"{cmd} > {log} 2>&1; rc=$?; cat {log}; exit $rc"
         procs.append(subprocess.Popen(
             ["ssh", "-i", env.key, "-o", "BatchMode=yes", f"{env.user}@{env.first}", cmd],
@@ -234,10 +276,19 @@ def loadgen(env: Env, targets: list[dict], prefix: str, rate: int, secs: int, ve
     return procs
 
 
+def loadgen_env(env: Env) -> str:
+    """Bundle servers may need an API key for writes: the installer's, read on
+    the server (never printed)."""
+    if not env.bundle:
+        return ""
+    return f"KAIROX_API_KEY=$({env.sudo}sed -n 's/^api_key=//p' {CREDENTIALS} 2>/dev/null | tail -n1) "
+
+
 def finish(procs: list[subprocess.Popen], timeout: int = 900) -> list[str]:
     out = []
     for p in procs:
         text, _ = p.communicate(timeout=timeout)
+        note("loadgen output:\n" + text[-4000:])
         if p.returncode != 0:
             raise AssertionError(f"loadgen failed (lost or doubled points?):\n{text[-1500:]}")
         out.append(text.strip().splitlines()[-1] if text.strip() else "")
@@ -353,27 +404,50 @@ def t8(env: Env):
 
 
 def t13(env: Env):
-    """Gate: 280k points/s for 30 min, one node killed a third of the way in.
-    KX_GATE_SECS shortens it and KX_GATE_RATE lowers it on small test machines."""
+    """Gate: 280k points/s for 30 min, one KairoX killed at minute 10; the
+    ledger (every accepted point stored once) checked by loadgen --verify.
+    KX_GATE_SECS shortens it and KX_GATE_RATE lowers it on small test
+    machines; KX_GATE_MIN is the share of the rate that must be reached."""
     secs = int(os.environ.get("KX_GATE_SECS", "1800"))
     rate = int(os.environ.get("KX_GATE_RATE", "280000"))
+    floor = float(os.environ.get("KX_GATE_MIN", "0.95"))
+    victim = env.nodes[-1]
     procs = loadgen(env, env.nodes[:-1], "gate", rate, secs, verify_wait=900)
     time.sleep(secs // 3)
-    stop(env, env.nodes[-1], "KILL")
+    stop(env, victim, "KILL")
+    note(f"killed {victim['name']} at {secs // 3} s")
     try:
-        res = finish(procs, timeout=secs + 900 + 120)
+        rows = summary(procs)
     finally:
-        start(env, env.nodes[-1])
-    return " | ".join(res)
+        start(env, victim)
+    accepted = sum(num(r.get("points accepted")) for r in rows)
+    elapsed = max([num(r.get("elapsed")) for r in rows] + [1.0])
+    achieved = accepted / elapsed
+    RESULTS["T13"] = {"rate": rate, "secs": secs, "accepted": accepted, "points_per_s": round(achieved),
+                      "killed": victim["name"], "load": rows}
+    msg = (f"{accepted:.0f} points in {elapsed:.0f} s = {achieved:,.0f}/s (target {rate:,}); "
+           f"{victim['name']} killed at {secs // 3} s; latency {[r.get('latency', '?') for r in rows]}")
+    assert verified(rows), f"ledger mismatch: {msg}; {rows}"
+    assert achieved >= floor * rate, f"too slow: {msg}"
+    return msg + "; ledger verified"
+
+
+def num(v) -> float:
+    """The first number in a loadgen summary value ("123456", "60.2 s")."""
+    m = re.search(r"[-+]?\d+(?:\.\d+)?", str(v or "").replace(",", ""))
+    return float(m.group()) if m else 0.0
 
 
 def ensure_all(env: Env):
     """Start any node that is down (a failed test may leave one stopped) and wait until all agree."""
     for n in env.nodes:
         if view(env, n) is None:
-            write_config(env, n)
+            if env.bundle:
+                docker(env, n, "cassandra", "start", check=False)
+            else:
+                write_config(env, n)
             start(env, n)
-    wait("all nodes up and agreeing", lambda: agree(env, env.nodes), 60)
+    wait("all nodes up and agreeing", lambda: agree(env, env.nodes), 300 if env.bundle else 60)
 
 
 # ------------------------------------------------------------- failure tests
@@ -382,6 +456,15 @@ def ensure_all(env: Env):
 # failure lasts, and whether every accepted point is stored in the end.
 
 RESULTS: dict[str, dict] = {}
+# The current test's log file (per-test logs in the output folder).
+LOG = None
+
+
+def note(text: str):
+    """Add a line to the current test's log."""
+    if LOG is not None:
+        LOG.write(time.strftime("%H:%M:%S ") + text.rstrip() + "\n")
+        LOG.flush()
 
 
 def probe(env: Env, n: dict, tag: str) -> dict:
@@ -394,6 +477,8 @@ def probe(env: Env, n: dict, tag: str) -> dict:
         t0 = time.time()
         try:
             req = urllib.request.Request(env.url(n, path), data=data, headers={"content-type": "application/json"})
+            if env.bundle:
+                req.add_header("authorization", basic(env.password))
             with urllib.request.urlopen(req, timeout=15) as r:
                 out[kind] = r.status
         except urllib.error.HTTPError as e:
@@ -412,10 +497,11 @@ def summary(procs: list[subprocess.Popen]) -> list[dict]:
     """Loadgen results without failing: accepted, refused, verify line, latency."""
     out = []
     for p in procs:
-        text, _ = p.communicate(timeout=1800)
+        text, _ = p.communicate(timeout=7200)
+        note("loadgen output:\n" + text[-4000:])
         row = {"exit": p.returncode}
         for line in text.splitlines():
-            for key in ("points accepted", "points refused", "verify ", "latency", "errors "):
+            for key in ("elapsed", "points accepted", "points refused", "verify ", "latency", "errors "):
                 if line.startswith(key):
                     row[key.strip()] = line[len(key):].strip()
         out.append(row)
@@ -437,6 +523,10 @@ def isolate(env: Env, n: dict, secs: int):
 
 
 def cassandra(env: Env, action: str):
+    if env.bundle:  # every server's Cassandra: the whole ring is out
+        for n in env.nodes:
+            docker(env, n, "cassandra", action)
+        return
     env.ssh(env.cfg["cassandra"].split(":")[0], f"sudo docker {action} cassandra >/dev/null", timeout=300)
 
 
@@ -523,7 +613,328 @@ def f4(env: Env):
     return f"back in {back:.0f} s; all accepted points stored"
 
 
-TESTS = {"T1": t1, "T2": t2, "T3": t3, "T4": t4_t5, "T6": t6, "T8": t8, "T13": t13, "F1": f1, "F2": f2, "F3": f3, "F4": f4}
+# ---------------------------------------------------------- phase 4 tests
+
+def http(env: Env, n: dict, method: str, path: str, body=None, timeout=30, password=None, raw=None,
+         headers=None):
+    """One admin call: (status, lowercased headers, parsed JSON or bytes).
+    `raw` (a file object with a known size) streams a request body."""
+    data = raw if raw is not None else (json.dumps(body).encode() if body is not None else None)
+    req = urllib.request.Request(env.url(n, path), data=data, method=method)
+    req.add_header("authorization", basic(password if password is not None else env.password))
+    if body is not None:
+        req.add_header("content-type", "application/json")
+    for k, v in (headers or {}).items():
+        req.add_header(k, v)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            status, hdrs, text = r.status, {k.lower(): v for k, v in r.headers.items()}, r.read()
+    except urllib.error.HTTPError as e:
+        status, hdrs, text = e.code, {k.lower(): v for k, v in e.headers.items()}, e.read()
+    try:
+        return status, hdrs, json.loads(text) if text else None
+    except ValueError:
+        return status, hdrs, text
+
+
+def safe(name: str) -> str:
+    return re.sub(r"[^A-Za-z0-9_]", "_", name)
+
+
+def prefixes(env: Env, tag: str, targets: list[dict]) -> list[str]:
+    """Metric prefixes loadgen used for `tag` on `targets`."""
+    return [f"{tag}_{safe(t['name'])}" for t in targets]
+
+
+def count(env: Env, n: dict, pre: list[str], password=None, metrics: int = 10) -> int:
+    """Stored points of loadgen runs with these prefixes, read through `n`."""
+    ms = [{"name": f"{p}.m{i}", "aggregators": [{"name": "count", "sampling": {"value": 100, "unit": "years"}}]}
+          for p in pre for i in range(metrics)]
+    q = {"start_absolute": 1, "end_absolute": int(time.time() * 1000) + 30 * 86_400_000, "metrics": ms}
+    status, _, body = http(env, n, "POST", "/api/v1/datapoints/query", q, timeout=120, password=password)
+    assert status == 200, f"count query on {n['name']}: {status} {body}"
+    return int(sum(v[1] for qq in body["queries"] for r in qq["results"] for v in r.get("values", [])))
+
+
+def wait_job(env: Env, n: dict, job_id: str, timeout: float, password=None) -> dict:
+    out = {}
+
+    def done():
+        st, _, j = http(env, n, "GET", f"/api/v1/jobs/{job_id}", password=password)
+        if st == 200 and j["status"] in ("succeeded", "failed", "cancelled"):
+            out.update(j)
+            return True
+        return False
+
+    wait(f"job {job_id} on {n['name']}", done, timeout, every=2)
+    assert out["status"] == "succeeded", f"job {job_id} {out['status']}: {out.get('error')}"
+    return out
+
+
+def p2(env: Env):
+    """Cassandra down 60 s under load: queries answer with X-KairoX-Partial;
+    every accepted point stored afterwards, the same count on every server."""
+    rate = int(os.environ.get("KX_P2_RATE", "30000"))
+    tag = "p2_" + time.strftime("%H%M%S")
+    procs = loadgen(env, env.nodes, tag, rate, 150, verify_wait=900)
+    pre = prefixes(env, tag, env.nodes)
+    q = {"start_relative": {"value": 1, "unit": "hours"}, "metrics": [{"name": f"{pre[0]}.m0"}]}
+    time.sleep(20)
+    cassandra(env, "stop")
+    t0 = time.time()
+    seen = []
+    try:
+        time.sleep(5)
+        while time.time() - t0 < 60:
+            for n in env.nodes:
+                try:
+                    st, h, _ = http(env, n, "POST", "/api/v1/datapoints/query", q, timeout=20)
+                except Exception as e:  # timeout, refused
+                    st, h = type(getattr(e, "reason", e)).__name__, {}
+                seen.append({"node": n["name"], "s": round(time.time() - t0), "status": st,
+                             "partial": h.get("x-kairox-partial", "")})
+            time.sleep(10)
+    finally:
+        cassandra(env, "start")
+    note("queries during the outage: " + json.dumps(seen))
+
+    def whole():
+        try:
+            st, h, _ = http(env, env.nodes[0], "POST", "/api/v1/datapoints/query", q, timeout=20)
+        except Exception:
+            return False
+        return st == 200 and "x-kairox-partial" not in h
+
+    back = wait("whole answers again", whole, 900, every=5)
+    rows = summary(procs)
+    counts = {n["name"]: count(env, n, pre) for n in env.nodes}
+    accepted = sum(num(r.get("points accepted")) for r in rows)
+    RESULTS["P2"] = {"during": seen, "back_s": round(back), "counts": counts, "accepted": accepted, "load": rows}
+    ok = [x for x in seen if x["status"] == 200 and x["partial"] == "storage-unavailable"]
+    msg = (f"{len(ok)}/{len(seen)} queries during the outage 200 + partial; whole again {back:.0f} s after start; "
+           f"accepted {accepted:.0f}, stored {sorted(set(counts.values()))}")
+    assert seen and len(ok) == len(seen), msg
+    assert verified(rows), f"ledger mismatch: {msg}"
+    assert len(set(counts.values())) == 1 and accepted == list(counts.values())[0], msg
+    return msg
+
+
+SCRATCH = "kx-p4-restore"
+SCRATCH_PORT = int(os.environ.get("KX_P4_PORT", "18080"))
+
+
+def scratch_start(env: Env, n: dict, keyspace: str) -> tuple[dict, str]:
+    """A throwaway KairoX (same image, own keyspace, not in the cluster) on
+    `n`, for restoring a snapshot into a fresh keyspace. Returns the node
+    entry and its admin password."""
+    s = env.sudo
+    kx = (f"$({s}docker ps -aq --filter label=com.docker.compose.project={env.project} "
+          f"--filter label=com.docker.compose.service=kairox | head -n1)")
+    toml = f"""[node]
+role = "all"
+data_dir = "/var/lib/kairox"
+[http]
+listen = "0.0.0.0:{SCRATCH_PORT}"
+[storage]
+backend = "cassandra"
+[storage.cassandra]
+contact_points = ["{n['host']}:9042", "127.0.0.1:9042"]
+keyspace = "{keyspace}"
+security_keyspace = "{keyspace}_sec"
+[security]
+access_mode = "authenticated"
+"""
+    env.ssh(n["host"], f"{s}docker rm -f {SCRATCH} >/dev/null 2>&1; {s}rm -rf /var/tmp/{SCRATCH}; "
+            f"{s}mkdir -p /var/tmp/{SCRATCH}/data && {s}chmod 0777 /var/tmp/{SCRATCH}/data && "
+            f"{s}tee /var/tmp/{SCRATCH}/kairox.toml >/dev/null && {s}chmod 0644 /var/tmp/{SCRATCH}/kairox.toml && "
+            f"{s}docker run -d --name {SCRATCH} --network host "
+            f"-v /var/tmp/{SCRATCH}/kairox.toml:/etc/kairox/kairox.toml:ro -v /var/tmp/{SCRATCH}/data:/var/lib/kairox "
+            f"$({s}docker inspect -f '{{{{.Config.Image}}}}' {kx}) >/dev/null", stdin=toml)
+    token = ""
+    for _ in range(180):
+        token = env.ssh(n["host"], f"{s}docker logs {SCRATCH} 2>&1 | sed 's/\\x1b\\[[0-9;]*m//g' | "
+                        "grep -o 'setup_token=[A-Za-z0-9_-]*' | tail -1", check=False).strip()
+        if token:
+            break
+        time.sleep(1)
+    assert token, "the restore server printed no setup token"
+    node = {"name": SCRATCH, "host": n["host"], "http": SCRATCH_PORT}
+    password = secrets.token_urlsafe(18)
+    st, _, body = http(env, node, "POST", "/api/v1/auth/setup",
+                       {"token": token.split("=", 1)[1], "password": password}, password="")
+    assert st == 204, f"setting the restore server's password: {st} {body}"
+    return node, password
+
+
+def scratch_cleanup(env: Env):
+    """Remove the throwaway server and its keyspaces, on every server."""
+    s = env.sudo
+    for n in env.nodes:
+        env.ssh(n["host"], f"{s}docker rm -f {SCRATCH} >/dev/null 2>&1; {s}rm -rf /var/tmp/{SCRATCH}", check=False)
+    for ks in RESULTS.get("_scratch_keyspaces", {}).get("list", []):
+        cql = f"DROP KEYSPACE IF EXISTS {ks}; DROP KEYSPACE IF EXISTS {ks}_sec;"
+        n = env.nodes[0]
+        c = (f"$({s}docker ps -q --filter label=com.docker.compose.project={env.project} "
+             f"--filter label=com.docker.compose.service=cassandra | head -n1)")
+        env.ssh(n["host"], f'{s}docker exec {c} cqlsh {n["host"]} -e "{cql}" || {s}docker exec {c} cqlsh -e "{cql}"',
+                check=False, timeout=300)
+
+
+def p4(env: Env):
+    """Snapshot on one server, download from a different one, upload and
+    restore into a fresh keyspace: counts match."""
+    assert env.bundle, "P4 runs in bundle mode (it starts a throwaway server from the bundle's image)"
+    assert len(env.nodes) >= 2, "P4 needs two servers"
+    a, b = env.nodes[0], env.nodes[1]
+    tag = "p4_" + time.strftime("%H%M%S")
+    rows = summary(loadgen(env, env.nodes, tag, 20_000, 30, verify_wait=600))
+    assert verified(rows), rows
+    pre = prefixes(env, tag, env.nodes)
+    before = count(env, a, pre)
+    st, _, job = http(env, a, "POST", "/api/v1/jobs", {"type": "db_snapshot", "keep_days": 1})
+    assert st == 202, f"snapshot: {st} {job}"
+    job = wait_job(env, a, job["id"], 3600)
+    f = job["files"][0]
+    note(f"snapshot {job['id']} on {a['name']}: {f['name']} {f['bytes']} bytes")
+    wait(f"{b['name']} lists the snapshot", lambda: http(env, b, "GET", f"/api/v1/jobs/{job['id']}")[0] == 200, 120, every=3)
+    keyspace = f"kx_p4_{int(time.time())}"
+    RESULTS.setdefault("_scratch_keyspaces", {"list": []})["list"].append(keyspace)
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / f["name"]
+        t0 = time.time()
+        req = urllib.request.Request(env.url(b, f"/api/v1/jobs/{job['id']}/files/{f['name']}"))
+        req.add_header("authorization", basic(env.password))
+        h = hashlib.sha256()
+        with urllib.request.urlopen(req, timeout=600) as r, open(path, "wb") as out:
+            while chunk := r.read(1 << 20):
+                h.update(chunk)
+                out.write(chunk)
+        dl = time.time() - t0
+        size = path.stat().st_size
+        assert size == f["bytes"] and h.hexdigest() == f["sha256"], f"downloaded {size} bytes, sha {h.hexdigest()}"
+        node, pw = scratch_start(env, a, keyspace)
+        try:
+            with open(path, "rb") as body:
+                st, _, up = http(env, node, "POST", "/api/v1/jobs/snapshots/upload?file_name=p4", raw=body,
+                                 timeout=3600, password=pw, headers={"content-length": str(size),
+                                                                     "content-type": "application/octet-stream"})
+            assert st == 202, f"upload: {st} {up}"
+            wait_job(env, node, up["id"], 600, password=pw)
+            st, _, rj = http(env, node, "POST", "/api/v1/jobs",
+                             {"type": "db_restore", "snapshot": up["id"], "confirm": "RESTORE"}, password=pw)
+            assert st == 202, f"restore: {st} {rj}"
+            wait_job(env, node, rj["id"], 7200, password=pw)
+            after = count(env, node, pre, password=pw)
+        finally:
+            scratch_cleanup(env)
+    http(env, a, "DELETE", f"/api/v1/jobs/{job['id']}")
+    RESULTS["P4"] = {"snapshot_bytes": size, "download_s": round(dl, 1), "from": b["name"], "taken_on": a["name"],
+                     "before": before, "restored": after}
+    msg = (f"{size} bytes taken on {a['name']}, downloaded from {b['name']} in {dl:.1f} s (sha256 ok); "
+           f"points {before} before, {after} restored into {keyspace}")
+    assert before == after and before > 0, msg
+    return msg
+
+
+DELETE_KEY = "security.signatures.deletes"
+
+
+def unsigned_delete(env: Env, n: dict) -> int:
+    body = {"start_absolute": 1, "end_absolute": 2, "metrics": [{"name": "kx_p6_probe"}]}
+    return http(env, n, "POST", "/api/v1/datapoints/delete", body)[0]
+
+
+def p6(env: Env):
+    """Signatures for deletes switched on one server apply to all within 60 s."""
+    a, others = env.nodes[0], env.nodes[1:]
+    t0 = time.time()
+    try:
+        st, _, body = http(env, a, "PATCH", "/api/v1/settings", {"values": {DELETE_KEY: True}})
+        assert st == 200, f"setting {DELETE_KEY} on {a['name']}: {st} {body}"
+        took = {}
+        for n in [a] + others:
+            wait(f"unsigned delete answers 428 on {n['name']}", lambda n=n: unsigned_delete(env, n) == 428,
+                 max(1.0, 60 - (time.time() - t0)), every=2)
+            took[n["name"]] = round(time.time() - t0, 1)
+    finally:
+        reset_settings(env)
+    RESULTS["P6"] = {"set_on": a["name"], "seconds_until_428": took}
+    return f"set on {a['name']}; unsigned delete 428 on every server after {took} s; reset"
+
+
+def reset_settings(env: Env):
+    """Back to the default (no signature for deletes), through any live server."""
+    for n in env.nodes:
+        try:
+            st, _, _ = http(env, n, "POST", "/api/v1/settings/reset", {"keys": [DELETE_KEY]})
+            if st == 200:
+                return True
+        except Exception:
+            continue
+    return False
+
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def iq_cmd(env: Env, n: dict) -> str:
+    """Run scripts/validation/iq.sh (sent on stdin) on the server."""
+    s = env.sudo
+    if env.bundle:
+        kx = (f"$({s}docker ps -q --filter label=com.docker.compose.project={env.project} "
+              f"--filter label=com.docker.compose.service=kairox | head -n1)")
+        return (f"{s}docker cp {kx}:/usr/bin/kairox /tmp/kx-iq-kairox >/dev/null && "
+                f"{s}bash -s -- --binary /tmp/kx-iq-kairox --config /etc/kairox/kairox.toml "
+                f"--data-dir /var/lib/kairox/kairox --url http://127.0.0.1:{http_port(n)}; rc=$?; "
+                f"{s}rm -f /tmp/kx-iq-kairox; exit $rc")
+    return (f"bash -s -- --binary ~/{DIR}/kairox --config /home/{env.user}/{d(n)}/kairox.toml "
+            f"--data-dir {data_dir(env, n)} --url http://127.0.0.1:{http_port(n)}")
+
+
+def access_mode(env: Env, n: dict) -> str:
+    st, _, body = http(env, n, "GET", "/api/v1/settings")
+    if st == 200:
+        for e in body.get("settings", []):
+            if e.get("key") == "security.access_mode" and e.get("value"):
+                return e["value"]
+    return "authenticated"
+
+
+def p8(env: Env):
+    """Installation and operational qualification (iq.sh, oq.py) on every server."""
+    iq_script = (ROOT / "scripts/validation/iq.sh").read_text()
+    res, bad = {}, []
+    for n in env.nodes:
+        r = subprocess.run(["ssh", "-i", env.key, "-o", "BatchMode=yes", f"{env.user}@{n['host']}", iq_cmd(env, n)],
+                           input=iq_script, capture_output=True, text=True, timeout=600)
+        note(f"iq.sh on {n['name']} (exit {r.returncode}):\n{r.stdout}{r.stderr[-1000:]}")
+        mode = access_mode(env, n)
+        o = subprocess.run([sys.executable, str(ROOT / "scripts/validation/oq.py"), "--url", env.url(n, ""),
+                            "--user", "admin", "--password-env", "OQ_PASSWORD", "--expect-mode", mode],
+                           env={**os.environ, "OQ_PASSWORD": env.password}, capture_output=True, text=True,
+                           timeout=900)
+        note(f"oq.py on {n['name']} (exit {o.returncode}, mode {mode}):\n{o.stdout}{o.stderr[-1000:]}")
+        tally = lambda t: {k: sum(1 for x in t.splitlines() if x.startswith(k + " ")) for k in ("PASS", "FAIL", "SKIP")}
+        res[n["name"]] = {"iq": tally(r.stdout), "oq": tally(o.stdout)}
+        if r.returncode != 0:
+            bad.append(f"iq {n['name']}")
+        if o.returncode != 0:
+            bad.append(f"oq {n['name']}")
+    RESULTS["P8"] = res
+    msg = "; ".join(f"{k}: iq {v['iq']['PASS']}/{v['iq']['FAIL']}/{v['iq']['SKIP']}, "
+                    f"oq {v['oq']['PASS']}/{v['oq']['FAIL']}/{v['oq']['SKIP']} (pass/fail/skip)" for k, v in res.items())
+    assert not bad, f"failed: {', '.join(bad)}; {msg}"
+    return msg
+
+
+TESTS = {"T1": t1, "T2": t2, "T3": t3, "T4": t4_t5, "T6": t6, "T8": t8, "T13": t13, "F1": f1, "F2": f2, "F3": f3, "F4": f4,
+         "P2": p2, "P4": p4, "P6": p6, "P8": p8}
+# `phase4`: quick checks first, the 30-minute gate last.
+PHASE4 = ["P8", "P6", "P4", "P2", "T13"]
+# Tests that need this tool's own processes (configs, secrets): not in bundle mode.
+OWN_PROCESS_ONLY = {"T1", "T8"}
+# Tests that need the bundle's containers.
+BUNDLE_ONLY = {"P4"}
 
 
 def setup(env: Env):
@@ -582,31 +993,140 @@ def teardown(env: Env):
     print("nodes stopped; drop keyspaces", KEYSPACE, f"{KEYSPACE}_sec", "when done")
 
 
-def main():
-    env = Env(sys.argv[1])
-    args = sys.argv[2:]
-    if args == ["setup"]:
+def parse_args(argv: list[str]) -> argparse.Namespace:
+    ap = argparse.ArgumentParser(
+        prog="run.py", description="KairoX multi-server tests (see tools/cluster-test/README.md).")
+    ap.add_argument("hosts", nargs="?", help="own-process mode: the hosts.json file")
+    ap.add_argument("tests", nargs="*", help="test names, 'all', 'phase4', or (own-process mode) setup/teardown")
+    ap.add_argument("--servers", help="bundle mode: comma-separated server addresses (one kairox + one cassandra "
+                                      "container each, already in one cluster)")
+    ap.add_argument("--ssh-key", help="bundle mode: SSH private key for the servers")
+    ap.add_argument("--user", default="root", help="SSH user (sudo without a password if not root) [root]")
+    ap.add_argument("--port", type=int, default=8080, help="KairoX HTTP port on the servers [8080]")
+    ap.add_argument("--password-file", help="admin password file [read from the first server's "
+                                            f"{CREDENTIALS}]")
+    ap.add_argument("--loadgen", default=str(Path(__file__).resolve().parents[2] / "target/release/kairox-loadgen"),
+                    help="local kairox-loadgen binary, copied to the first server [target/release/kairox-loadgen]")
+    ap.add_argument("--out", help="folder for summary.txt and per-test logs [cluster-test-results/<time>]")
+    a = ap.parse_args(argv)
+    if a.hosts and not a.hosts.endswith(".json"):  # bundle mode: the first name is a test
+        a.tests.insert(0, a.hosts)
+        a.hosts = None
+    if a.servers:
+        if a.hosts:
+            ap.error("give either a hosts.json file or --servers, not both")
+        if not a.ssh_key:
+            ap.error("--servers needs --ssh-key")
+        a.servers = [x.strip() for x in a.servers.split(",") if x.strip()]
+        if not a.servers:
+            ap.error("--servers is empty")
+    elif not a.hosts:
+        ap.error("give a hosts.json file or --servers and --ssh-key")
+    if not a.tests:
+        ap.error("name the tests to run ('phase4', 'all' or names)")
+    known = set(TESTS) | {"all", "phase4", "setup", "teardown"}
+    unknown = [t for t in a.tests if t not in known]
+    if unknown:
+        ap.error(f"unknown test {', '.join(unknown)}; known: {', '.join(sorted(known))}")
+    return a
+
+
+def test_names(a: argparse.Namespace) -> list[str]:
+    if a.tests == ["phase4"]:
+        return list(PHASE4)
+    if a.tests == ["all"]:
+        skip = OWN_PROCESS_ONLY if a.servers else BUNDLE_ONLY
+        return [t for t in TESTS if t not in skip]
+    return [x for t in a.tests for x in (PHASE4 if t == "phase4" else [t])]
+
+
+def summary_line(name: str, ok: bool, secs: float, text: str) -> str:
+    text = " ".join(str(text).split())
+    return f"{'PASS' if ok else 'FAIL'} {name} ({secs:.0f} s): {text}"
+
+
+def write_summary(path: Path, lines: list[str]):
+    path.write_text("".join(line + "\n" for line in lines))
+
+
+def bundle_env(a: argparse.Namespace) -> Env:
+    nodes = [{"name": h, "host": h, "http": a.port} for h in a.servers]
+    cfg = {"ssh_key": a.ssh_key, "user": a.user, "nodes": nodes}
+    if a.password_file:
+        cfg["password"] = Path(os.path.expanduser(a.password_file)).read_text().strip()
+    env = Env(cfg, bundle=True)
+    if not env.password:
+        env.password = env.ssh(env.first, f"{env.sudo}sed -n 's/^admin_password=//p' {CREDENTIALS} | tail -n1").strip()
+        if not env.password:
+            raise SystemExit(f"no admin password: give --password-file (none in {CREDENTIALS} on {env.first})")
+    # Cluster node ids name the servers (gossip, shard owners).
+    for n in env.nodes:
+        v = view(env, n)
+        if not v or not v.get("enabled"):
+            raise SystemExit(f"{n['host']}:{n['http']}: KairoX not answering, or not in a cluster (or wrong password)")
+        n["name"] = v["node_id"]
+    lg = Path(a.loadgen)
+    if not lg.is_file():
+        raise SystemExit(f"{lg}: no kairox-loadgen (cargo build --release -p kairox-loadgen, or --loadgen PATH)")
+    env.ssh(env.first, f"mkdir -p ~/{DIR}")
+    subprocess.run(["scp", "-q", "-i", env.key, "-o", "BatchMode=yes", str(lg), f"{env.user}@{env.first}:{DIR}/kairox-loadgen"],
+                   check=True)
+    env.ssh(env.first, f"chmod +x ~/{DIR}/kairox-loadgen")
+    return env
+
+
+def cleanup(env: Env):
+    """Undo test settings and leftovers, and leave every container running."""
+    if env.bundle:
+        for n in env.nodes:
+            docker(env, n, "cassandra", "start", check=False)
+            docker(env, n, "kairox", "start", check=False)
+        scratch_cleanup(env)
+    reset_settings(env)
+
+
+def main(argv=None):
+    global LOG
+    a = parse_args(sys.argv[1:] if argv is None else argv)
+    env = bundle_env(a) if a.servers else Env.from_file(a.hosts)
+    if a.tests == ["setup"]:
         return setup(env)
-    if args == ["teardown"]:
+    if a.tests == ["teardown"]:
         return teardown(env)
-    names = list(TESTS) if args == ["all"] else args
-    failed = 0
-    for name in names:
-        t0 = time.time()
+    names = test_names(a)
+    if env.bundle and OWN_PROCESS_ONLY & set(names):
+        raise SystemExit(f"{', '.join(sorted(OWN_PROCESS_ONLY & set(names)))} need own-process mode (hosts.json)")
+    out = Path(a.out or f"cluster-test-results/{time.strftime('%Y%m%d-%H%M%S')}")
+    out.mkdir(parents=True, exist_ok=True)
+    lines, failed = [], 0
+    try:
+        for name in names:
+            t0 = time.time()
+            LOG = open(out / f"{name}.log", "w")
+            try:
+                if name != "T1":
+                    ensure_all(env)
+                text, ok = TESTS[name](env), True
+            except Exception as e:  # report and go on
+                text, ok = f"{type(e).__name__}: {e}", False
+                failed += 1
+            note(("PASS " if ok else "FAIL ") + str(text))
+            if name in RESULTS:
+                note("results: " + json.dumps(RESULTS[name], indent=1, default=str))
+            LOG.close()
+            LOG = None
+            lines.append(summary_line(name, ok, time.time() - t0, text))
+            print(lines[-1], flush=True)
+            write_summary(out / "summary.txt", lines)
+    finally:
         try:
-            if name != "T1":
-                ensure_all(env)
-            note = TESTS[name](env)
-            print(f"PASS {name} ({time.time() - t0:.0f} s): {note}")
-        except Exception as e:  # report and go on
-            failed += 1
-            print(f"FAIL {name} ({time.time() - t0:.0f} s): {e}")
-    if RESULTS:
-        out = Path(sys.argv[1]).with_name("results.json")
-        old = json.loads(out.read_text()) if out.exists() else {}
-        old.update(RESULTS)
-        out.write_text(json.dumps(old, indent=1))
-        print("results in", out)
+            cleanup(env)
+        except Exception as e:
+            print(f"cleanup: {e}")
+    results = {k: v for k, v in RESULTS.items() if not k.startswith("_")}
+    if results:
+        (out / "results.json").write_text(json.dumps(results, indent=1, default=str))
+    print("summary in", out / "summary.txt")
     sys.exit(1 if failed else 0)
 
 
