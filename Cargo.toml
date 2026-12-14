@@ -92,6 +92,8 @@ url = "2.5"
 
 # Test and bench only
 http-body-util = "0.1.5"
+# Fuzz-style property tests on stable (IEC 62443 readiness, docs/security).
+proptest = { version = "1.7", default-features = false, features = ["std"] }
 rcgen = { version = "0.14.12", default-features = false, features = ["aws_lc_rs", "pem"] }
 tempfile = "3.27.0"
 tower = { version = "0.5.3", features = ["util"] }

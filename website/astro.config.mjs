@@ -112,6 +112,7 @@ export default defineConfig({
             { label: 'Audit log', slug: 'security/audit' },
             { label: 'Electronic signatures', slug: 'security/signatures' },
             { label: 'TLS', slug: 'security/tls' },
+            { label: 'Hardening', slug: 'security/hardening' },
           ],
         },
         {

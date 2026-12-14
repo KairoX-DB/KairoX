@@ -193,7 +193,7 @@ pub fn floor_to(unit: CalUnit, tz: &Tz, t: i64) -> i64 {
 pub fn relative(now: i64, rel: RelTime, tz: &Tz) -> i64 {
     match Step::new(RelTime { value: rel.value.max(1), unit: rel.unit }, tz) {
         Ok(step) if rel.value > 0 => step.add(now, -1),
-        _ => now - rel.millis(),
+        _ => now.saturating_sub(rel.millis()),
     }
 }
 

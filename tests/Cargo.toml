@@ -75,6 +75,10 @@ name = "alerts"
 path = "api/alerts.rs"
 
 [[test]]
+name = "fuzz"
+path = "fuzz/fuzz.rs"
+
+[[test]]
 name = "signatures"
 path = "api/signatures.rs"
 
@@ -97,6 +101,8 @@ kairox-core.workspace = true
 kairox-storage.workspace = true
 kairox-storage-cassandra.workspace = true
 kairox-wal.workspace = true
+kairox-ingest.workspace = true
+proptest.workspace = true
 axum-server.workspace = true
 rcgen.workspace = true
 rustls.workspace = true
