@@ -18,6 +18,7 @@ They are handy in containers.
 | `KAIROX_CASSANDRA_PASSWORD` | `[storage.cassandra] password` (keeps it out of the config file, e.g. from a Kubernetes Secret) | |
 | `KAIROX_KAFKA_BROKERS` | `[kafka] brokers` (comma-separated) | `k1:9092,k2:9092` |
 | `KAIROX_KAFKA_CONSUMER_INDEX` | `[kafka] consumer_index`: a number, or a name ending in `-N` such as a StatefulSet pod name | `kairox-ingest-2` |
+| `KAIROX_KAFKA_SASL_PASSWORD` | `[kafka.sasl] password` (keeps it out of files) | `s3cret` |
 | `RUST_LOG` | Log filter | `info`, `kairox=debug` |
 
 ## Config file lookup

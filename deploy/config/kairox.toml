@@ -155,3 +155,14 @@ max_series = 1000000                  # series compressed at once; more are stor
 # fetch_max_bytes = 8388608
 # fetch_max_wait_ms = 500
 # request_timeout_ms = 10000          # unacknowledged writes get 503 after this
+#
+# [kafka.tls]                         # brokers with SSL / SASL_SSL listeners
+# enabled = false
+# ca_file = "/etc/kairox/tls/kafka-ca.pem"   # empty: the system's trusted CAs
+# cert_file = "/etc/kairox/tls/kafka-client.pem"   # only for mutual TLS
+# key_file = "/etc/kairox/tls/kafka-client.key"
+#
+# [kafka.sasl]
+# mechanism = "none"                  # none | plain | scram-sha-256 | scram-sha-512
+# username = "kairox"
+# password = ""                       # better: KAIROX_KAFKA_SASL_PASSWORD

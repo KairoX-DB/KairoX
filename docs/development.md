@@ -57,6 +57,18 @@ stores in the same Cassandra; golden cases are recorded against a throwaway
 H2 KairosDB with `tests/golden/record-in-docker.sh`.
 Cassandra there has no authentication: keep the machine on a private network.
 
+The Kafka tier tests run against a broker when `KAIROX_TEST_KAFKA=<host>:9092`
+is set (Redpanda in Docker, `--memory 512M`, is enough). The TLS and SASL
+test (`tls_and_sasl` in `tests/api/kafka.rs`) needs a broker with SASL on a
+plain listener (`KAIROX_TEST_KAFKA_SASL`) and on a TLS listener
+(`KAIROX_TEST_KAFKA_TLS`), the CA file (`KAIROX_TEST_KAFKA_CA`), and SCRAM
+users `k256`/`k256-secret` (SHA-256) and `k512`/`k512-secret` (SHA-512).
+With Redpanda: `rpk redpanda start --mode dev-container --kafka-addr
+plain://0.0.0.0:9092,tls://0.0.0.0:9093 --set redpanda.enable_sasl=true
+--set redpanda.kafka_api_tls='[{"name":"tls","enabled":true,"cert_file":...,"key_file":...}]'`,
+then `rpk security user create k512 -p k512-secret --mechanism SCRAM-SHA-512`
+(and the same for `k256`), and make both superusers.
+
 ## Windows notes
 
 - If `git` fails with "unable to get local issuer certificate", an antivirus

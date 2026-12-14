@@ -7,7 +7,7 @@
 //! `KAIROX_CONNECTORS_LISTEN` (enables the connector gRPC listener),
 //! `KAIROX_DATA_DIR`, `KAIROX_CASSANDRA` (comma-separated contact points;
 //! selects the Cassandra backend), `KAIROX_ACCESS_MODE`, `KAIROX_UI_DIR`,
-//! `KAIROX_CASSANDRA_PASSWORD`, `KAIROX_KAFKA_BROKERS`, `KAIROX_KAFKA_CONSUMER_INDEX`,
+//! `KAIROX_CASSANDRA_PASSWORD`, `KAIROX_KAFKA_BROKERS`, `KAIROX_KAFKA_CONSUMER_INDEX`, `KAIROX_KAFKA_SASL_PASSWORD`,
 //! `RUST_LOG`.
 //!
 //! Signals: SIGTERM / Ctrl-C shut down gracefully; SIGHUP reloads TLS
@@ -523,6 +523,9 @@ async fn main() -> ExitCode {
 fn with_kafka(cfg: &Config, store: kairox_api::AppState, backend: kairox_api::AppState) -> kairox_api::AppState {
     let k = &cfg.kafka;
     tracing::info!(brokers = ?k.brokers, topic = %k.topic, mode = ?k.mode, consumer = k.consumer_index, consumers = k.consumer_count, "kafka tier on");
+    if k.sasl.mechanism == kairox_kafka::SaslMechanism::Plain && !k.tls.enabled {
+        tracing::warn!("kafka: SASL PLAIN without TLS sends the password unencrypted; turn on [kafka.tls]");
+    }
     let kafka = kairox_kafka::Kafka::new(k.clone());
     let mut s = kairox_kafka::KafkaStore::new(store, kafka.clone());
     if k.mode.consumes() {
@@ -544,6 +547,13 @@ fn wire_live_settings(api: &Arc<kairox_api::Api>, settings: &kairox_api::setting
     settings.on_change("http.max_clock_drift_secs", move |v| {
         a.set_max_clock_drift(secs(v)?);
         Ok(())
+    });
+    settings.on_action(config::TEST_KAFKA, |tree| async move {
+        let section = kairox_core::settings::get_path(&tree, "kafka").cloned().unwrap_or_default();
+        match serde_json::from_value::<kairox_kafka::KafkaConfig>(section) {
+            Ok(cfg) => serde_json::to_value(kairox_kafka::test_connection(&cfg).await).unwrap_or_default(),
+            Err(e) => serde_json::json!({"ok": false, "message": format!("The Kafka settings are not valid: {e}")}),
+        }
     });
     settings.on_action(config::TEST_JOB_STORAGE, |tree| async move {
         let location = kairox_core::settings::get_path(&tree, "jobs.storage").and_then(|v| v.as_str()).unwrap_or("");

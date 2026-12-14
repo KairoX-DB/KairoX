@@ -63,6 +63,7 @@ object_store = { version = "0.14.2", features = ["aws", "azure", "gcp"] }
 jiff = { version = "1.1.1", default-features = false, features = ["std", "tzdb-bundle-always"] }
 roaring = "0.12"
 rustls = "0.23.48"
+rustls-native-certs = "0.8.5"
 scylla = { version = "1.10.0", features = ["rustls-023"] }
 tokio-rustls = "0.26.6"
 zstd = "0.14.5"
