@@ -10,12 +10,15 @@ the UI does can be scripted with them.
 |---|---|---|---|
 | `GET` | `/api/v1/auth/status` | | none |
 | `POST` | `/api/v1/auth/setup` | `{"token": "...", "password": "..."}` | setup token |
-| `POST` | `/api/v1/auth/login` | `{"username": "admin", "password": "..."}` | none |
+| `POST` | `/api/v1/auth/login` | `{"username": "admin", "password": "...", "accept_banner": true}` | none |
 | `POST` | `/api/v1/auth/logout` | | session |
 | `POST` | `/api/v1/auth/password` | `{"current": "...", "new": "..."}` | admin |
 | `GET` | `/api/v1/apikeys` | | admin |
-| `POST` | `/api/v1/apikeys` | `{"name": "...", "permission": "read" \| "write" \| "read_write"}` | admin |
+| `POST` | `/api/v1/apikeys` | `{"name": "...", "permission": "read" \| "write" \| "read_write", "expires": <ms>}` | admin |
+| `PATCH` | `/api/v1/apikeys/{id}` | `{"name": "...", "expires": <ms> \| null}` | admin |
 | `DELETE` | `/api/v1/apikeys/{id}` | | admin |
+| `GET` | `/api/v1/lockouts` | | admin |
+| `DELETE` | `/api/v1/lockouts/{name}` | | admin |
 
 ## First start
 
@@ -41,6 +44,20 @@ start (for example Cassandra is down), no token is issued until it can.
 cookie (HttpOnly, SameSite=Strict, Secure over HTTPS) for 12 hours. The
 `username` defaults to `admin`.
 
+- **Sign-in notice.** `GET /api/v1/auth/status` returns `login_banner` (the
+  text, empty for none) and `login_banner_must_accept`. When it is true,
+  login needs `"accept_banner": true` (else `400`).
+- **Lockout.** After `policy.lockout_failures` wrong passwords within
+  `policy.lockout_window_minutes` the account is locked for
+  `policy.lockout_minutes`: login answers `401` with a message that says so,
+  even for the right password. `GET /api/v1/lockouts` lists locked accounts;
+  `DELETE /api/v1/lockouts/{name}` unlocks one (audited as `account.unlock`).
+- **Cross-site requests.** A change sent with the session cookie, and every
+  login, must come from the server's own pages: a request whose `Origin`
+  (or `Referer`) names another site gets `403` and is audited
+  (`access.cross_site`). Requests with an `Authorization` header are not
+  checked.
+
 ## API keys
 
 ```sh
@@ -50,7 +67,13 @@ curl -u admin:"$ADMIN_PASSWORD" -X POST localhost:8080/api/v1/apikeys \
 ```
 
 The response contains the key (`kx_...`) **once**. Store it safely; KairoX
-keeps only its SHA-256 hash. See [API keys](../../security/api-keys/).
+keeps only its SHA-256 hash. `expires` (milliseconds since the epoch) makes
+the key stop working then; with `policy.api_key_max_days` set it is required
+within that many days. See [API keys](../../security/api-keys/).
+
+When `policy.audit_required` is true, any change (here and in every other
+admin endpoint) answers `503` while the audit log cannot record it, and
+nothing is changed.
 
 ## Client certificates
 

@@ -30,6 +30,19 @@ All notable changes to KairoX are recorded here. The format follows
 
 ### Added
 
+- IEC 62443 SL2 gaps closed (ADR 0022): a sign-in notice
+  (`security.login_banner`, optionally with "I agree"; in
+  `GET /api/v1/auth/status`); API key expiry (`expires` on create,
+  `PATCH /api/v1/apikeys/{id}`, `security.api_key_max_days`, a 14-day
+  warning on the API keys page); account lockout after 5 failed sign-ins or
+  signatures in 15 minutes (configurable, cluster-wide, audited, unlock on
+  the Users page, `GET/DELETE /api/v1/lockouts`, `kairox unlock <name>`);
+  Content-Security-Policy, Permissions-Policy and Cross-Origin-Opener-Policy
+  headers, and an Origin check on changes made with the UI's session cookie
+  (`security.trusted_origins` for reverse proxies); audit-safe changes
+  (`security.audit_required`: changes are refused with 503 while the audit
+  log cannot record them).
+
 - Cluster → Storage (`GET /api/v1/cluster/storage`): Cassandra snitch,
   version, datacenters, racks, nodes and keyspace replication, with advice
   (disk over 80%, replication factor against nodes, missing datacenter,
@@ -278,6 +291,11 @@ All notable changes to KairoX are recorded here. The format follows
   path (ADR 0010). A `[telnet]` section now stops the server at start-up.
 
 ### Changed
+
+- Accounts are locked for 15 minutes after 5 wrong passwords within 15
+  minutes (new default; `security.lockout_failures = 0` turns it off).
+  `Referrer-Policy` is `same-origin` (was `no-referrer`): other sites still
+  get no Referer.
 
 - Range aggregators without `sampling` now use 1 millisecond buckets
   (KairosDB default) instead of one bucket for the whole query.

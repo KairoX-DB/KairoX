@@ -31,6 +31,11 @@ item names the setting (all on the **Settings** page unless marked
 | H15 | Watch it | Scrape `/metrics`; set Monitor alerts for WAL usage, Cassandra errors and failed sign-ins | CR 6.2 |
 | H16 | Patch | Subscribe to KairoX releases; check `sha256` files of downloads; update Cassandra and the OS on your normal cycle | CR 3.4 |
 | H17 | Sync clocks | NTP/chrony on every server; KairoX warns above `http.max_clock_drift_secs` | CR 2.11 |
+| H18 | Show a sign-in notice | `security.login_banner` (your acceptable-use and monitoring text), and `security.login_banner_accept` if people must agree to it | CR 1.12 |
+| H19 | Keep the account lockout on | `security.lockout_failures` (default 5; 0 turns it off), `lockout_window_minutes`, `lockout_minutes`. Unlock people on **Security > Users**; if every administrator is locked out, sign in as `admin` on the server itself (`http://localhost:8080`) or run `kairox unlock <name>` there | CR 1.11 |
+| H20 | Let API keys expire | `security.api_key_max_days` (for example 365); give each key an expiry date and replace it before then (the API keys page warns 14 days ahead) | CR 1.5 |
+| H21 | Refuse changes the audit log cannot record | `security.audit_required = on` (regulated sites): changes are refused with 503 while Cassandra or the audit disk is unavailable. To turn it off during an outage, set `KAIROX_AUDIT_REQUIRED=false` and restart | CR 2.10 |
+| H22 | Behind a reverse proxy, pass the Host header | The web UI's changes must come from the server's own address (CSRF guard). Let the proxy pass the original `Host` (nginx `proxy_set_header Host $host;`) or `X-Forwarded-Host`, or list the public address in `security.trusted_origins` | CR 2.1 |
 
 ## Check it
 
@@ -40,7 +45,7 @@ After hardening, from a client machine:
 # No anonymous reads (expect 401):
 curl -s -o /dev/null -w '%{http_code}\n' https://historian.example:8080/api/v1/metricnames
 # Security headers:
-curl -sI https://historian.example:8080/ | grep -iE 'strict-transport|x-frame|nosniff|referrer'
+curl -sI https://historian.example:8080/ | grep -iE 'strict-transport|content-security|x-frame|nosniff|referrer|permissions'
 # The admin port is not reachable from the client network (expect a timeout):
 curl -m 5 https://historian.example:8081/ || echo blocked
 ```
@@ -50,9 +55,14 @@ runs these checks and more against a test server.
 
 ## Known limits
 
-Read the open gaps (G1 to G9) in the [requirement mapping](https://github.com/KairoX-DB/KairoX/blob/main/docs/security/iec62443-4-2-sl2.md#gaps-and-proposed-fixes)
-before an assessment: no login banner, no account lockout, no API key
-expiry, no Content-Security-Policy header yet, and Kafka without TLS.
+The gaps G1 to G4 and G7 of the IEC 62443-4-2 review are closed (H18 to H22).
+Before an assessment, read the open ones (G5, G6, G8, G9) in the requirement
+mapping: per-client rate limits, settings kept per node and audit rows a
+Cassandra superuser could delete, unsigned release binaries, and Kafka
+without TLS. Settings are per node, so set the sign-in notice, lockout, key
+life and `audit_required` the same on every node of a cluster.
+
+See the [requirement mapping](https://github.com/KairoX-DB/KairoX/blob/main/docs/security/iec62443-4-2-sl2.md#gaps-and-proposed-fixes).
 
 The threat model behind this list is in the source repository:
 [docs/security/threat-model.md](https://github.com/KairoX-DB/KairoX/blob/main/docs/security/threat-model.md).

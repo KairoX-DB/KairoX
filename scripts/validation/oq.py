@@ -99,6 +99,12 @@ def main():
     bad = [k for k, v in want.items() if hl.get(k, "").lower() != v.lower()]
     if a.url.startswith("https") and "strict-transport-security" not in hl:
         bad.append("strict-transport-security")
+    csp = hl.get("content-security-policy", "")
+    if "default-src 'self'" not in csp or "frame-ancestors 'none'" not in csp:
+        bad.append("content-security-policy")
+    for k in ("referrer-policy", "permissions-policy"):
+        if k not in hl:
+            bad.append(k)
     say("FAIL" if bad else "PASS", "oq:headers", f"missing {bad}" if bad else "security headers present")
 
     s, _, st = c.call("GET", "/api/v1/auth/status")

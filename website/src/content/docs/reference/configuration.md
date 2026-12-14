@@ -108,6 +108,14 @@ Background jobs: [export, import and backup](../../api/jobs/).
 | `session_max_hours` | `12` | A web UI sign-in ends this long after it began. |
 | `session_idle_minutes` | `0` | Sign out of the web UI after this many idle minutes; 0 never. |
 | `signatures.corrections`, `.deletes`, `.settings`, `.accounts`, `.restores` | `false` | Require an [electronic signature](../../security/signatures/) for that kind of action. |
+| `login_banner` | `""` | Notice shown on the sign-in page (several lines); empty for none. Also in `GET /api/v1/auth/status`. |
+| `login_banner_accept` | `false` | People must tick "I agree" to the notice before signing in. |
+| `lockout_failures` | `5` | Lock an account after this many wrong passwords (sign-ins, Basic, signatures); 0 never locks. |
+| `lockout_window_minutes` | `15` | Failures older than this are forgotten. |
+| `lockout_minutes` | `15` | How long a lock lasts (unlock sooner on Security > Users, or `kairox unlock <name>`). |
+| `api_key_max_days` | `0` | New [API keys](../../security/api-keys/) must expire within this many days; 0 no limit. |
+| `audit_required` | `false` | Refuse changes (503) while the [audit log](../../security/audit/) cannot record them (`KAIROX_AUDIT_REQUIRED`). Recommended for regulated sites. |
+| `trusted_origins` | `[]` | Extra web addresses (`https://name`) whose pages may send changes with the UI's session cookie, for a reverse proxy that does not pass the Host header. |
 
 ## `[kafka]`
 

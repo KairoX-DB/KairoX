@@ -141,6 +141,7 @@ Built in three independent tracks:
 - [x] Electronic signatures (21 CFR Part 11 / EU GMP Annex 11)
 - [x] Validation package: test evidence and requirement traceability
 - [x] IEC 62443 SL2 readiness review: threat model, fuzzing, CodeQL findings fixed (CodeQL review still open)
+- [x] IEC 62443 gaps G1-G4, G7: sign-in notice, API key expiry, account lockout, browser headers and Origin check, audit-safe changes (ADR 0022)
 - [x] In-app alerts on the Monitor page (no email or webhook)
 - [x] KairosDB bucketing verified by golden tests (left over from phase 1)
 

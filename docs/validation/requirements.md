@@ -70,6 +70,10 @@ on data integrity or security, **M** medium, **L** low.
 | KX-SEC-10 | Ingest and WAL parsers never crash on untrusted bytes | H | `ingest_parser_takes_any_json`, `ingest_api_never_fails_on_bad_input`, `ingest_api_takes_any_bytes`, `wal_codec_takes_any_bytes`, `rejects_garbage` |
 | KX-SEC-11 | Configuration backups are encrypted with a passphrase; a wrong passphrase or damage is detected | H | `config_backup_and_restore`, `wrong_passphrase_and_damage`, `round_trip_sizes` |
 | KX-SEC-12 | Secrets are masked in the Settings page and API | M | `secrets_are_masked`, `options_mask_and_keep_secrets` |
+| KX-SEC-13 | A configurable system use notice is shown before sign-in and returned to API clients; when required, sign-in needs its acceptance, which is audited (IEC 62443-4-2 CR 1.12) | M | `sign_in_notice`, `paragraphs_keep_line_breaks` |
+| KX-SEC-14 | API keys may expire; an expired key is refused with a clear message and the refusal audited; a longest key life can be required (CR 1.5) | H | `api_keys_expire`, `api_keys_expire_and_respect_the_longest_life` |
+| KX-SEC-15 | An account is locked after repeated failed sign-ins or signatures, cluster-wide; locks and unlocks are audited; administrators unlock; the built-in admin can always recover on the server itself (CR 1.11) | H | `accounts_lock_after_failed_sign_ins_and_admins_unlock_them`, `failed_signatures_count_towards_the_lockout`, `locks_after_failures_and_unlocks`, `unknown_names_and_the_builtin_admin`, `security_records` |
+| KX-SEC-16 | The web UI is served with a Content-Security-Policy without inline scripts and other browser security headers; changes sent with the session cookie from another site are refused and audited (CR 3.1, CR 2.1) | H | `browser_security_headers`, `changes_with_the_session_cookie_must_come_from_this_server`, `origin_check`, `oq:headers` |
 
 ## Audit trail and electronic signatures (21 CFR Part 11, EU GMP Annex 11)
 
@@ -80,6 +84,7 @@ on data integrity or security, **M** medium, **L** low.
 | KX-AUD-03 | Electronic signatures can be required per kind of action (corrections, deletes, settings, accounts, restores) | H | `corrections_need_a_signature`, `deletes_need_a_signature`, `setting_changes_need_a_signature`, `user_and_access_changes_need_a_signature`, `restores_need_a_signature`, `actions` |
 | KX-AUD-04 | A signature needs the signer's password again, a meaning and a reason; API keys cannot sign; failures are audited | H | `sign_checks_password_meaning_and_reason`, `corrections_need_a_signature` |
 | KX-AUD-05 | The signature (user, full name, time, meaning, reason, hash of the change) is stored with the audit event and the correction, and its seal shows any alteration | H | `corrections_need_a_signature`, `sign_checks_password_meaning_and_reason`, `cassandra_audit_signatures_on_an_older_table`, `signing_when_not_required_is_recorded` |
+| KX-AUD-06 | With `security.audit_required` on, every audited change is recorded before it runs and refused (503, nothing changed) while the audit log cannot be written; the result replaces the pending record (CR 2.10) | H | `changes_are_refused_while_the_audit_log_cannot_record_them`, `pending_events_are_replaced_by_their_result`, `cassandra_audit_signatures_on_an_older_table` |
 
 ## Operations
 

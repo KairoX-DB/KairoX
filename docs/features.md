@@ -70,6 +70,11 @@ level), 🚧 in progress, ⏳ planned.
 | ACL rules with tag conditions (series-level access on every data path) | 4 | ✅ |
 | Per-user, per-group and per-API-key limits: queries at once, points per query, query time, ingest rate | 4 | ✅ |
 | Electronic signatures (21 CFR Part 11 / Annex 11), password length and session timeouts | 4 | ✅ |
+| Sign-in notice (system use notification), optionally with "I agree" | 4 | ✅ |
+| API key expiry, with a longest key life and a 14-day warning | 4 | ✅ |
+| Account lockout after failed sign-ins or signatures, cluster-wide; unlock on the Users page or with `kairox unlock` | 4 | ✅ |
+| Content-Security-Policy and other browser headers; Origin check on the UI's changes (CSRF) | 4 | ✅ |
+| Audit-safe changes: refuse changes the audit log cannot record (`security.audit_required`) | 4 | ✅ |
 | In-app alerts on the Monitor page | 4 | ✅ |
 
 ## Cluster
