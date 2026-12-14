@@ -318,6 +318,83 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/certauth": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Client-certificate login: mode, trusted CA, mappings. */
+        get: operations["get_certauth"];
+        /**
+         * Change the mode and/or upload the CA (PEM) client certificates must chain
+         *     to. The HTTPS listener of every node applies it within seconds.
+         */
+        put: operations["update_certauth"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/certauth/inspect": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * What a certificate (PEM) says, whether the uploaded CA trusts it and whom
+         *     it signs in as.
+         */
+        post: operations["inspect_certificate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/certauth/mappings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Map certificates (by subject, alternative name or fingerprint) to a user
+         *     or an API key.
+         */
+        post: operations["create_cert_mapping"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/certauth/mappings/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["delete_cert_mapping"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/cluster": {
         parameters: {
             query?: never;
@@ -775,6 +852,47 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/limits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Per-user, per-group and per-API-key limits. A user's limit is its own
+         *     value, else the most generous of its groups' values; the built-in admin
+         *     is never limited.
+         */
+        get: operations["list_limits"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/limits/{kind}/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set the limits of a user, group (`kind` `group`) or API key (`api_key`,
+         *     by id). All values null removes them (204).
+         */
+        put: operations["set_limits"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/metadata/{service}": {
         parameters: {
             query?: never;
@@ -1217,10 +1335,28 @@ export interface components {
         AccessCheck: {
             subject: components["schemas"]["CheckSubject"];
             metric: string;
+            /**
+             * @description The tags of one series (`{"site": "plant1"}`), to check that series;
+             *     left out: what the subject may do with the metric at all.
+             */
+            tags?: {
+                [key: string]: string;
+            } | null;
         };
         AccessCheckResult: {
+            /** @description Without `tags`: some or all series may be read. */
             read: boolean;
             write: boolean;
+            /**
+             * @description Reading is limited to the series meeting one of these tag conditions;
+             *     `null` when every series (or none) may be read.
+             */
+            read_tags?: {
+                [key: string]: string[];
+            }[] | null;
+            write_tags?: {
+                [key: string]: string[];
+            }[] | null;
             /** @description Why, in plain words. */
             reason: string;
         };
@@ -1237,6 +1373,14 @@ export interface components {
             /** @description Exact name, `prefix.*` or a glob with `*`. */
             pattern: string;
             permission: components["schemas"]["Permission"];
+            /**
+             * @description Only series with these tag values: for every tag listed, a series
+             *     must carry one of its values (`{"site": ["plant1"]}`). Empty or left
+             *     out: every series of the matching metrics.
+             */
+            tags?: {
+                [key: string]: string[];
+            };
             /**
              * Format: int64
              * @description Milliseconds since the epoch.
@@ -1524,6 +1668,85 @@ export interface components {
             unit?: string | null;
             description?: string | null;
         };
+        /** @description Fields left out stay as they are; `ca_pem: ""` removes the CA. */
+        CertAuthUpdate: {
+            mode?: components["schemas"]["CertMode"] | null;
+            /** @description PEM text of one or more CA certificates. */
+            ca_pem?: string | null;
+        };
+        CertAuthView: {
+            mode: components["schemas"]["CertMode"];
+            /** @description A mode other than off and a CA: the HTTPS listener asks for certificates. */
+            active: boolean;
+            /** @description This listener serves HTTPS (certificates need it). */
+            https: boolean;
+            /** @description The uploaded CA certificates. */
+            ca: components["schemas"]["CertInfo"][];
+            /** Format: int64 */
+            updated: number;
+            mappings: components["schemas"]["CertMapping"][];
+        };
+        /**
+         * @description `subject`: the full distinguished name (`CN=line1, O=Plant`) or, without
+         *     `=`, the common name. `san`: a DNS name, e-mail, URI or IP address.
+         *     `fingerprint`: SHA-256 of the certificate in hex.
+         * @enum {string}
+         */
+        CertField: "subject" | "san" | "fingerprint";
+        CertInfo: {
+            subject: string;
+            common_name: string;
+            sans: string[];
+            issuer: string;
+            /** @description Hex SHA-256 of the certificate. */
+            fingerprint: string;
+            /**
+             * Format: int64
+             * @description Milliseconds since the epoch.
+             */
+            not_after: number;
+            is_ca: boolean;
+        };
+        CertInspect: {
+            /** @description PEM text of a client certificate (and optionally its chain). */
+            pem: string;
+        };
+        CertInspectResult: {
+            certificate: components["schemas"]["CertInfo"];
+            /** @description The uploaded CA vouches for it now. */
+            trusted: boolean;
+            trust_error?: string | null;
+            mapping?: components["schemas"]["CertMapping"] | null;
+            /** @description `user:<name>` or `api_key:<id>`, or null. */
+            signs_in_as?: string | null;
+        };
+        CertMapping: {
+            id: string;
+            field: components["schemas"]["CertField"];
+            value: string;
+            target: components["schemas"]["CertTarget"];
+            /** @description `user:<name>` or `api_key:<id>`. */
+            target_label?: string | null;
+            /** Format: int64 */
+            created: number;
+        };
+        /**
+         * @description `off`: no certificates asked for. `optional`: a mapped certificate signs
+         *     the client in; passwords and API keys keep working. `required`: every API
+         *     request needs a trusted certificate (except from the server itself).
+         * @enum {string}
+         */
+        CertMode: "off" | "optional" | "required";
+        /**
+         * @description Who a certificate signs in as: `{"kind": "user", "name": "op"}` or
+         *     `{"kind": "api_key", "name": "<key id>"}`.
+         */
+        CertTarget: {
+            kind: components["schemas"]["CertTargetKind"];
+            name: string;
+        };
+        /** @enum {string} */
+        CertTargetKind: "user" | "api_key";
         /** @enum {string} */
         CheckKind: "user" | "api_key" | "anonymous";
         /** @description Whose access to test: a user, an API key (by id) or anonymous clients. */
@@ -1885,6 +2108,14 @@ export interface components {
         KeyRule: {
             pattern: string;
             permission: components["schemas"]["Permission"];
+            /**
+             * @description Only series with these tag values: for every tag listed, a series
+             *     must carry one of its values (`{"site": ["plant1"]}`). Empty or left
+             *     out: every series of the matching metrics.
+             */
+            tags?: {
+                [key: string]: string[];
+            };
         };
         KeyspaceReplication: {
             name: string;
@@ -1903,6 +2134,58 @@ export interface components {
             series: {
                 [key: string]: string;
             };
+        };
+        LimitList: {
+            limits: components["schemas"]["LimitRecord"][];
+        };
+        LimitRecord: {
+            target: components["schemas"]["LimitTarget"];
+            /** Format: int32 */
+            max_concurrent_queries?: number | null;
+            /** Format: int64 */
+            max_points_per_query?: number | null;
+            /** Format: int32 */
+            max_query_seconds?: number | null;
+            /** Format: int64 */
+            ingest_points_per_second?: number | null;
+            /**
+             * Format: int64
+             * @description Milliseconds since the epoch.
+             */
+            updated: number;
+        };
+        /**
+         * @description `{"kind": "user", "name": "op"}`, `{"kind": "group", ...}` or
+         *     `{"kind": "api_key", "name": "<key id>"}`.
+         */
+        LimitTarget: {
+            kind: components["schemas"]["LimitTargetKind"];
+            name: string;
+        };
+        /** @enum {string} */
+        LimitTargetKind: "user" | "group" | "api_key";
+        /** @description Caps on one caller, per node. Null or missing: unlimited. */
+        LimitValues: {
+            /**
+             * Format: int32
+             * @description Queries (query, tags query, delete) running at once; one more gets 429.
+             */
+            max_concurrent_queries?: number | null;
+            /**
+             * Format: int64
+             * @description Points one query may read; past it the query stops with 413.
+             */
+            max_points_per_query?: number | null;
+            /**
+             * Format: int32
+             * @description Seconds one query may run; past it the query stops with 504.
+             */
+            max_query_seconds?: number | null;
+            /**
+             * Format: int64
+             * @description Points written per second; past it writes get 429 with Retry-After.
+             */
+            ingest_points_per_second?: number | null;
         };
         Login: {
             username: string;
@@ -2040,6 +2323,11 @@ export interface components {
             tags?: {
                 [key: string]: string;
             } | null;
+        };
+        NewCertMapping: {
+            field: components["schemas"]["CertField"];
+            value: string;
+            target: components["schemas"]["CertTarget"];
         };
         NewGroup: {
             name: string;
@@ -2183,6 +2471,14 @@ export interface components {
             subject: components["schemas"]["Subject"];
             pattern: string;
             permission: components["schemas"]["Permission"];
+            /**
+             * @description Only series with these tag values: for every tag listed, a series
+             *     must carry one of its values (`{"site": ["plant1"]}`). Empty or left
+             *     out: every series of the matching metrics.
+             */
+            tags?: {
+                [key: string]: string[];
+            };
         };
         NewSchedule: {
             name: string;
@@ -3422,6 +3718,146 @@ export interface operations {
             };
         };
     };
+    get_certauth: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CertAuthView"];
+                };
+            };
+        };
+    };
+    update_certauth: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CertAuthUpdate"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CertAuthView"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Errors"];
+                };
+            };
+        };
+    };
+    inspect_certificate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CertInspect"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CertInspectResult"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Errors"];
+                };
+            };
+        };
+    };
+    create_cert_mapping: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewCertMapping"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CertMapping"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Errors"];
+                };
+            };
+        };
+    };
+    delete_cert_mapping: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Errors"];
+                };
+            };
+        };
+    };
     get: {
         parameters: {
             query?: never;
@@ -3666,6 +4102,15 @@ export interface operations {
                     "application/json": components["schemas"]["Errors"];
                 };
             };
+            /** @description Over the caller's ingest rate limit; retry after Retry-After seconds */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Errors"];
+                };
+            };
             /** @description WAL full or storage down: retry */
             503: {
                 headers: {
@@ -3816,8 +4261,35 @@ export interface operations {
                     "application/json": components["schemas"]["Errors"];
                 };
             };
+            /** @description Reads more points than the caller's limit */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Errors"];
+                };
+            };
+            /** @description The caller already runs as many queries as its limit allows */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Errors"];
+                };
+            };
             /** @description Every query slot is busy, or storage is down: retry */
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Errors"];
+                };
+            };
+            /** @description Ran longer than the caller's query time limit */
+            504: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -4306,6 +4778,74 @@ export interface operations {
                 };
                 content: {
                     "application/octet-stream": number[];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Errors"];
+                };
+            };
+        };
+    };
+    list_limits: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LimitList"];
+                };
+            };
+        };
+    };
+    set_limits: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description user, group or api_key */
+                kind: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LimitValues"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LimitRecord"];
+                };
+            };
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Errors"];
                 };
             };
             404: {

@@ -294,3 +294,66 @@ async fn offset_moves_only_after_the_store_accepts() {
     assert_eq!(count(backend.as_ref(), "k.fail").await, 10);
     drop(c);
 }
+
+/// TLS and SASL to the brokers (ADR 0020). Needs a broker with SASL
+/// (SCRAM) on a plain listener and on a TLS listener:
+/// `KAIROX_TEST_KAFKA_SASL=host:9092`, `KAIROX_TEST_KAFKA_TLS=host:9093`,
+/// `KAIROX_TEST_KAFKA_CA=<CA PEM file>`, users `k256` / `k256-secret`
+/// (SCRAM-SHA-256) and `k512` / `k512-secret` (SCRAM-SHA-512). Skipped
+/// otherwise. See docs/development.md for a Redpanda command line.
+#[tokio::test]
+async fn tls_and_sasl() {
+    use kairox_kafka::{KafkaSasl, KafkaTls, SaslMechanism, test_connection};
+    let var = |k: &str| std::env::var(k).ok().filter(|s| !s.is_empty());
+    let (Some(plain), Some(tls), Some(ca)) =
+        (var("KAIROX_TEST_KAFKA_SASL"), var("KAIROX_TEST_KAFKA_TLS"), var("KAIROX_TEST_KAFKA_CA"))
+    else {
+        eprintln!("KAIROX_TEST_KAFKA_SASL / _TLS / _CA not set; skipping");
+        return;
+    };
+    kairox_api::tls::install_default_provider();
+    let sasl =
+        |m, user: &str, password: &str| KafkaSasl { mechanism: m, username: user.into(), password: password.into() };
+    let with_tls = KafkaTls { enabled: true, ca_file: Some(ca.into()), cert_file: None, key_file: None };
+
+    // SCRAM-SHA-512 over TLS: produce, then read back.
+    let topic = topic("secure");
+    let mut c = cfg(&tls, &topic, Mode::Produce);
+    c.tls = with_tls.clone();
+    c.sasl = sasl(SaslMechanism::ScramSha512, "k512", "k512-secret");
+    let t = test_connection(&c).await;
+    assert!(t.ok, "{t:?}");
+    assert!(t.message.contains("over TLS as k512 (SCRAM-SHA-512)"), "{t:?}");
+    let k = Kafka::new(c.clone());
+    let b = WriteBatch {
+        name: "secure.m".into(),
+        tags: [("h".to_string(), "a".to_string())].into(),
+        points: vec![Point::new(1_700_000_000_000, Value::Long(7))],
+    };
+    k.produce(vec![b]).await.unwrap();
+    let backend: Arc<dyn Storage> = Arc::new(MemoryStore::new());
+    let mut cc = c.clone();
+    cc.mode = Mode::Consume;
+    let _consumer = spawn_consumer(Kafka::new(cc), backend.clone(), ConsumerOptions { dead_letter_dir: None });
+    wait_for(backend.as_ref(), "secure.m", 1).await;
+
+    // SCRAM-SHA-256 without TLS.
+    let mut p = cfg(&plain, &topic, Mode::Produce);
+    p.sasl = sasl(SaslMechanism::ScramSha256, "k256", "k256-secret");
+    let t = test_connection(&p).await;
+    assert!(t.ok && t.message.contains("without TLS as k256"), "{t:?}");
+
+    // Failures say what to check.
+    p.sasl.password = "wrong".into();
+    let t = test_connection(&p).await;
+    assert!(!t.ok, "{t:?}");
+    p.sasl = KafkaSasl::default();
+    p.request_timeout_ms = 3000;
+    let t = test_connection(&p).await;
+    assert!(!t.ok, "no SASL: {t:?}");
+    let mut wrong_ca = c.clone();
+    wrong_ca.request_timeout_ms = 3000;
+    wrong_ca.tls.ca_file = None; // the system CAs do not know the test CA
+    let t = test_connection(&wrong_ca).await;
+    assert!(!t.ok && t.message.contains("TLS"), "{t:?}");
+}

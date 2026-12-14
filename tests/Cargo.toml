@@ -27,6 +27,10 @@ name = "tls"
 path = "api/tls.rs"
 
 [[test]]
+name = "limits"
+path = "api/limits.rs"
+
+[[test]]
 name = "operations"
 path = "api/operations.rs"
 

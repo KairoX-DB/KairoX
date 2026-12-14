@@ -13,10 +13,12 @@
 //! | `PUT    /api/v1/groups/{name}` | `{description}`                                         |
 //! | `DELETE /api/v1/groups/{name}` | also deletes its rules and memberships                  |
 //! | `GET    /api/v1/acl`           | `{rules: [...]}`                                        |
-//! | `POST   /api/v1/acl`           | `{subject: {kind, name}, pattern, permission}`          |
+//! | `POST   /api/v1/acl`           | `{subject: {kind, name}, pattern, permission, tags?}`   |
 //! | `DELETE /api/v1/acl/{id}`      |                                                         |
-//! | `POST   /api/v1/acl/check`     | `{subject: {kind: user/api_key/anonymous, name}, metric}` -> `{read, write, reason}` |
+//! | `POST   /api/v1/acl/check`     | `{subject: {kind: user/api_key/anonymous, name}, metric, tags?}` -> `{read, write, read_tags, write_tags, reason}` |
 //! | `GET    /api/v1/audit`         | `?from=&to=&limit=&actor=&action=&outcome=` newest first |
+//! | `GET    /api/v1/limits`        | `{limits: [{target: {kind, name}, max_concurrent_queries, ...}]}` |
+//! | `PUT    /api/v1/limits/{kind}/{name}` | kind `user`, `group` or `api_key`; `{max_concurrent_queries?, max_points_per_query?, max_query_seconds?, ingest_points_per_second?}`, null or missing = unlimited |
 
 use crate::auth::{AuthState, bad_request, internal, noted, parse};
 use axum::{
@@ -27,7 +29,10 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{delete, get, post},
 };
-use kairox_auth::{AuditQuery, ManageError, NewUser, Outcome, Permission, Principal, Subject, UserUpdate};
+use kairox_auth::acl::tags_text;
+use kairox_auth::{
+    AclRule, AuditQuery, ManageError, NewUser, Outcome, Permission, Principal, Subject, TagConditions, UserUpdate,
+};
 use serde::Deserialize;
 use serde_json::json;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -42,6 +47,8 @@ pub fn routes(st: AuthState) -> Router {
         .route("/api/v1/acl/check", post(check))
         .route("/api/v1/acl/{id}", delete(delete_rule))
         .route("/api/v1/audit", get(audit))
+        .route("/api/v1/limits", get(list_limits))
+        .route("/api/v1/limits/{kind}/{name}", axum::routing::put(set_limits))
         .with_state(st)
 }
 
@@ -171,10 +178,14 @@ struct RuleBody {
     subject: Subject,
     pattern: String,
     permission: Permission,
+    /// Only series with these tag values; absent or empty: every series.
+    #[serde(default)]
+    tags: TagConditions,
 }
 
-fn rule_text(subject: &Subject, pattern: &str, p: Permission) -> String {
-    format!("{subject} may {} '{pattern}'", perm_text(p))
+fn rule_text(r: &AclRule) -> String {
+    let cond = if r.tags.is_empty() { String::new() } else { format!(" ({})", tags_text(&r.tags)) };
+    format!("{} may {} '{}'{cond}", r.subject, perm_text(r.permission), r.pattern)
 }
 
 fn perm_text(p: Permission) -> &'static str {
@@ -190,9 +201,9 @@ async fn create_rule(State(st): State<AuthState>, body: Bytes) -> Response {
         Ok(b) => b,
         Err(r) => return r,
     };
-    match st.security.create_rule(b.subject, &b.pattern, b.permission).await {
+    match st.security.create_rule_with_tags(b.subject, &b.pattern, b.permission, b.tags).await {
         Ok(r) => {
-            let detail = rule_text(&r.subject, &r.pattern, r.permission);
+            let detail = rule_text(&r);
             noted((StatusCode::CREATED, Json(&r)).into_response(), Some(r.id.clone()), detail)
         }
         Err(e) => manage_error(e),
@@ -201,7 +212,7 @@ async fn create_rule(State(st): State<AuthState>, body: Bytes) -> Response {
 
 async fn delete_rule(State(st): State<AuthState>, Path(id): Path<String>) -> Response {
     match st.security.delete_rule(&id).await {
-        Ok(r) => noted(StatusCode::NO_CONTENT.into_response(), None, rule_text(&r.subject, &r.pattern, r.permission)),
+        Ok(r) => noted(StatusCode::NO_CONTENT.into_response(), None, rule_text(&r)),
         Err(e) => manage_error(e),
     }
 }
@@ -218,6 +229,9 @@ enum CheckSubject {
 struct CheckBody {
     subject: CheckSubject,
     metric: String,
+    /// The tags of one series, to check that series; absent: the metric.
+    #[serde(default)]
+    tags: Option<kairox_core::Tags>,
 }
 
 /// What a user, key or anonymous client may do with one metric, and why.
@@ -238,14 +252,16 @@ async fn check(State(st): State<AuthState>, body: Bytes) -> Response {
     if metric.is_empty() {
         return bad_request("name a metric".into());
     }
-    let (read, write, mut reason) = st.security.explain(&p, metric);
+    let tags = b.tags.filter(|t| !t.is_empty());
+    let mut e = st.security.explain(&p, metric, tags.as_ref());
     if let CheckSubject::User(n) = &b.subject
         && st.security.get_user(n).is_some_and(|u| u.disabled)
     {
-        reason = format!("the user is disabled and cannot sign in; if enabled: {reason}");
-        return Json(json!({ "read": false, "write": false, "reason": reason })).into_response();
+        e.reason = format!("the user is disabled and cannot sign in; if enabled: {}", e.reason);
+        e.read = false;
+        e.write = false;
     }
-    Json(json!({ "read": read, "write": write, "reason": reason })).into_response()
+    Json(e).into_response()
 }
 
 #[derive(Deserialize)]
@@ -286,5 +302,36 @@ async fn audit(State(st): State<AuthState>, Query(q): Query<AuditParams>) -> Res
     match st.security.audit_events(&query).await {
         Ok(events) => Json(json!({ "events": events })).into_response(),
         Err(e) => internal(e),
+    }
+}
+
+async fn list_limits(State(st): State<AuthState>) -> Response {
+    Json(json!({ "limits": st.security.list_limits() })).into_response()
+}
+
+async fn set_limits(State(st): State<AuthState>, Path((kind, name)): Path<(String, String)>, body: Bytes) -> Response {
+    use kairox_auth::{LimitTarget, LimitValues};
+    let target = match kind.as_str() {
+        "user" => LimitTarget::User(name),
+        "group" => LimitTarget::Group(name),
+        "api_key" => LimitTarget::ApiKey(name),
+        _ => return bad_request(format!("unknown kind '{kind}': use user, group or api_key")),
+    };
+    let v: LimitValues = match parse(&body) {
+        Ok(v) => v,
+        Err(r) => return r,
+    };
+    let text = |o: Option<u64>| o.map_or_else(|| "unlimited".to_string(), |n| n.to_string());
+    let detail = format!(
+        "concurrent queries {}, points per query {}, query seconds {}, ingest points/s {}",
+        text(v.max_concurrent_queries.map(u64::from)),
+        text(v.max_points_per_query),
+        text(v.max_query_seconds.map(u64::from)),
+        text(v.ingest_points_per_second)
+    );
+    match st.security.set_limits(target.clone(), v).await {
+        Ok(Some(r)) => noted(Json(r).into_response(), Some(target.label()), detail),
+        Ok(None) => noted(StatusCode::NO_CONTENT.into_response(), Some(target.label()), "limits removed"),
+        Err(e) => manage_error(e),
     }
 }

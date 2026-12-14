@@ -35,7 +35,10 @@ pub async fn correct(State(api): State<Ctx>, caller: Caller, access: AccessExt, 
     if let Some(e) = batches.iter().find_map(|b| corrections::check_name(&b.name).err()) {
         return errors(StatusCode::BAD_REQUEST, vec![e]);
     }
-    if let Err(r) = auth::check_access(&access, batches.iter().map(|b| b.name.as_str()), Permission::Write) {
+    if let Err(r) = auth::check_series(&access, batches.iter().map(|b| (b.name.as_str(), &b.tags)), Permission::Write) {
+        return r;
+    }
+    if let Err(r) = api.check_ingest_rate(&access, &batches) {
         return r;
     }
     let by = caller.map(|axum::Extension(p)| crate::jobs::owner(&p)).unwrap_or_else(|| "anonymous".into());
@@ -82,7 +85,12 @@ pub async fn history(State(api): State<Ctx>, access: AccessExt, body: Bytes) -> 
         }
     }
     match corrections::history(api.store.as_ref(), metric, &filter, start, end).await {
-        Ok(found) => {
+        Ok(mut found) => {
+            // Rules with tag conditions: only the series the caller may read.
+            if let Some(a) = &access {
+                let scope = a.security.series_scope(&a.principal, metric, Permission::Read);
+                found.retain(|(tags, _)| scope.allows(tags));
+            }
             let results: Vec<J> = found
                 .into_iter()
                 .map(|(tags, list)| {

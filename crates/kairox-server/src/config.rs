@@ -22,6 +22,8 @@ use std::path::{Path, PathBuf};
 
 /// Settings action that tests the job storage location.
 pub const TEST_JOB_STORAGE: &str = "test_job_storage";
+/// Settings action: connect to the Kafka brokers with the values on the page.
+pub const TEST_KAFKA: &str = "test_kafka";
 
 /// UI changes, in the data directory.
 pub const OVERRIDES_FILE: &str = "settings.json";
@@ -388,6 +390,10 @@ fn env_layer(reg: &Registry) -> Result<BTreeMap<String, (String, Value)>, String
     if let Ok(v) = std::env::var("KAIROX_KAFKA_BROKERS") {
         let b: Vec<String> = v.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
         put("kafka.brokers", "KAIROX_KAFKA_BROKERS", Value::from(b));
+    }
+    if let Ok(v) = std::env::var("KAIROX_KAFKA_SASL_PASSWORD") {
+        // From a Kubernetes Secret, so the password stays out of config files.
+        put("kafka.sasl.password", "KAIROX_KAFKA_SASL_PASSWORD", Value::from(v));
     }
     if let Ok(v) = std::env::var("KAIROX_KAFKA_CONSUMER_INDEX") {
         // A number, or a StatefulSet pod name such as kairox-ingest-2.
@@ -840,6 +846,11 @@ pub fn registry() -> Registry {
         "Kafka tier",
         "Optional: put a Kafka or Redpanda topic between ingest and storage, so accepted writes survive the loss of a server's disk.",
     )
+    .action(
+        TEST_KAFKA,
+        "Test connection",
+        "Connects to the brokers with the values on this page (saved or not), including TLS and SASL, and looks for the topic. Creates and writes nothing.",
+    )
     .add(
         Setting::bool("kafka.enabled", "Use Kafka")
             .default(false)
@@ -945,6 +956,47 @@ pub fn registry() -> Registry {
             .advanced()
             .unit("milliseconds")
             .help("How long to wait for the brokers. A write they do not confirm in time is refused with 503 so the sender retries."),
+    )
+    .add(
+        Setting::bool("kafka.tls.enabled", "Encrypt (TLS)")
+            .default(false)
+            .help("Turn on when the brokers listen with TLS (SSL or SASL_SSL listeners). Managed Kafka services need it."),
+    )
+    .add(
+        Setting::path("kafka.tls.ca_file", "TLS: CA certificate")
+            .optional()
+            .default_text("The system's trusted CAs")
+            .placeholder("/etc/kairox/tls/kafka-ca.pem")
+            .help("The certificate authority that signed the brokers' certificates (PEM). Leave empty for a managed service with a public certificate."),
+    )
+    .add(
+        Setting::path("kafka.tls.cert_file", "TLS: client certificate")
+            .optional()
+            .advanced()
+            .help("Only if the brokers ask clients for a certificate (mutual TLS)."),
+    )
+    .add(Setting::path("kafka.tls.key_file", "TLS: client key").optional().advanced().help("Private key of the client certificate (PEM)."))
+    .add(
+        Setting::choice(
+            "kafka.sasl.mechanism",
+            "Sign-in (SASL)",
+            vec![
+                Choice::new("none", "None", "The brokers do not ask for a user name and password."),
+                Choice::new("scram-sha-512", "SCRAM-SHA-512", "Password never sent as is. The usual choice for Kafka and Redpanda."),
+                Choice::new("scram-sha-256", "SCRAM-SHA-256", "Password never sent as is."),
+                Choice::new("plain", "PLAIN", "Password sent as is: use only with TLS on (Confluent Cloud and similar use this)."),
+            ],
+        )
+        .default("none")
+        .help("How KairoX signs in to the brokers."),
+    )
+    .add(Setting::text("kafka.sasl.username", "SASL user name").optional().help("The Kafka user KairoX signs in as."))
+    .add(
+        Setting::text("kafka.sasl.password", "SASL password")
+            .optional()
+            .secret()
+            .env("KAIROX_KAFKA_SASL_PASSWORD")
+            .help("Password of the Kafka user. Stored on this server only and never shown again."),
     );
 
     r.section("security", "Security", "Who may read and write data. The admin pages always need the admin password.")

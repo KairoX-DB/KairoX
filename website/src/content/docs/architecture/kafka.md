@@ -60,6 +60,27 @@ and on the Settings page. A common layout: every ingest server uses
 each its own `consumer_index`. The [Helm chart](../../install/kubernetes/)
 sets this up from the StatefulSet pod names.
 
+### TLS and SASL
+
+Brokers that need encryption or a sign-in (managed Kafka, a secured
+Redpanda) take two more sections:
+
+```toml
+[kafka.tls]
+enabled = true
+ca_file = "/etc/kairox/tls/kafka-ca.pem"   # leave out for a public CA
+
+[kafka.sasl]
+mechanism = "scram-sha-512"                 # none | plain | scram-sha-256 | scram-sha-512
+username = "kairox"
+# password from KAIROX_KAFKA_SASL_PASSWORD
+```
+
+A client certificate (`cert_file`, `key_file` under `[kafka.tls]`) is
+supported for brokers that require one. On the Settings page, **Test
+connection** checks the brokers, TLS and sign-in with the values on the page
+before you save them.
+
 ## Partitions and consumers
 
 Consumer `i` of `n` reads the partitions `p` with `p % n == i`. The

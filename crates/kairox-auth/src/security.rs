@@ -17,7 +17,7 @@
 //! Records are cached in memory and reloaded from the store every
 //! [`RELOAD_EVERY`], so all nodes sharing a store converge.
 
-use crate::acl::{AclRule, KeyRule, Subject, pattern_matches};
+use crate::acl::{AclRule, KeyRule, Subject, TagConditions, pattern_matches, tags_match, tags_text};
 use crate::audit::{AuditEvent, AuditQuery, AuditStore, MemoryAuditStore};
 use crate::store::SecretStore;
 use crate::{AccessMode, Permission};
@@ -26,7 +26,9 @@ use argon2::password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, Salt
 use argon2::{Algorithm, Argon2, Params, Version};
 use base64::Engine;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
-use kairox_core::{Error, Result};
+use kairox_core::{Error, Result, Tags};
+use kairox_storage::TagFilter;
+pub use kairox_storage::scope::SeriesScope;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex, RwLock};
@@ -131,12 +133,12 @@ pub struct ApiKey {
 impl ApiKey {
     /// Fill `rules` from `permission` and `metrics` for keys stored before
     /// rules existed.
-    fn normalized(mut self) -> ApiKey {
+    pub(crate) fn normalized(mut self) -> ApiKey {
         if self.rules.is_empty() {
             self.rules = if self.metrics.is_empty() {
-                vec![KeyRule { pattern: "*".into(), permission: self.permission }]
+                vec![KeyRule::new("*", self.permission)]
             } else {
-                self.metrics.iter().map(|m| KeyRule { pattern: m.clone(), permission: self.permission }).collect()
+                self.metrics.iter().map(|m| KeyRule::new(m.clone(), self.permission)).collect()
             };
         }
         self
@@ -153,7 +155,7 @@ pub fn summarize_rules(rules: &[KeyRule]) -> (Permission, Vec<String>) {
         (false, true) => Permission::Write,
         _ => Permission::Read,
     };
-    let metrics = if rules.iter().any(|r| r.pattern == "*") {
+    let metrics = if rules.iter().any(|r| r.pattern == "*" && r.tags.is_empty()) {
         vec![]
     } else {
         let mut m: Vec<String> = rules.iter().map(|r| r.pattern.clone()).collect();
@@ -208,6 +210,11 @@ pub(crate) struct Cache {
     pub users: BTreeMap<String, UserRecord>,
     pub groups: BTreeMap<String, Group>,
     pub rules: Vec<AclRule>,
+    /// Client-certificate login: CA and mode, and the mappings.
+    pub cert: crate::cert::CertAuth,
+    pub cert_maps: Vec<crate::cert::CertMapping>,
+    /// Per-user, group and key limits.
+    pub limits: BTreeMap<crate::limits::LimitTarget, crate::limits::LimitRecord>,
     /// Records were read from the store at least once.
     pub loaded: bool,
 }
@@ -218,10 +225,16 @@ impl Cache {
         self.rules.iter().any(|r| r.matches(metric))
     }
 
-    /// A rule for the user or one of its groups grants `perm` on `metric`.
-    pub(crate) fn rule_grants(&self, user: &str, metric: &str, perm: Permission) -> Option<&AclRule> {
+    /// The rules for the user or one of its groups that grant `perm` on
+    /// `metric` (on some or all of its series).
+    pub(crate) fn grants<'a>(
+        &'a self,
+        user: &'a str,
+        metric: &'a str,
+        perm: Permission,
+    ) -> impl Iterator<Item = &'a AclRule> + 'a {
         let groups: &[String] = self.users.get(user).map(|u| u.user.groups.as_slice()).unwrap_or(&[]);
-        self.rules.iter().find(|r| {
+        self.rules.iter().filter(move |r| {
             let mine = match &r.subject {
                 Subject::User(n) => n == user,
                 Subject::Group(g) => groups.contains(g),
@@ -229,6 +242,22 @@ impl Cache {
             mine && r.permission.allows(perm) && r.matches(metric)
         })
     }
+
+    /// Any rule of the user or its groups has tag conditions.
+    fn user_has_tags(&self, user: &str) -> bool {
+        let groups: &[String] = self.users.get(user).map(|u| u.user.groups.as_slice()).unwrap_or(&[]);
+        self.rules.iter().any(|r| {
+            !r.tags.is_empty()
+                && match &r.subject {
+                    Subject::User(n) => n == user,
+                    Subject::Group(g) => groups.contains(g),
+                }
+        })
+    }
+}
+
+fn filter_of(t: &crate::acl::TagConditions) -> TagFilter {
+    TagFilter { tags: t.clone() }
 }
 
 /// Session or Basic login: whose and since when.
@@ -246,6 +275,9 @@ pub struct Security {
     argon: Argon2<'static>,
     argon_slots: tokio::sync::Semaphore,
     audit: Arc<dyn AuditStore>,
+    pub(crate) cert_infos: crate::cert::InfoCache,
+    /// Some limit record exists ([`Security::limits_of`] fast path).
+    pub(crate) any_limits: std::sync::atomic::AtomicBool,
 }
 
 /// Concurrent Argon2 computations (19 MiB each).
@@ -305,6 +337,8 @@ impl Security {
             argon: Argon2::new(Algorithm::Argon2id, Version::V0x13, params),
             argon_slots: tokio::sync::Semaphore::new(ARGON_PARALLEL),
             audit: Arc::new(MemoryAuditStore::default()),
+            cert_infos: Default::default(),
+            any_limits: Default::default(),
         }
     }
 
@@ -397,14 +431,18 @@ impl Security {
                 if let Some(g) = parse::<Group>(&k, &v) {
                     cache.groups.insert(g.name.clone(), g);
                 }
-            } else if k.starts_with(KEY_ACL)
-                && let Some(r) = parse::<AclRule>(&k, &v)
-            {
-                cache.rules.push(r);
+            } else if k.starts_with(KEY_ACL) {
+                if let Some(r) = parse::<AclRule>(&k, &v) {
+                    cache.rules.push(r);
+                }
+            } else if !crate::limits::load(&mut cache, &k, &v) {
+                crate::cert::load(&mut cache, &k, &v);
             }
         }
         cache.rules.sort_by(|a, b| (a.created, &a.id).cmp(&(b.created, &b.id)));
+        cache.cert_maps.sort_by(|a, b| (a.created, &a.id).cmp(&(b.created, &b.id)));
         let admin_now_set = cache.admin_hash.is_some();
+        self.any_limits.store(!cache.limits.is_empty(), std::sync::atomic::Ordering::Relaxed);
         *self.write() = cache;
         if admin_now_set {
             // Possibly set on another node.
@@ -582,9 +620,9 @@ impl Security {
         metrics: Vec<String>,
     ) -> Result<(ApiKey, String)> {
         let rules = if metrics.is_empty() {
-            vec![KeyRule { pattern: "*".into(), permission }]
+            vec![KeyRule::new("*", permission)]
         } else {
-            metrics.into_iter().map(|pattern| KeyRule { pattern, permission }).collect()
+            metrics.into_iter().map(|pattern| KeyRule::new(pattern, permission)).collect()
         };
         self.create_key_with_rules(name, rules).await
     }
@@ -625,6 +663,12 @@ impl Security {
         }
         self.store.delete(&format!("{KEY_APIKEY}{id}")).await?;
         self.write().keys.retain(|_, k| k.id != id);
+        if let Err(e) = self.delete_cert_mappings_of(&crate::cert::CertTarget::ApiKey(id.to_string())).await {
+            tracing::warn!(error = %e, key = id, "certificate mappings of a revoked key were not deleted");
+        }
+        if let Err(e) = self.clear_limits(&crate::limits::LimitTarget::ApiKey(id.to_string())).await {
+            tracing::warn!(error = %e, key = id, "limits of a revoked key were not deleted");
+        }
         Ok(true)
     }
 
@@ -736,13 +780,15 @@ impl Security {
         }
     }
 
-    /// `p` may `perm` every metric, whatever its name (no per-metric check
+    /// `p` may `perm` every series of every metric (no per-metric check
     /// needed).
     pub fn unrestricted(&self, p: &Principal, perm: Permission) -> bool {
         let c = self.read();
         match p {
             Principal::Admin | Principal::User { admin: true, .. } => true,
-            Principal::ApiKey { rules, .. } => rules.iter().any(|r| r.pattern == "*" && r.permission.allows(perm)),
+            Principal::ApiKey { rules, .. } => {
+                rules.iter().any(|r| r.pattern == "*" && r.tags.is_empty() && r.permission.allows(perm))
+            }
             Principal::Anonymous => match self.mode {
                 AccessMode::Passwordless => true,
                 AccessMode::Mixed => c.rules.is_empty(),
@@ -751,35 +797,68 @@ impl Security {
             Principal::User { name, .. } => match self.mode {
                 AccessMode::Passwordless => true,
                 AccessMode::Mixed if c.rules.is_empty() => true,
-                _ => c.rule_grants(name, "*", perm).is_some_and(|r| r.pattern == "*"),
+                _ => c.grants(name, "*", perm).any(|r| r.pattern == "*" && r.tags.is_empty()),
             },
         }
+    }
+
+    /// Some rule that applies to `p` has tag conditions, so its reads and
+    /// writes must be checked series by series ([`Security::series_scope`]).
+    pub fn has_tag_conditions(&self, p: &Principal) -> bool {
+        match p {
+            Principal::Admin | Principal::User { admin: true, .. } | Principal::Anonymous => false,
+            Principal::ApiKey { rules, .. } => rules.iter().any(|r| !r.tags.is_empty()),
+            Principal::User { name, .. } => self.mode != AccessMode::Passwordless && self.read().user_has_tags(name),
+        }
+    }
+
+    fn scope_in(&self, c: &Cache, p: &Principal, metric: &str, perm: Permission) -> SeriesScope {
+        let open = |c: &Cache| match self.mode {
+            AccessMode::Passwordless => true,
+            AccessMode::Mixed => !c.protected(metric),
+            AccessMode::Authenticated => false,
+        };
+        match p {
+            Principal::Admin | Principal::User { admin: true, .. } => SeriesScope::All,
+            Principal::ApiKey { rules, .. } => SeriesScope::from_grants(
+                rules
+                    .iter()
+                    .filter(|r| r.permission.allows(perm) && pattern_matches(&r.pattern, metric))
+                    .map(|r| filter_of(&r.tags)),
+            ),
+            Principal::Anonymous if open(c) => SeriesScope::All,
+            Principal::Anonymous => SeriesScope::Nothing,
+            Principal::User { .. } if open(c) => SeriesScope::All,
+            Principal::User { name, .. } => {
+                SeriesScope::from_grants(c.grants(name, metric, perm).map(|r| filter_of(&r.tags)))
+            }
+        }
+    }
+
+    /// Which series of `metric` `p` may `perm` (read, or write and delete).
+    pub fn series_scope(&self, p: &Principal, metric: &str, perm: Permission) -> SeriesScope {
+        if self.unrestricted(p, perm) {
+            return SeriesScope::All;
+        }
+        self.scope_in(&self.read(), p, metric, perm)
     }
 
     fn metric_allowed(&self, c: &Cache, p: &Principal, metric: &str, perm: Permission) -> bool {
-        match p {
-            Principal::Admin | Principal::User { admin: true, .. } => true,
-            Principal::ApiKey { rules, .. } => {
-                rules.iter().any(|r| r.permission.allows(perm) && pattern_matches(&r.pattern, metric))
-            }
-            Principal::Anonymous => match self.mode {
-                AccessMode::Passwordless => true,
-                AccessMode::Mixed => !c.protected(metric),
-                AccessMode::Authenticated => false,
-            },
-            Principal::User { name, .. } => {
-                let open = match self.mode {
-                    AccessMode::Passwordless => true,
-                    AccessMode::Mixed => !c.protected(metric),
-                    AccessMode::Authenticated => false,
-                };
-                open || c.rule_grants(name, metric, perm).is_some()
-            }
+        self.scope_in(c, p, metric, perm) != SeriesScope::Nothing
+    }
+
+    fn refusal(p: &Principal, m: &str, perm: Permission) -> AuthError {
+        let what = if perm == Permission::Write { "write to" } else { "read" };
+        if *p == Principal::Anonymous {
+            AuthError::Unauthenticated(format!("metric '{m}' is protected: sign in to {what} it"))
+        } else {
+            AuthError::Forbidden(format!("no permission to {what} metric '{m}'"))
         }
     }
 
-    /// May `p` `perm` every one of `metrics`? The error names the first
-    /// metric refused.
+    /// May `p` `perm` every one of `metrics` (at least some of its series,
+    /// when rules have tag conditions)? The error names the first metric
+    /// refused.
     pub fn check_metrics<'a>(
         &self,
         p: &Principal,
@@ -793,18 +872,45 @@ impl Security {
         let mut seen = std::collections::HashSet::new();
         for m in metrics {
             if seen.insert(m) && !self.metric_allowed(&c, p, m, perm) {
-                let what = if perm == Permission::Write { "write to" } else { "read" };
-                return Err(if *p == Principal::Anonymous {
-                    AuthError::Unauthenticated(format!("metric '{m}' is protected: sign in to {what} it"))
-                } else {
-                    AuthError::Forbidden(format!("no permission to {what} metric '{m}'"))
-                });
+                return Err(Self::refusal(p, m, perm));
             }
         }
         Ok(())
     }
 
-    /// The metrics of `names` that `p` may read.
+    /// May `p` `perm` every one of these series (metric and tags)? Used for
+    /// writes: a series outside the tag conditions of the caller's rules is
+    /// refused, naming the metric and the tags.
+    pub fn check_series<'a>(
+        &self,
+        p: &Principal,
+        series: impl IntoIterator<Item = (&'a str, &'a Tags)>,
+        perm: Permission,
+    ) -> std::result::Result<(), AuthError> {
+        if self.unrestricted(p, perm) {
+            return Ok(());
+        }
+        let c = self.read();
+        let mut scopes: HashMap<&str, SeriesScope> = HashMap::new();
+        for (m, tags) in series {
+            let scope = scopes.entry(m).or_insert_with(|| self.scope_in(&c, p, m, perm));
+            match scope {
+                SeriesScope::All => {}
+                SeriesScope::Nothing => return Err(Self::refusal(p, m, perm)),
+                SeriesScope::Only(_) if scope.allows(tags) => {}
+                SeriesScope::Only(_) => {
+                    let what = if perm == Permission::Write { "write to" } else { "read" };
+                    let t = tags.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join(", ");
+                    return Err(AuthError::Forbidden(format!(
+                        "no permission to {what} metric '{m}' with tags {{{t}}}: your rules allow only some tag values"
+                    )));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The metrics of `names` that `p` may read (some series of).
     pub fn readable(&self, p: &Principal, mut names: Vec<String>) -> Vec<String> {
         if !self.unrestricted(p, Permission::Read) {
             let c = self.read();
@@ -813,15 +919,35 @@ impl Security {
         names
     }
 
-    /// Explain what `p` may do with `metric`: `(read, write, why)`.
-    pub fn explain(&self, p: &Principal, metric: &str) -> (bool, bool, String) {
+    /// Explain what `p` may do with `metric`, or with one series of it
+    /// when `tags` is given.
+    pub fn explain(&self, p: &Principal, metric: &str, tags: Option<&Tags>) -> Explanation {
         let c = self.read();
-        let read = self.metric_allowed(&c, p, metric, Permission::Read);
-        let write = self.metric_allowed(&c, p, metric, Permission::Write);
+        let scope = |perm| {
+            if self.unrestricted(p, perm) { SeriesScope::All } else { self.scope_in(&c, p, metric, perm) }
+        };
+        let (rs, ws) = (scope(Permission::Read), scope(Permission::Write));
+        let ok = |s: &SeriesScope| match tags {
+            Some(t) => s.allows(t),
+            None => *s != SeriesScope::Nothing,
+        };
+        let only = |s: &SeriesScope| match s {
+            SeriesScope::Only(fs) => Some(fs.iter().map(|f| f.tags.clone()).collect::<Vec<TagConditions>>()),
+            _ => None,
+        };
+        let rule_text = |r: &AclRule| {
+            let cond =
+                if r.tags.is_empty() { String::new() } else { format!(" for series with {}", tags_text(&r.tags)) };
+            format!("rule '{}' for {} ({}){cond}", r.pattern, r.subject, permission_text(r.permission))
+        };
+        // The rule that grants `perm` on the series asked about (or on any
+        // series, without tags), preferring one without tag conditions.
         let rule = |perm| match p {
             Principal::User { name, .. } => c
-                .rule_grants(name, metric, perm)
-                .map(|r| format!("rule '{}' for {} ({:?})", r.pattern, r.subject, r.permission).to_lowercase()),
+                .grants(name, metric, perm)
+                .filter(|r| tags.is_none_or(|t| tags_match(&r.tags, t)))
+                .min_by_key(|r| !r.tags.is_empty())
+                .map(rule_text),
             _ => None,
         };
         let open = match self.mode {
@@ -836,8 +962,16 @@ impl Security {
             Principal::Admin => "the built-in admin may do everything".to_string(),
             Principal::User { admin: true, .. } => "administrators may do everything".to_string(),
             Principal::ApiKey { rules, .. } => {
-                let pick =
-                    |perm| rules.iter().find(|r| r.permission.allows(perm) && pattern_matches(&r.pattern, metric));
+                let pick = |perm| {
+                    rules
+                        .iter()
+                        .filter(|r| {
+                            r.permission.allows(perm)
+                                && pattern_matches(&r.pattern, metric)
+                                && tags.is_none_or(|t| tags_match(&r.tags, t))
+                        })
+                        .min_by_key(|r| !r.tags.is_empty())
+                };
                 match (pick(Permission::Read), pick(Permission::Write)) {
                     (None, None) => format!("no rule of the key matches; it has {}", key_rules_text(rules)),
                     (Some(r), Some(w)) if r == w => format!("granted by the key's rule {}", key_rule_text(r)),
@@ -860,7 +994,22 @@ impl Security {
                 (None, None) => format!("no rule for this user or its groups matches; {open}"),
             },
         };
-        (read, write, why)
+        let mut notes = vec![why];
+        if tags.is_none() {
+            for (what, s) in [("read", &rs), ("write", &ws)] {
+                if let SeriesScope::Only(fs) = s {
+                    let list: Vec<String> = fs.iter().map(|f| tags_text(&f.tags)).collect();
+                    notes.push(format!("{what} only series with {}", list.join(" or ")));
+                }
+            }
+        }
+        Explanation {
+            read: ok(&rs),
+            write: ok(&ws),
+            read_tags: only(&rs),
+            write_tags: only(&ws),
+            reason: notes.join("; "),
+        }
     }
 
     /// Record an audit event (also logged under the `audit` target). A
@@ -882,9 +1031,23 @@ impl Security {
     }
 }
 
-/// `'plant1.*' write`.
+/// What a user, key or anonymous client may do with a metric (or one
+/// series of it), and why: the answer of the "test access" check.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Explanation {
+    pub read: bool,
+    pub write: bool,
+    /// When reading is limited to some series: the tag conditions, any of
+    /// which a series must meet. `None`: every series (or none).
+    pub read_tags: Option<Vec<TagConditions>>,
+    pub write_tags: Option<Vec<TagConditions>>,
+    pub reason: String,
+}
+
+/// `'plant1.*' write`, or `'plant1.*' write (site=plant1)`.
 pub fn key_rule_text(r: &KeyRule) -> String {
-    format!("'{}' {}", r.pattern, permission_text(r.permission))
+    let cond = if r.tags.is_empty() { String::new() } else { format!(" ({})", tags_text(&r.tags)) };
+    format!("'{}' {}{cond}", r.pattern, permission_text(r.permission))
 }
 
 /// `'plant1.*' write, 'plant2.*' read`.
@@ -977,10 +1140,7 @@ mod tests {
     #[tokio::test]
     async fn key_with_several_rules() {
         let s = sec(AccessMode::Authenticated).await;
-        let rules = vec![
-            KeyRule { pattern: "metric1".into(), permission: Permission::Read },
-            KeyRule { pattern: "metric2".into(), permission: Permission::Write },
-        ];
+        let rules = vec![KeyRule::new("metric1", Permission::Read), KeyRule::new("metric2", Permission::Write)];
         let (key, secret) = s.create_key_with_rules("mixed", rules).await.unwrap();
         assert_eq!((key.permission, key.metrics.len()), (Permission::ReadWrite, 2), "summary for old clients");
         let p = s.authenticate(Some(&format!("Bearer {secret}")), None).await.unwrap();
@@ -991,8 +1151,8 @@ mod tests {
         assert!(s.check_metrics(&p, ["metric2"], Permission::Read).is_err(), "metric2 is write only");
         assert!(s.check_metrics(&p, ["metric3"], Permission::Read).is_err());
         assert_eq!(s.readable(&p, vec!["metric1".into(), "metric2".into()]), vec!["metric1".to_string()]);
-        let (r, w, why) = s.explain(&p, "metric2");
-        assert!(!r && w, "{why}");
+        let e = s.explain(&p, "metric2", None);
+        assert!(!e.read && e.write, "{}", e.reason);
     }
 
     #[tokio::test]
@@ -1006,7 +1166,7 @@ mod tests {
         store.put("apikey/abc", &old).await.unwrap();
         let s = Security::open(AccessMode::Authenticated, store).await;
         let k = &s.list_keys()[0];
-        assert_eq!(k.rules, vec![KeyRule { pattern: "a.*".into(), permission: Permission::Write }]);
+        assert_eq!(k.rules, vec![KeyRule::new("a.*", Permission::Write)]);
     }
 
     #[tokio::test]

@@ -53,12 +53,41 @@ pub struct AuthState {
     pub secure_cookie: bool,
     /// Last audit of a refused request, by caller and path.
     pub denied: Arc<Mutex<HashMap<String, Instant>>>,
+    /// Last audit of a certificate sign-in, by certificate, principal and
+    /// client address.
+    pub cert_logins: Arc<Mutex<HashMap<String, Instant>>>,
 }
 
 impl AuthState {
     pub fn new(security: Arc<Security>, secure_cookie: bool) -> Self {
-        AuthState { security, secure_cookie, denied: Default::default() }
+        AuthState { security, secure_cookie, denied: Default::default(), cert_logins: Default::default() }
     }
+}
+
+/// A certificate sign-in is audited at most this often per certificate,
+/// principal and client address (every request carries the certificate).
+const CERT_LOGIN_EVERY: Duration = Duration::from_secs(3600);
+
+/// Paths that work without a client certificate in `required` mode: the
+/// web UI's files, version, health and the sign-in status (so the UI can
+/// say what is missing).
+fn needs_no_certificate(path: &str) -> bool {
+    match path.strip_prefix("/api/v1/") {
+        None => path != "/metrics",
+        Some(api) => {
+            let api = api.trim_end_matches('/');
+            api == "version" || api == "openapi.json" || api.starts_with("health/") || api == "auth/status"
+        }
+    }
+}
+
+/// The client certificate the TLS layer verified, if any (DER).
+fn client_certificate(req: &Request) -> Option<Vec<u8>> {
+    req.extensions().get::<Arc<axum_server::tls::TlsInfo>>().and_then(|i| i.peer_certificates.first().cloned())
+}
+
+fn is_loopback(src: &str) -> bool {
+    src.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback())
 }
 
 /// What a request needs, from its method and path.
@@ -81,7 +110,18 @@ pub fn need_for(method: &Method, path: &str) -> Need {
     let first = api.split('/').next().unwrap_or("");
     if matches!(
         first,
-        "apikeys" | "users" | "groups" | "acl" | "audit" | "config" | "schedules" | "queries" | "settings" | "cluster"
+        "apikeys"
+            | "users"
+            | "groups"
+            | "acl"
+            | "audit"
+            | "config"
+            | "schedules"
+            | "queries"
+            | "settings"
+            | "cluster"
+            | "certauth"
+            | "limits"
     ) {
         return Need::Admin;
     }
@@ -145,6 +185,11 @@ pub fn audit_action(method: &Method, path: &str) -> Option<(String, String)> {
         ["users", ..] => named("user"),
         ["groups", ..] => named("group"),
         ["acl", ..] => named("acl"),
+        ["certauth"] => Some(("certauth.update".into(), String::new())),
+        ["limits", kind, name] => Some(("limits.update".into(), format!("{kind}:{name}"))),
+        ["certauth", "inspect"] => None,
+        ["certauth", "mappings"] => Some(("certauth.map".into(), String::new())),
+        ["certauth", "mappings", id] => Some(("certauth.unmap".into(), id.to_string())),
         ["datapoints", "delete"] => Some(("datapoints.delete".into(), String::new())),
         ["metric", name] => Some(("metric.delete".into(), name.to_string())),
         ["metadata", ..] => None,
@@ -230,6 +275,69 @@ impl Access {
     pub fn unrestricted(&self, perm: Permission) -> bool {
         self.security.unrestricted(&self.principal, perm)
     }
+
+    /// 401 or 403 naming the first series (metric and tags) `perm` is
+    /// refused on: rules with tag conditions allow only some series.
+    pub fn check_series<'a>(
+        &self,
+        series: impl IntoIterator<Item = (&'a str, &'a kairox_core::Tags)>,
+        perm: Permission,
+    ) -> Result<(), Response> {
+        self.security.check_series(&self.principal, series, perm).map_err(auth_error)
+    }
+
+    /// Some of the caller's rules have tag conditions: reads, writes and
+    /// deletes must go through [`Access::store`].
+    pub fn by_series(&self) -> bool {
+        self.security.has_tag_conditions(&self.principal)
+    }
+
+    /// `inner` as the caller may see it: limited to the series its rules
+    /// allow when they have tag conditions, else `inner` itself.
+    pub fn store(&self, inner: &crate::AppState) -> crate::AppState {
+        if self.by_series() { self.scoped(inner) } else { inner.clone() }
+    }
+
+    /// `inner` limited to the series the caller may use, always (listings
+    /// of tag names and values, which span every metric).
+    pub fn scoped(&self, inner: &crate::AppState) -> crate::AppState {
+        let acl = Arc::new(SeriesAccess { security: self.security.clone(), principal: self.principal.clone() });
+        Arc::new(kairox_storage::scope::ScopedStore::new(inner.clone(), acl))
+    }
+}
+
+/// A caller's rules as the storage layer applies them.
+struct SeriesAccess {
+    security: Arc<Security>,
+    principal: Principal,
+}
+
+impl kairox_storage::scope::SeriesAcl for SeriesAccess {
+    fn scope(&self, metric: &str, write: bool) -> kairox_auth::SeriesScope {
+        let perm = if write { Permission::Write } else { Permission::Read };
+        self.security.series_scope(&self.principal, metric, perm)
+    }
+}
+
+/// [`Access::check_series`] when the auth layer is present.
+pub fn check_series<'a>(
+    access: &Option<axum::Extension<Access>>,
+    series: impl IntoIterator<Item = (&'a str, &'a kairox_core::Tags)>,
+    perm: Permission,
+) -> Result<(), Response> {
+    match access {
+        Some(a) => a.check_series(series, perm),
+        None => Ok(()),
+    }
+}
+
+/// The store a handler reads and deletes through: [`Access::store`] when
+/// the auth layer is present.
+pub fn store_for(access: &Option<axum::Extension<Access>>, inner: &crate::AppState) -> crate::AppState {
+    match access {
+        Some(a) => a.store(inner),
+        None => inner.clone(),
+    }
 }
 
 /// [`Access::check`] when the auth layer is present.
@@ -253,6 +361,62 @@ fn source(req: &Request) -> String {
 }
 
 impl AuthState {
+    /// Sign in with a verified client certificate; audited at most once an
+    /// hour per certificate, principal and address (refusals once a minute).
+    async fn cert_principal(&self, der: &[u8], path: &str, src: &str) -> Principal {
+        let login = match self.security.cert_login(der) {
+            Ok(l) => l,
+            Err(e) => {
+                self.audit_denied("anonymous".into(), "auth.certificate", path, src.into(), e).await;
+                return Principal::Anonymous;
+            }
+        };
+        let who = if login.info.common_name.is_empty() { &login.info.subject } else { &login.info.common_name };
+        let target: String = who.chars().take(200).collect();
+        let Some(p) = login.principal else {
+            let why = match &login.mapping {
+                None => format!(
+                    "certificate '{}' (fingerprint {}) matches no mapping",
+                    login.info.subject,
+                    &login.info.fingerprint[..16]
+                ),
+                Some(m) => format!("certificate mapped by {} to a disabled or deleted account", m.text()),
+            };
+            self.audit_denied("anonymous".into(), "auth.certificate", &target, src.into(), why).await;
+            return Principal::Anonymous;
+        };
+        let key = format!("{}\0{}\0{src}", login.info.fingerprint, p.label());
+        let fresh = {
+            let mut m = self.cert_logins.lock().unwrap_or_else(|e| e.into_inner());
+            if m.len() > 10_000 {
+                m.retain(|_, t| t.elapsed() < CERT_LOGIN_EVERY);
+            }
+            match m.get(&key) {
+                Some(t) if t.elapsed() < CERT_LOGIN_EVERY => false,
+                _ => {
+                    m.insert(key, Instant::now());
+                    true
+                }
+            }
+        };
+        if fresh {
+            let detail =
+                login.mapping.map(|m| format!("client certificate, mapped by {}", m.text())).unwrap_or_default();
+            self.security
+                .audit(AuditEvent {
+                    time: now_ms(),
+                    actor: p.label(),
+                    action: "auth.certificate".into(),
+                    target,
+                    outcome: Outcome::Ok,
+                    detail,
+                    source: src.into(),
+                })
+                .await;
+        }
+        p
+    }
+
     /// Audit a refused request, at most once a minute per caller and path.
     async fn audit_denied(&self, actor: String, action: &str, path: &str, src: String, why: String) {
         let key = format!("{actor}\0{action}\0{path}\0{src}");
@@ -308,7 +472,25 @@ async fn authenticated(st: AuthState, mut req: Request, next: Next) -> Response 
     let src = source(&req);
     let authz = req.headers().get(header::AUTHORIZATION).and_then(|v| v.to_str().ok());
     let session = cookie(req.headers(), SESSION_COOKIE);
+    let cert = client_certificate(&req);
+    let certs = st.security.cert_auth();
+    if certs.active()
+        && certs.mode == kairox_auth::cert::CertMode::Required
+        && cert.is_none()
+        && !needs_no_certificate(&path)
+        && !is_loopback(&src)
+    {
+        st.audit_denied("anonymous".into(), "auth.certificate", &path, src, "no client certificate".into()).await;
+        return auth_error(AuthError::Unauthenticated(
+            "this server requires a client certificate: install yours in the browser or client".into(),
+        ));
+    }
     let principal = match st.security.authenticate(authz, session).await {
+        // A password, key or session names the caller; otherwise a mapped
+        // client certificate does.
+        Ok(Principal::Anonymous) if certs.active() && cert.is_some() => {
+            st.cert_principal(cert.as_deref().unwrap_or_default(), &path, &src).await
+        }
         Ok(p) => p,
         // Open routes still work with bad credentials (login, health).
         Err(_) if need == Need::Nothing => Principal::Anonymous,
@@ -528,8 +710,9 @@ struct CreateKeyBody {
     /// Metric patterns the key is limited to; empty or absent: every metric.
     #[serde(default)]
     metrics: Vec<String>,
-    /// Pattern and permission pairs (`metric1` read, `metric2` write);
-    /// replaces `permission` and `metrics`.
+    /// Pattern and permission pairs (`metric1` read, `metric2` write),
+    /// each optionally limited to tag values; replaces `permission` and
+    /// `metrics`.
     #[serde(default)]
     rules: Vec<KeyRule>,
 }
@@ -549,18 +732,24 @@ async fn create_key(State(st): State<AuthState>, body: Bytes) -> Response {
         };
         let metrics: Vec<String> = b.metrics.iter().map(|m| m.trim().to_string()).filter(|m| !m.is_empty()).collect();
         if metrics.is_empty() {
-            vec![KeyRule { pattern: "*".into(), permission }]
+            vec![KeyRule::new("*", permission)]
         } else {
-            metrics.into_iter().map(|pattern| KeyRule { pattern, permission }).collect()
+            metrics.into_iter().map(|pattern| KeyRule::new(pattern, permission)).collect()
         }
     } else {
         b.rules
             .into_iter()
-            .map(|r| KeyRule { pattern: r.pattern.trim().to_string(), permission: r.permission })
+            .map(|r| KeyRule { pattern: r.pattern.trim().to_string(), permission: r.permission, tags: r.tags })
             .collect()
     };
+    for r in &mut rules {
+        match kairox_auth::acl::check_tags(&r.tags) {
+            Ok(t) => r.tags = t,
+            Err(e) => return bad_request(e),
+        }
+    }
     let mut seen = std::collections::HashSet::new();
-    rules.retain(|r| seen.insert((r.pattern.clone(), r.permission)));
+    rules.retain(|r| seen.insert((r.pattern.clone(), r.permission, r.tags.clone())));
     if rules.len() > 100 {
         return bad_request("a key may have at most 100 rules".into());
     }

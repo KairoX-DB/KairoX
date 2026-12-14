@@ -1072,6 +1072,198 @@
         }
       }
     },
+    "/api/v1/certauth": {
+      "get": {
+        "tags": [
+          "security"
+        ],
+        "summary": "Client-certificate login: mode, trusted CA, mappings.",
+        "operationId": "get_certauth",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CertAuthView"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "basic": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "security"
+        ],
+        "summary": "Change the mode and/or upload the CA (PEM) client certificates must chain\nto. The HTTPS listener of every node applies it within seconds.",
+        "operationId": "update_certauth",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CertAuthUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CertAuthView"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "basic": []
+          }
+        ]
+      }
+    },
+    "/api/v1/certauth/inspect": {
+      "post": {
+        "tags": [
+          "security"
+        ],
+        "summary": "What a certificate (PEM) says, whether the uploaded CA trusts it and whom\nit signs in as.",
+        "operationId": "inspect_certificate",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CertInspect"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CertInspectResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "basic": []
+          }
+        ]
+      }
+    },
+    "/api/v1/certauth/mappings": {
+      "post": {
+        "tags": [
+          "security"
+        ],
+        "summary": "Map certificates (by subject, alternative name or fingerprint) to a user\nor an API key.",
+        "operationId": "create_cert_mapping",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewCertMapping"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CertMapping"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "basic": []
+          }
+        ]
+      }
+    },
+    "/api/v1/certauth/mappings/{id}": {
+      "delete": {
+        "tags": [
+          "security"
+        ],
+        "operationId": "delete_cert_mapping",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "basic": []
+          }
+        ]
+      }
+    },
     "/api/v1/cluster": {
       "get": {
         "tags": [
@@ -1402,6 +1594,16 @@
               }
             }
           },
+          "429": {
+            "description": "Over the caller's ingest rate limit; retry after Retry-After seconds",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          },
           "503": {
             "description": "WAL full or storage down: retry",
             "content": {
@@ -1618,8 +1820,38 @@
               }
             }
           },
+          "413": {
+            "description": "Reads more points than the caller's limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "The caller already runs as many queries as its limit allows",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          },
           "503": {
             "description": "Every query slot is busy, or storage is down: retry",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Ran longer than the caller's query time limit",
             "content": {
               "application/json": {
                 "schema": {
@@ -2376,6 +2608,104 @@
           {
             "bearer": []
           },
+          {
+            "basic": []
+          }
+        ]
+      }
+    },
+    "/api/v1/limits": {
+      "get": {
+        "tags": [
+          "security"
+        ],
+        "summary": "Per-user, per-group and per-API-key limits. A user's limit is its own\nvalue, else the most generous of its groups' values; the built-in admin\nis never limited.",
+        "operationId": "list_limits",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LimitList"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "basic": []
+          }
+        ]
+      }
+    },
+    "/api/v1/limits/{kind}/{name}": {
+      "put": {
+        "tags": [
+          "security"
+        ],
+        "summary": "Set the limits of a user, group (`kind` `group`) or API key (`api_key`,\nby id). All values null removes them (204).",
+        "operationId": "set_limits",
+        "parameters": [
+          {
+            "name": "kind",
+            "in": "path",
+            "description": "user, group or api_key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LimitValues"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LimitRecord"
+                }
+              }
+            }
+          },
+          "204": {},
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          }
+        },
+        "security": [
           {
             "basic": []
           }
@@ -3888,6 +4218,19 @@
           },
           "metric": {
             "type": "string"
+          },
+          "tags": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "The tags of one series (`{\"site\": \"plant1\"}`), to check that series;\nleft out: what the subject may do with the metric at all.",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
           }
         }
       },
@@ -3900,10 +4243,48 @@
         ],
         "properties": {
           "read": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Without `tags`: some or all series may be read."
           },
           "write": {
             "type": "boolean"
+          },
+          "read_tags": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "propertyNames": {
+                "type": "string"
+              }
+            },
+            "description": "Reading is limited to the series meeting one of these tag conditions;\n`null` when every series (or none) may be read."
+          },
+          "write_tags": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "propertyNames": {
+                "type": "string"
+              }
+            }
           },
           "reason": {
             "type": "string",
@@ -3942,6 +4323,19 @@
           },
           "permission": {
             "$ref": "#/components/schemas/Permission"
+          },
+          "tags": {
+            "type": "object",
+            "description": "Only series with these tag values: for every tag listed, a series\nmust carry one of its values (`{\"site\": [\"plant1\"]}`). Empty or left\nout: every series of the matching metrics.",
+            "additionalProperties": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "propertyNames": {
+              "type": "string"
+            }
           },
           "created": {
             "type": "integer",
@@ -4783,6 +5177,238 @@
             ]
           }
         }
+      },
+      "CertAuthUpdate": {
+        "type": "object",
+        "description": "Fields left out stay as they are; `ca_pem: \"\"` removes the CA.",
+        "properties": {
+          "mode": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CertMode"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "ca_pem": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "PEM text of one or more CA certificates."
+          }
+        }
+      },
+      "CertAuthView": {
+        "type": "object",
+        "required": [
+          "mode",
+          "active",
+          "https",
+          "ca",
+          "updated",
+          "mappings"
+        ],
+        "properties": {
+          "mode": {
+            "$ref": "#/components/schemas/CertMode"
+          },
+          "active": {
+            "type": "boolean",
+            "description": "A mode other than off and a CA: the HTTPS listener asks for certificates."
+          },
+          "https": {
+            "type": "boolean",
+            "description": "This listener serves HTTPS (certificates need it)."
+          },
+          "ca": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CertInfo"
+            },
+            "description": "The uploaded CA certificates."
+          },
+          "updated": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "mappings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CertMapping"
+            }
+          }
+        }
+      },
+      "CertField": {
+        "type": "string",
+        "description": "`subject`: the full distinguished name (`CN=line1, O=Plant`) or, without\n`=`, the common name. `san`: a DNS name, e-mail, URI or IP address.\n`fingerprint`: SHA-256 of the certificate in hex.",
+        "enum": [
+          "subject",
+          "san",
+          "fingerprint"
+        ]
+      },
+      "CertInfo": {
+        "type": "object",
+        "required": [
+          "subject",
+          "common_name",
+          "sans",
+          "issuer",
+          "fingerprint",
+          "not_after",
+          "is_ca"
+        ],
+        "properties": {
+          "subject": {
+            "type": "string"
+          },
+          "common_name": {
+            "type": "string"
+          },
+          "sans": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "issuer": {
+            "type": "string"
+          },
+          "fingerprint": {
+            "type": "string",
+            "description": "Hex SHA-256 of the certificate."
+          },
+          "not_after": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Milliseconds since the epoch."
+          },
+          "is_ca": {
+            "type": "boolean"
+          }
+        }
+      },
+      "CertInspect": {
+        "type": "object",
+        "required": [
+          "pem"
+        ],
+        "properties": {
+          "pem": {
+            "type": "string",
+            "description": "PEM text of a client certificate (and optionally its chain)."
+          }
+        }
+      },
+      "CertInspectResult": {
+        "type": "object",
+        "required": [
+          "certificate",
+          "trusted"
+        ],
+        "properties": {
+          "certificate": {
+            "$ref": "#/components/schemas/CertInfo"
+          },
+          "trusted": {
+            "type": "boolean",
+            "description": "The uploaded CA vouches for it now."
+          },
+          "trust_error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "mapping": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CertMapping"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "signs_in_as": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`user:<name>` or `api_key:<id>`, or null."
+          }
+        }
+      },
+      "CertMapping": {
+        "type": "object",
+        "required": [
+          "id",
+          "field",
+          "value",
+          "target",
+          "created"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "field": {
+            "$ref": "#/components/schemas/CertField"
+          },
+          "value": {
+            "type": "string"
+          },
+          "target": {
+            "$ref": "#/components/schemas/CertTarget"
+          },
+          "target_label": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`user:<name>` or `api_key:<id>`."
+          },
+          "created": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "CertMode": {
+        "type": "string",
+        "description": "`off`: no certificates asked for. `optional`: a mapped certificate signs\nthe client in; passwords and API keys keep working. `required`: every API\nrequest needs a trusted certificate (except from the server itself).",
+        "enum": [
+          "off",
+          "optional",
+          "required"
+        ]
+      },
+      "CertTarget": {
+        "type": "object",
+        "description": "Who a certificate signs in as: `{\"kind\": \"user\", \"name\": \"op\"}` or\n`{\"kind\": \"api_key\", \"name\": \"<key id>\"}`.",
+        "required": [
+          "kind",
+          "name"
+        ],
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/CertTargetKind"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "CertTargetKind": {
+        "type": "string",
+        "enum": [
+          "user",
+          "api_key"
+        ]
       },
       "CheckKind": {
         "type": "string",
@@ -5704,6 +6330,19 @@
           },
           "permission": {
             "$ref": "#/components/schemas/Permission"
+          },
+          "tags": {
+            "type": "object",
+            "description": "Only series with these tag values: for every tag listed, a series\nmust carry one of its values (`{\"site\": [\"plant1\"]}`). Empty or left\nout: every series of the matching metrics.",
+            "additionalProperties": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "propertyNames": {
+              "type": "string"
+            }
           }
         }
       },
@@ -5763,6 +6402,135 @@
             "propertyNames": {
               "type": "string"
             }
+          }
+        }
+      },
+      "LimitList": {
+        "type": "object",
+        "required": [
+          "limits"
+        ],
+        "properties": {
+          "limits": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LimitRecord"
+            }
+          }
+        }
+      },
+      "LimitRecord": {
+        "type": "object",
+        "required": [
+          "target",
+          "updated"
+        ],
+        "properties": {
+          "target": {
+            "$ref": "#/components/schemas/LimitTarget"
+          },
+          "max_concurrent_queries": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "max_points_per_query": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "max_query_seconds": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "ingest_points_per_second": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "updated": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Milliseconds since the epoch."
+          }
+        }
+      },
+      "LimitTarget": {
+        "type": "object",
+        "description": "`{\"kind\": \"user\", \"name\": \"op\"}`, `{\"kind\": \"group\", ...}` or\n`{\"kind\": \"api_key\", \"name\": \"<key id>\"}`.",
+        "required": [
+          "kind",
+          "name"
+        ],
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/LimitTargetKind"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "LimitTargetKind": {
+        "type": "string",
+        "enum": [
+          "user",
+          "group",
+          "api_key"
+        ]
+      },
+      "LimitValues": {
+        "type": "object",
+        "description": "Caps on one caller, per node. Null or missing: unlimited.",
+        "properties": {
+          "max_concurrent_queries": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Queries (query, tags query, delete) running at once; one more gets 429.",
+            "minimum": 0
+          },
+          "max_points_per_query": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Points one query may read; past it the query stops with 413.",
+            "minimum": 0
+          },
+          "max_query_seconds": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Seconds one query may run; past it the query stops with 504.",
+            "minimum": 0
+          },
+          "ingest_points_per_second": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Points written per second; past it writes get 429 with Retry-After.",
+            "minimum": 0
           }
         }
       },
@@ -6080,6 +6848,25 @@
             "pump": "P3"
           },
           "text": "pump P3 replaced"
+        }
+      },
+      "NewCertMapping": {
+        "type": "object",
+        "required": [
+          "field",
+          "value",
+          "target"
+        ],
+        "properties": {
+          "field": {
+            "$ref": "#/components/schemas/CertField"
+          },
+          "value": {
+            "type": "string"
+          },
+          "target": {
+            "$ref": "#/components/schemas/CertTarget"
+          }
         }
       },
       "NewGroup": {
@@ -6562,6 +7349,19 @@
           },
           "permission": {
             "$ref": "#/components/schemas/Permission"
+          },
+          "tags": {
+            "type": "object",
+            "description": "Only series with these tag values: for every tag listed, a series\nmust carry one of its values (`{\"site\": [\"plant1\"]}`). Empty or left\nout: every series of the matching metrics.",
+            "additionalProperties": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "propertyNames": {
+              "type": "string"
+            }
           }
         }
       },

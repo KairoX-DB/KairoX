@@ -30,6 +30,8 @@ use utoipa::{OpenApi, ToSchema};
         list_queries, kill_query, correct, correction_history, create_annotation, query_annotations,
         delete_annotation, list_users, create_user, get_user, update_user, delete_user, list_groups,
         create_group, update_group, delete_group, list_rules, create_rule, delete_rule, check_access, audit_log,
+        get_certauth, update_certauth, create_cert_mapping, delete_cert_mapping, inspect_certificate,
+        list_limits, set_limits,
         get_settings, update_settings, reset_settings, settings_action, asset_levels, list_assets, create_asset,
         get_asset, update_asset, delete_asset, asset_values, compression_rules, put_compression_rule,
         delete_compression_rule, compression_stats, compression_preview
@@ -43,6 +45,8 @@ use utoipa::{OpenApi, ToSchema};
         RollupRunStatus, Correction, Corrected, CorrectionQuery, CorrectionHistory, NewAnnotation, Annotation,
         AnnotationQuery, AnnotationList, User, NewUser, UserUpdate, UserList, Group, NewGroup, GroupUpdate, GroupList, Subject,
         AclRule, NewRule, RuleList, CheckSubject, AccessCheck, AccessCheckResult, AuditOutcome, AuditEvent, AuditList,
+        CertMode, CertField, CertTarget, CertInfo, CertMapping, NewCertMapping, CertAuthView, CertAuthUpdate,
+        CertInspect, CertInspectResult, LimitTargetKind, LimitTarget, LimitValues, LimitRecord, LimitList,
         SettingSection, SettingAction, SettingChoice, SettingType, SettingSource, SettingEntry, SettingsView, SettingsChange, SettingsReset,
         SettingsErrors, crate::cluster::ClusterView, crate::cluster::StorageView, crate::cluster::Advice, kairox_storage::StorageTopology, kairox_storage::StorageNode, kairox_storage::KeyspaceReplication, crate::cluster::ClusterCounters, kairox_cluster::Member,
         kairox_cluster::NodeStats, kairox_cluster::NodeRole,
@@ -343,6 +347,11 @@ pub enum Principal {
 pub struct KeyRule {
     pub pattern: String,
     pub permission: Permission,
+    /// Only series with these tag values: for every tag listed, a series
+    /// must carry one of its values (`{"site": ["plant1"]}`). Empty or left
+    /// out: every series of the matching metrics.
+    #[serde(default)]
+    pub tags: std::collections::BTreeMap<String, Vec<String>>,
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -484,6 +493,11 @@ pub struct AclRule {
     /// Exact name, `prefix.*` or a glob with `*`.
     pub pattern: String,
     pub permission: Permission,
+    /// Only series with these tag values: for every tag listed, a series
+    /// must carry one of its values (`{"site": ["plant1"]}`). Empty or left
+    /// out: every series of the matching metrics.
+    #[serde(default)]
+    pub tags: std::collections::BTreeMap<String, Vec<String>>,
     /// Milliseconds since the epoch.
     pub created: i64,
 }
@@ -493,6 +507,11 @@ pub struct NewRule {
     pub subject: Subject,
     pub pattern: String,
     pub permission: Permission,
+    /// Only series with these tag values: for every tag listed, a series
+    /// must carry one of its values (`{"site": ["plant1"]}`). Empty or left
+    /// out: every series of the matching metrics.
+    #[serde(default)]
+    pub tags: std::collections::BTreeMap<String, Vec<String>>,
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -521,14 +540,175 @@ pub enum CheckKind {
 pub struct AccessCheck {
     pub subject: CheckSubject,
     pub metric: String,
+    /// The tags of one series (`{"site": "plant1"}`), to check that series;
+    /// left out: what the subject may do with the metric at all.
+    #[serde(default)]
+    pub tags: Option<std::collections::BTreeMap<String, String>>,
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
 pub struct AccessCheckResult {
+    /// Without `tags`: some or all series may be read.
     pub read: bool,
     pub write: bool,
+    /// Reading is limited to the series meeting one of these tag conditions;
+    /// `null` when every series (or none) may be read.
+    pub read_tags: Option<Vec<std::collections::BTreeMap<String, Vec<String>>>>,
+    pub write_tags: Option<Vec<std::collections::BTreeMap<String, Vec<String>>>>,
     /// Why, in plain words.
     pub reason: String,
+}
+
+/// `off`: no certificates asked for. `optional`: a mapped certificate signs
+/// the client in; passwords and API keys keep working. `required`: every API
+/// request needs a trusted certificate (except from the server itself).
+#[derive(Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum CertMode {
+    Off,
+    Optional,
+    Required,
+}
+
+/// `subject`: the full distinguished name (`CN=line1, O=Plant`) or, without
+/// `=`, the common name. `san`: a DNS name, e-mail, URI or IP address.
+/// `fingerprint`: SHA-256 of the certificate in hex.
+#[derive(Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum CertField {
+    Subject,
+    San,
+    Fingerprint,
+}
+
+/// Who a certificate signs in as: `{"kind": "user", "name": "op"}` or
+/// `{"kind": "api_key", "name": "<key id>"}`.
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct CertTarget {
+    pub kind: CertTargetKind,
+    pub name: String,
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum CertTargetKind {
+    User,
+    ApiKey,
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct CertInfo {
+    pub subject: String,
+    pub common_name: String,
+    pub sans: Vec<String>,
+    pub issuer: String,
+    /// Hex SHA-256 of the certificate.
+    pub fingerprint: String,
+    /// Milliseconds since the epoch.
+    pub not_after: i64,
+    pub is_ca: bool,
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct CertMapping {
+    pub id: String,
+    pub field: CertField,
+    pub value: String,
+    pub target: CertTarget,
+    /// `user:<name>` or `api_key:<id>`.
+    #[serde(default)]
+    pub target_label: Option<String>,
+    pub created: i64,
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct NewCertMapping {
+    pub field: CertField,
+    pub value: String,
+    pub target: CertTarget,
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct CertAuthView {
+    pub mode: CertMode,
+    /// A mode other than off and a CA: the HTTPS listener asks for certificates.
+    pub active: bool,
+    /// This listener serves HTTPS (certificates need it).
+    pub https: bool,
+    /// The uploaded CA certificates.
+    pub ca: Vec<CertInfo>,
+    pub updated: i64,
+    pub mappings: Vec<CertMapping>,
+}
+
+/// Fields left out stay as they are; `ca_pem: ""` removes the CA.
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct CertAuthUpdate {
+    pub mode: Option<CertMode>,
+    /// PEM text of one or more CA certificates.
+    pub ca_pem: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct CertInspect {
+    /// PEM text of a client certificate (and optionally its chain).
+    pub pem: String,
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct CertInspectResult {
+    pub certificate: CertInfo,
+    /// The uploaded CA vouches for it now.
+    pub trusted: bool,
+    pub trust_error: Option<String>,
+    pub mapping: Option<CertMapping>,
+    /// `user:<name>` or `api_key:<id>`, or null.
+    pub signs_in_as: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum LimitTargetKind {
+    User,
+    Group,
+    ApiKey,
+}
+
+/// `{"kind": "user", "name": "op"}`, `{"kind": "group", ...}` or
+/// `{"kind": "api_key", "name": "<key id>"}`.
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct LimitTarget {
+    pub kind: LimitTargetKind,
+    pub name: String,
+}
+
+/// Caps on one caller, per node. Null or missing: unlimited.
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct LimitValues {
+    /// Queries (query, tags query, delete) running at once; one more gets 429.
+    pub max_concurrent_queries: Option<u32>,
+    /// Points one query may read; past it the query stops with 413.
+    pub max_points_per_query: Option<u64>,
+    /// Seconds one query may run; past it the query stops with 504.
+    pub max_query_seconds: Option<u32>,
+    /// Points written per second; past it writes get 429 with Retry-After.
+    pub ingest_points_per_second: Option<u64>,
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct LimitRecord {
+    pub target: LimitTarget,
+    pub max_concurrent_queries: Option<u32>,
+    pub max_points_per_query: Option<u64>,
+    pub max_query_seconds: Option<u32>,
+    pub ingest_points_per_second: Option<u64>,
+    /// Milliseconds since the epoch.
+    pub updated: i64,
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct LimitList {
+    pub limits: Vec<LimitRecord>,
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -933,6 +1113,7 @@ pub struct RestoreReport {
     responses(
         (status = 204, description = "Written to the write-ahead log"),
         (status = 400, description = "Invalid body", body = Errors),
+        (status = 429, description = "Over the caller's ingest rate limit; retry after Retry-After seconds", body = Errors),
         (status = 503, description = "WAL full or storage down: retry", body = Errors)
     ),
     security((), ("bearer" = []), ("basic" = [])))]
@@ -944,6 +1125,9 @@ fn write() {}
         (status = 200, body = QueryResponse),
         (status = 400, description = "Invalid query", body = Errors),
         (status = 409, description = "Cancelled with DELETE /api/v1/queries/{id}", body = Errors),
+        (status = 413, description = "Reads more points than the caller's limit", body = Errors),
+        (status = 429, description = "The caller already runs as many queries as its limit allows", body = Errors),
+        (status = 504, description = "Ran longer than the caller's query time limit", body = Errors),
         (status = 503, description = "Every query slot is busy, or storage is down: retry", body = Errors)
     ),
     security((), ("bearer" = []), ("basic" = [])))]
@@ -1316,6 +1500,48 @@ fn delete_rule() {}
 #[utoipa::path(post, path = "/api/v1/acl/check", tag = "security", request_body = AccessCheck,
     responses((status = 200, body = AccessCheckResult), (status = 404, body = Errors)), security(("basic" = [])))]
 fn check_access() {}
+
+/// Per-user, per-group and per-API-key limits. A user's limit is its own
+/// value, else the most generous of its groups' values; the built-in admin
+/// is never limited.
+#[utoipa::path(get, path = "/api/v1/limits", tag = "security", responses((status = 200, body = LimitList)),
+    security(("basic" = [])))]
+fn list_limits() {}
+
+/// Set the limits of a user, group (`kind` `group`) or API key (`api_key`,
+/// by id). All values null removes them (204).
+#[utoipa::path(put, path = "/api/v1/limits/{kind}/{name}", tag = "security", request_body = LimitValues,
+    params(("kind" = String, Path, description = "user, group or api_key"), ("name" = String, Path)),
+    responses((status = 200, body = LimitRecord), (status = 204), (status = 400, body = Errors), (status = 404, body = Errors)),
+    security(("basic" = [])))]
+fn set_limits() {}
+
+/// Client-certificate login: mode, trusted CA, mappings.
+#[utoipa::path(get, path = "/api/v1/certauth", tag = "security", responses((status = 200, body = CertAuthView)),
+    security(("basic" = [])))]
+fn get_certauth() {}
+
+/// Change the mode and/or upload the CA (PEM) client certificates must chain
+/// to. The HTTPS listener of every node applies it within seconds.
+#[utoipa::path(put, path = "/api/v1/certauth", tag = "security", request_body = CertAuthUpdate,
+    responses((status = 200, body = CertAuthView), (status = 400, body = Errors)), security(("basic" = [])))]
+fn update_certauth() {}
+
+/// Map certificates (by subject, alternative name or fingerprint) to a user
+/// or an API key.
+#[utoipa::path(post, path = "/api/v1/certauth/mappings", tag = "security", request_body = NewCertMapping,
+    responses((status = 201, body = CertMapping), (status = 400, body = Errors)), security(("basic" = [])))]
+fn create_cert_mapping() {}
+
+#[utoipa::path(delete, path = "/api/v1/certauth/mappings/{id}", tag = "security", params(("id" = String, Path)),
+    responses((status = 204, description = "Deleted"), (status = 404, body = Errors)), security(("basic" = [])))]
+fn delete_cert_mapping() {}
+
+/// What a certificate (PEM) says, whether the uploaded CA trusts it and whom
+/// it signs in as.
+#[utoipa::path(post, path = "/api/v1/certauth/inspect", tag = "security", request_body = CertInspect,
+    responses((status = 200, body = CertInspectResult), (status = 400, body = Errors)), security(("basic" = [])))]
+fn inspect_certificate() {}
 
 /// Audit events, newest first (administrators only). Defaults: the last 7
 /// days, 500 events (at most 5000).

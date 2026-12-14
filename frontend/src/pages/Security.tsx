@@ -26,8 +26,9 @@ import {
 import { useAuth } from '../auth.tsx'
 import { SubPageHeader } from '../components/SectionLayout.tsx'
 import { Select } from '../components/Select.tsx'
+import { formatTags, parseSeries, parseTags } from '../security/tags.ts'
 
-const errorText = (e: unknown) => (e instanceof ApiError ? e.errors.join('; ') || e.message : String(e))
+export const errorText = (e: unknown) => (e instanceof ApiError ? e.errors.join('; ') || e.message : String(e))
 
 const PERMISSIONS: { value: Permission; label: string }[] = [
   { value: 'read', label: 'Read' },
@@ -65,7 +66,7 @@ function Dot({ color }: { color: string }) {
 }
 
 /** Renders `children` for administrators only. */
-function AdminOnly({ children }: { children: ReactNode }) {
+export function AdminOnly({ children }: { children: ReactNode }) {
   const auth = useAuth()
   if (!auth.status) return null
   if (auth.isAdmin) return <>{children}</>
@@ -79,7 +80,7 @@ function AdminOnly({ children }: { children: ReactNode }) {
 }
 
 /** A table card on the left and forms stacked on the right; both scroll on their own. */
-function Split({ children, side }: { children: ReactNode; side: ReactNode }) {
+export function Split({ children, side }: { children: ReactNode; side: ReactNode }) {
   return (
     <div className="kx-split">
       <Card className="kx-split-main">{children}</Card>
@@ -615,6 +616,41 @@ export function GroupsPage() {
 
 // ---------------------------------------------------------------- rules
 
+/** Optional tag conditions of a rule, typed as `site=plant1|plant2, line=a`. */
+function TagsField({
+  id,
+  value,
+  onChange,
+  error,
+}: {
+  id: string
+  value: string
+  onChange: (v: string) => void
+  error?: string
+}) {
+  return (
+    <Form.Group className="mb-2" controlId={id}>
+      <Form.Label>Only series with (optional)</Form.Label>
+      <Form.Control
+        className="font-monospace"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder="e.g. site=plant1"
+        isInvalid={!!error}
+      />
+      {error ? (
+        <Form.Control.Feedback type="invalid">{error}</Form.Control.Feedback>
+      ) : (
+        <Form.Text>
+          Leave empty for every series. Separate tags with commas and values with <code>|</code>:{' '}
+          <code>site=plant1|plant2, line=a</code> allows series of plant 1 or 2 on line a only. Queries, listings and
+          exports then show only those series, and writes of other series are refused.
+        </Form.Text>
+      )}
+    </Form.Group>
+  )
+}
+
 function AddRule({ metrics }: { metrics: string[] }) {
   const client = useQueryClient()
   const users = useQuery({ queryKey: ['users'], queryFn: api.users })
@@ -622,6 +658,8 @@ function AddRule({ metrics }: { metrics: string[] }) {
   const [who, setWho] = useState('')
   const [pattern, setPattern] = useState('')
   const [permission, setPermission] = useState<Permission>('read')
+  const [tagText, setTagText] = useState('')
+  const parsed = parseTags(tagText)
   const matching = useMemo(() => {
     const p = pattern.trim()
     return p ? metrics.filter((m) => patternMatches(p, m)) : []
@@ -629,10 +667,11 @@ function AddRule({ metrics }: { metrics: string[] }) {
   const create = useMutation({
     mutationFn: () => {
       const [kind, name] = who.split(':', 2) as ['user' | 'group', string]
-      return api.createRule({ subject: { kind, name }, pattern: pattern.trim(), permission })
+      return api.createRule({ subject: { kind, name }, pattern: pattern.trim(), permission, tags: parsed.tags })
     },
     onSuccess: () => {
       setPattern('')
+      setTagText('')
       return client.invalidateQueries({ queryKey: ['rules'] })
     },
   })
@@ -699,7 +738,8 @@ function AddRule({ metrics }: { metrics: string[] }) {
               ))}
             </Select>
           </Form.Group>
-          <Button type="submit" className="w-100 mt-2" disabled={create.isPending || !who}>
+          <TagsField id="ar-tags" value={tagText} onChange={setTagText} error={parsed.error} />
+          <Button type="submit" className="w-100 mt-2" disabled={create.isPending || !who || !!parsed.error}>
             Add rule
           </Button>
           {create.isError && (
@@ -727,10 +767,13 @@ function TestAccess() {
   const keys = useQuery({ queryKey: ['apikeys'], queryFn: api.apiKeys })
   const [who, setWho] = useState('anonymous:')
   const [metric, setMetric] = useState('')
+  const [series, setSeries] = useState('')
+  const parsed = parseSeries(series)
   const check = useMutation({
     mutationFn: () => {
       const [kind, name] = who.split(':', 2) as [CheckSubject['kind'], string]
-      return api.checkAccess(kind === 'anonymous' ? { kind } : { kind, name }, metric.trim())
+      const tags = Object.keys(parsed.tags).length ? parsed.tags : undefined
+      return api.checkAccess(kind === 'anonymous' ? { kind } : { kind, name }, metric.trim(), tags)
     },
   })
   return (
@@ -771,15 +814,36 @@ function TestAccess() {
               aria-label="Metric"
               required
             />
-            <Button type="submit" variant="outline-primary" disabled={check.isPending}>
+            <Button type="submit" variant="outline-primary" disabled={check.isPending || !!parsed.error}>
               Check
             </Button>
           </InputGroup>
+          <Form.Control
+            className="mt-2 font-monospace"
+            value={series}
+            onChange={(e) => setSeries(e.target.value)}
+            placeholder="series tags (optional), e.g. site=plant1"
+            aria-label="Series tags"
+            isInvalid={!!parsed.error}
+          />
+          {parsed.error && <Form.Control.Feedback type="invalid">{parsed.error}</Form.Control.Feedback>}
         </Form>
         {check.data && (
           <div className="mt-2">
             <Verdict label="Read" ok={check.data.read} />
             <Verdict label="Write" ok={check.data.write} />
+            {check.data.read_tags && (
+              <div className="small mt-1">
+                Reads only series with{' '}
+                <span className="font-monospace">{check.data.read_tags.map(formatTags).join(' or ')}</span>
+              </div>
+            )}
+            {check.data.write_tags && (
+              <div className="small mt-1">
+                Writes only series with{' '}
+                <span className="font-monospace">{check.data.write_tags.map(formatTags).join(' or ')}</span>
+              </div>
+            )}
             <div className="text-secondary small mt-1">{check.data.reason}</div>
           </div>
         )}
@@ -833,6 +897,7 @@ export function RulesPage() {
             <tr>
               <th>Who</th>
               <th>Metrics</th>
+              <th>Series</th>
               <th>May</th>
               <th>Added</th>
               <th />
@@ -841,7 +906,7 @@ export function RulesPage() {
           <tbody>
             {rules.data?.length === 0 && (
               <tr>
-                <td colSpan={5} className="text-secondary">
+                <td colSpan={6} className="text-secondary">
                   No rules yet. Add one on the right.
                 </td>
               </tr>
@@ -850,6 +915,13 @@ export function RulesPage() {
               <tr key={r.id}>
                 <td>{subjectText(r)}</td>
                 <td className="font-monospace">{r.pattern}</td>
+                <td>
+                  {r.tags && Object.keys(r.tags).length ? (
+                    <span className="font-monospace small">{formatTags(r.tags)}</span>
+                  ) : (
+                    <span className="text-secondary">all</span>
+                  )}
+                </td>
                 <td>{permLabel(r.permission)}</td>
                 <td className="text-secondary">{new Date(r.created).toLocaleDateString()}</td>
                 <td className="text-end">
@@ -881,24 +953,25 @@ function NewKeyForm() {
   const client = useQueryClient()
   const [name, setName] = useState('')
   // One row per rule; an empty pattern means every metric.
-  const [rules, setRules] = useState<{ pattern: string; permission: Permission }[]>([
-    { pattern: '', permission: 'write' },
+  const [rules, setRules] = useState<{ pattern: string; permission: Permission; tags: string }[]>([
+    { pattern: '', permission: 'write', tags: '' },
   ])
   const [secret, setSecret] = useState<{ name: string; value: string } | null>(null)
   const [copied, setCopied] = useState(false)
-  const setRule = (i: number, r: Partial<{ pattern: string; permission: Permission }>) =>
+  const setRule = (i: number, r: Partial<{ pattern: string; permission: Permission; tags: string }>) =>
     setRules((rs) => rs.map((x, j) => (j === i ? { ...x, ...r } : x)))
+  const tagError = rules.map((r) => parseTags(r.tags).error).find(Boolean)
   const create = useMutation({
     mutationFn: () =>
       api.createApiKeyRules(
         name.trim(),
-        rules.map((r) => ({ pattern: r.pattern.trim() || '*', permission: r.permission })),
+        rules.map((r) => ({ pattern: r.pattern.trim() || '*', permission: r.permission, tags: parseTags(r.tags).tags })),
       ),
     onSuccess: (r) => {
       setSecret({ name: r.key.name, value: r.secret })
       setCopied(false)
       setName('')
-      setRules([{ pattern: '', permission: 'write' }])
+      setRules([{ pattern: '', permission: 'write', tags: '' }])
       return client.invalidateQueries({ queryKey: ['apikeys'] })
     },
   })
@@ -930,37 +1003,48 @@ function NewKeyForm() {
           <Form.Label className="mb-1">What the key may do</Form.Label>
           <div className="kx-keyrules">
             {rules.map((r, i) => (
-              <div className="kx-keyrule" key={i}>
+              <div key={i}>
+                <div className="kx-keyrule">
+                  <Form.Control
+                    className="font-monospace"
+                    value={r.pattern}
+                    onChange={(e) => setRule(i, { pattern: e.target.value })}
+                    placeholder="all metrics, or plant1.line1.*"
+                    list="kx-metric-names"
+                    aria-label={`Rule ${i + 1}: metrics`}
+                  />
+                  <Select
+                    value={r.permission}
+                    onChange={(e) => setRule(i, { permission: e.target.value as Permission })}
+                    aria-label={`Rule ${i + 1}: may`}
+                    style={{ width: 150, flex: 'none' }}
+                  >
+                    {PERMISSIONS.map((p) => (
+                      <option key={p.value} value={p.value}>
+                        {p.label}
+                      </option>
+                    ))}
+                  </Select>
+                  <Button
+                    variant="link"
+                    className="kx-keyrule-del"
+                    aria-label={`Remove rule ${i + 1}`}
+                    title="Remove this rule"
+                    disabled={rules.length === 1}
+                    onClick={() => setRules((rs) => rs.filter((_, j) => j !== i))}
+                  >
+                    <IconTrash size={16} />
+                  </Button>
+                </div>
                 <Form.Control
-                  className="font-monospace"
-                  value={r.pattern}
-                  onChange={(e) => setRule(i, { pattern: e.target.value })}
-                  placeholder="all metrics, or plant1.line1.*"
-                  list="kx-metric-names"
-                  aria-label={`Rule ${i + 1}: metrics`}
+                  size="sm"
+                  className="font-monospace mt-1"
+                  value={r.tags}
+                  onChange={(e) => setRule(i, { tags: e.target.value })}
+                  placeholder="only series with (optional), e.g. site=plant1"
+                  aria-label={`Rule ${i + 1}: only series with`}
+                  isInvalid={!!parseTags(r.tags).error}
                 />
-                <Select
-                  value={r.permission}
-                  onChange={(e) => setRule(i, { permission: e.target.value as Permission })}
-                  aria-label={`Rule ${i + 1}: may`}
-                  style={{ width: 150, flex: 'none' }}
-                >
-                  {PERMISSIONS.map((p) => (
-                    <option key={p.value} value={p.value}>
-                      {p.label}
-                    </option>
-                  ))}
-                </Select>
-                <Button
-                  variant="link"
-                  className="kx-keyrule-del"
-                  aria-label={`Remove rule ${i + 1}`}
-                  title="Remove this rule"
-                  disabled={rules.length === 1}
-                  onClick={() => setRules((rs) => rs.filter((_, j) => j !== i))}
-                >
-                  <IconTrash size={16} />
-                </Button>
               </div>
             ))}
           </div>
@@ -968,15 +1052,22 @@ function NewKeyForm() {
             variant="link"
             size="sm"
             className="px-0 mt-1"
-            onClick={() => setRules((rs) => [...rs, { pattern: '', permission: 'read' }])}
+            onClick={() => setRules((rs) => [...rs, { pattern: '', permission: 'read', tags: '' }])}
           >
             + Add a rule
           </Button>
           <Form.Text as="div">
             Leave the metrics empty for every metric. Use one rule per set of metrics, such as{' '}
-            <code>plant1.*</code> write and <code>plant2.*</code> read; the key may do what any rule allows.
+            <code>plant1.*</code> write and <code>plant2.*</code> read; the key may do what any rule allows. To limit a
+            rule to some series, add tags such as <code>site=plant1</code> (several values with <code>|</code>, several
+            tags with commas).
           </Form.Text>
-          <Button type="submit" className="w-100 mt-3" disabled={create.isPending || !name.trim()}>
+          {tagError && (
+            <Alert variant="danger" className="mt-2 mb-0 py-2">
+              {tagError}
+            </Alert>
+          )}
+          <Button type="submit" className="w-100 mt-3" disabled={create.isPending || !name.trim() || !!tagError}>
             Create key
           </Button>
         </Form>
@@ -1059,6 +1150,12 @@ export function KeysPage() {
                       ) : (
                         <span className="font-monospace">{r.pattern}</span>
                       )}
+                      {r.tags && Object.keys(r.tags).length > 0 && (
+                        <span className="text-secondary">
+                          {' '}
+                          with <span className="font-monospace">{formatTags(r.tags)}</span>
+                        </span>
+                      )}
                     </div>
                   ))}
                 </td>
@@ -1094,6 +1191,11 @@ const ACTIONS: Record<string, string> = {
   'auth.setup': 'Set the admin password',
   'auth.password': 'Changed own password',
   'auth.failed': 'Bad credentials',
+  'auth.certificate': 'Signed in with a certificate',
+  'certauth.update': 'Changed certificate login',
+  'certauth.map': 'Mapped a certificate',
+  'certauth.unmap': 'Removed a certificate mapping',
+  'limits.update': 'Changed limits',
   'access.denied': 'Refused request',
   'user.create': 'Created user',
   'user.update': 'Changed user',
@@ -1130,6 +1232,8 @@ const CATEGORIES: { value: string; label: string }[] = [
   { value: 'group.', label: 'Groups' },
   { value: 'acl.', label: 'Access rules' },
   { value: 'apikey.', label: 'API keys' },
+  { value: 'certauth.', label: 'Certificate login' },
+  { value: 'limits.', label: 'Limits' },
   { value: 'metric.', label: 'Deleted metrics' },
   { value: 'datapoints.', label: 'Deleted data points' },
   { value: 'job.', label: 'Jobs' },

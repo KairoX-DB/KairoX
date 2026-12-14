@@ -5,7 +5,7 @@
 //! its members and deletes its rules, deleting a user deletes its rules.
 
 use crate::Permission;
-use crate::acl::{AclRule, Subject, check_pattern};
+use crate::acl::{AclRule, Subject, TagConditions, check_pattern, check_tags};
 use crate::security::{
     ADMIN_USER, Group, KEY_ACL, KEY_GROUP, KEY_USER, Security, User, UserRecord, hex, now_ms, random_token, sha,
 };
@@ -170,6 +170,8 @@ impl Security {
             return Err(no_user(name));
         }
         self.delete_rules_of(&Subject::User(name.to_string())).await?;
+        self.delete_cert_mappings_of(&crate::cert::CertTarget::User(name.to_string())).await?;
+        self.clear_limits(&crate::limits::LimitTarget::User(name.to_string())).await?;
         self.store.delete(&format!("{KEY_USER}{name}")).await?;
         self.write().users.remove(name);
         self.end_logins(name);
@@ -218,6 +220,7 @@ impl Security {
             return Err(no_group(name));
         }
         self.delete_rules_of(&Subject::Group(name.to_string())).await?;
+        self.clear_limits(&crate::limits::LimitTarget::Group(name.to_string())).await?;
         let members: Vec<UserRecord> =
             self.read().users.values().filter(|u| u.user.groups.iter().any(|g| g == name)).cloned().collect();
         for mut m in members {
@@ -234,8 +237,21 @@ impl Security {
     }
 
     pub async fn create_rule(&self, subject: Subject, pattern: &str, permission: Permission) -> R<AclRule> {
+        self.create_rule_with_tags(subject, pattern, permission, TagConditions::new()).await
+    }
+
+    /// A rule limited to the series with these tag values (empty: every
+    /// series of the matching metrics).
+    pub async fn create_rule_with_tags(
+        &self,
+        subject: Subject,
+        pattern: &str,
+        permission: Permission,
+        tags: TagConditions,
+    ) -> R<AclRule> {
         let pattern = pattern.trim();
         check_pattern(pattern).map_err(ManageError::Invalid)?;
+        let tags = check_tags(&tags).map_err(ManageError::Invalid)?;
         {
             let c = self.read();
             let exists = match &subject {
@@ -245,12 +261,15 @@ impl Security {
             if !exists {
                 return Err(ManageError::Invalid(format!("no such {subject}")));
             }
-            if c.rules.iter().any(|r| r.subject == subject && r.pattern == pattern && r.permission == permission) {
+            if c.rules
+                .iter()
+                .any(|r| r.subject == subject && r.pattern == pattern && r.permission == permission && r.tags == tags)
+            {
                 return Err(ManageError::Invalid("the same rule already exists".into()));
             }
         }
         let id = hex(&sha(random_token(16).as_bytes())[..6]);
-        let rule = AclRule { id, subject, pattern: pattern.to_string(), permission, created: now_ms() };
+        let rule = AclRule { id, subject, pattern: pattern.to_string(), permission, tags, created: now_ms() };
         self.store.put(&format!("{KEY_ACL}{}", rule.id), &json(&rule)?).await?;
         self.write().rules.push(rule.clone());
         Ok(rule)
@@ -337,9 +356,9 @@ mod tests {
         assert!(s.check_metrics(&bob, ["plant2.temp"], Permission::Read).is_err());
         let names = vec!["plant1.temp".to_string(), "plant2.temp".to_string()];
         assert_eq!(s.readable(&bob, names), vec!["plant1.temp".to_string()]);
-        let (r, w, why) = s.explain(&bob, "plant1.temp");
-        assert!(r && !w, "{why}");
-        assert!(why.contains("group operators"), "{why}");
+        let e = s.explain(&bob, "plant1.temp", None);
+        assert!(e.read && !e.write, "{}", e.reason);
+        assert!(e.reason.contains("group operators"), "{}", e.reason);
 
         // Leaving the group removes the grant; deleting the group too.
         s.update_user("bob", UserUpdate { groups: Some(vec![]), ..Default::default() }).await.unwrap();
@@ -414,5 +433,80 @@ mod tests {
         let joe = s2.authenticate(Some(&basic("joe", PW)), None).await.unwrap();
         assert!(s2.unrestricted(&joe, Permission::Read), "a '*' rule covers every metric");
         assert!(!s2.unrestricted(&joe, Permission::Write));
+    }
+
+    fn tags(kv: &[(&str, &[&str])]) -> TagConditions {
+        kv.iter().map(|(k, v)| (k.to_string(), v.iter().map(|x| x.to_string()).collect())).collect()
+    }
+
+    fn series(kv: &[(&str, &str)]) -> kairox_core::Tags {
+        kv.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
+    }
+
+    #[tokio::test]
+    async fn rules_with_tag_conditions() {
+        use crate::SeriesScope;
+        let s = sec(AccessMode::Authenticated).await;
+        s.create_group("plant1", "").await.unwrap();
+        s.create_user(new_user("op", &["plant1"])).await.unwrap();
+        let op = Principal::User { name: "op".into(), admin: false };
+        assert!(
+            s.create_rule_with_tags(Subject::Group("plant1".into()), "*", Permission::Read, tags(&[("site", &[])]))
+                .await
+                .is_err(),
+            "a tag needs a value"
+        );
+        s.create_rule_with_tags(
+            Subject::Group("plant1".into()),
+            "*",
+            Permission::ReadWrite,
+            tags(&[("site", &["plant1", " plant1b "]), ("area", &["north"])]),
+        )
+        .await
+        .unwrap();
+        assert_eq!(s.list_rules()[0].tags["site"], vec!["plant1".to_string(), "plant1b".to_string()], "trimmed");
+        assert!(!s.unrestricted(&op, Permission::Read), "a '*' rule with tags is not unrestricted");
+        assert!(s.has_tag_conditions(&op));
+        // Metric level: some series may be read.
+        assert!(s.check_metrics(&op, ["temp"], Permission::Read).is_ok());
+        let scope = s.series_scope(&op, "temp", Permission::Read);
+        assert!(scope.allows(&series(&[("site", "plant1"), ("area", "north"), ("line", "3")])));
+        assert!(!scope.allows(&series(&[("site", "plant1")])), "area is required too");
+        assert!(!scope.allows(&series(&[("site", "plant2"), ("area", "north")])));
+        // Writes are checked series by series.
+        let ok = series(&[("site", "plant1b"), ("area", "north")]);
+        let bad = series(&[("site", "plant2"), ("area", "north")]);
+        assert!(s.check_series(&op, [("temp", &ok)], Permission::Write).is_ok());
+        let e = s.check_series(&op, [("temp", &ok), ("temp", &bad)], Permission::Write).unwrap_err();
+        assert!(matches!(&e, AuthError::Forbidden(m) if m.contains("site=plant2")), "{e:?}");
+        // A rule without tags for one metric widens it to every series.
+        s.create_rule(Subject::User("op".into()), "temp", Permission::Read).await.unwrap();
+        assert_eq!(s.series_scope(&op, "temp", Permission::Read), SeriesScope::All);
+        assert!(matches!(s.series_scope(&op, "temp", Permission::Write), SeriesScope::Only(_)));
+        // The check tool explains a metric and one series.
+        let e = s.explain(&op, "speed", None);
+        assert!(e.read && e.write && e.read_tags.is_some(), "{e:?}");
+        assert!(e.reason.contains("only series with area=north, site=plant1|plant1b"), "{}", e.reason);
+        let e = s.explain(&op, "speed", Some(&bad));
+        assert!(!e.read && !e.write, "{e:?}");
+        let e = s.explain(&op, "speed", Some(&ok));
+        assert!(e.read && e.write, "{e:?}");
+    }
+
+    #[tokio::test]
+    async fn key_rules_with_tag_conditions() {
+        let s = sec(AccessMode::Authenticated).await;
+        let mut rule = crate::KeyRule::new("plant.*", Permission::Write);
+        rule.tags = tags(&[("site", &["plant1"])]);
+        let (_, secret) = s.create_key_with_rules("collector", vec![rule]).await.unwrap();
+        let p = s.authenticate(Some(&format!("Bearer {secret}")), None).await.unwrap();
+        assert!(!s.unrestricted(&p, Permission::Write));
+        let p1 = series(&[("site", "plant1")]);
+        let p2 = series(&[("site", "plant2")]);
+        assert!(s.check_series(&p, [("plant.temp", &p1)], Permission::Write).is_ok());
+        assert!(s.check_series(&p, [("plant.temp", &p2)], Permission::Write).is_err());
+        assert!(s.check_series(&p, [("other", &p1)], Permission::Write).is_err());
+        let e = s.explain(&p, "plant.temp", Some(&p1));
+        assert!(e.write && e.reason.contains("(site=plant1)"), "{e:?}");
     }
 }

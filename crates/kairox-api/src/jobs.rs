@@ -117,6 +117,68 @@ fn export_allowed(st: &JobsState, p: &Principal, metrics: &[String]) -> Result<(
     })
 }
 
+/// Rules with tag conditions: an export must stay inside the series the
+/// caller may read. With one condition set for every metric the export's
+/// tag filter is narrowed to it; otherwise the export must already ask for
+/// series inside one of them.
+fn export_tags(st: &JobsState, p: &Principal, spec: &mut kairox_jobs::export::ExportSpec) -> Result<(), Response> {
+    use kairox_auth::SeriesScope;
+    if !st.security.has_tag_conditions(p) {
+        return Ok(());
+    }
+    let asked = kairox_storage::TagFilter { tags: spec.tags.clone() };
+    let mut narrowed: Option<kairox_storage::TagFilter> = None;
+    for m in &spec.metrics {
+        let m = m.trim();
+        let fs = match st.security.series_scope(p, m, Permission::Read) {
+            SeriesScope::All => continue,
+            SeriesScope::Nothing => {
+                return Err(err(StatusCode::FORBIDDEN, format!("no permission to read metric '{m}'")));
+            }
+            SeriesScope::Only(fs) => fs,
+        };
+        if fs.iter().any(|f| asked.within(f)) {
+            continue;
+        }
+        let one = match fs.as_slice() {
+            [f] => asked.intersect(f),
+            _ => None,
+        };
+        match (one, &narrowed) {
+            (Some(n), None) => narrowed = Some(n),
+            (Some(n), Some(prev)) if *prev == n => {}
+            _ => {
+                let allowed: Vec<String> = fs.iter().map(|f| kairox_auth::acl::tags_text(&f.tags)).collect();
+                return Err(err(
+                    StatusCode::FORBIDDEN,
+                    format!(
+                        "'{m}': you may read only series with {}; set the export's tags to one of these",
+                        allowed.join(" or ")
+                    ),
+                ));
+            }
+        }
+    }
+    if let Some(n) = narrowed {
+        // Every metric the export reads must allow the narrowed filter.
+        for m in &spec.metrics {
+            let inside = match st.security.series_scope(p, m.trim(), Permission::Read) {
+                SeriesScope::All => true,
+                SeriesScope::Nothing => false,
+                SeriesScope::Only(fs) => fs.iter().any(|f| n.within(f)),
+            };
+            if !inside {
+                return Err(err(
+                    StatusCode::FORBIDDEN,
+                    format!("'{}': your rules differ by metric; export these metrics separately", m.trim()),
+                ));
+            }
+        }
+        spec.tags = n.tags;
+    }
+    Ok(())
+}
+
 /// The job, if `p` may see it (404 otherwise, so ids do not leak).
 fn visible(st: &JobsState, p: &Principal, id: &str) -> Result<Job, Response> {
     st.jobs
@@ -158,8 +220,9 @@ async fn submit(State(st): State<JobsState>, req: Request) -> Response {
     if let Err(r) = allowed(&st, &p, need) {
         return r;
     }
-    if let JobSpec::Export(e) = &spec
-        && let Err(r) = export_allowed(&st, &p, &e.metrics)
+    let mut spec = spec;
+    if let JobSpec::Export(e) = &mut spec
+        && let Err(r) = export_allowed(&st, &p, &e.metrics).and_then(|()| export_tags(&st, &p, e))
     {
         return r;
     }

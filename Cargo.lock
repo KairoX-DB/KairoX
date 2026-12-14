@@ -1616,6 +1616,7 @@ name = "kairox-api"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "axum-server",
  "base64 0.22.1",
  "futures",
  "jiff",
@@ -1649,6 +1650,8 @@ dependencies = [
  "async-trait",
  "base64 0.22.1",
  "kairox-core",
+ "kairox-storage",
+ "rcgen",
  "serde",
  "serde_json",
  "sha2",
@@ -1656,6 +1659,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "tracing",
+ "x509-parser",
 ]
 
 [[package]]
@@ -1809,11 +1813,15 @@ dependencies = [
  "kairox-core",
  "kairox-storage",
  "kairox-wal",
+ "rcgen",
  "rskafka",
+ "rustls",
+ "rustls-native-certs",
  "serde",
  "serde_json",
  "tempfile",
  "tokio",
+ "toml",
  "tracing",
  "twox-hash",
 ]
@@ -1871,6 +1879,7 @@ name = "kairox-storage"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "futures",
  "kairox-core",
  "kairox-wal",
  "serde",
@@ -2992,9 +3001,11 @@ dependencies = [
  "parking_lot",
  "rand 0.8.8",
  "rsasl",
+ "rustls",
  "snap",
  "thiserror 1.0.69",
  "tokio",
+ "tokio-rustls",
  "tracing",
 ]
 
@@ -3044,6 +3055,7 @@ dependencies = [
  "aws-lc-rs",
  "log",
  "once_cell",
+ "ring",
  "rustls-pki-types",
  "rustls-webpki",
  "subtle",

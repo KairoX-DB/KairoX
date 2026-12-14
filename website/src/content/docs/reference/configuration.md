@@ -128,6 +128,27 @@ Optional Kafka / Redpanda tier, off by default. See
 | `fetch_max_wait_ms` | `500` | How long a fetch waits for new records |
 | `request_timeout_ms` | `10000` | A write the brokers do not acknowledge in time gets 503 |
 
+### `[kafka.tls]`
+
+| Key | Default | Meaning |
+|---|---|---|
+| `enabled` | `false` | Encrypt the connection to the brokers (SSL or SASL_SSL listeners) |
+| `ca_file` | unset | CA that signed the brokers' certificates (PEM); unset uses the system's trusted CAs |
+| `cert_file` | unset | Client certificate (PEM), for brokers that require one (mutual TLS) |
+| `key_file` | unset | Its private key (PEM) |
+
+### `[kafka.sasl]`
+
+| Key | Default | Meaning |
+|---|---|---|
+| `mechanism` | `"none"` | `none`, `plain`, `scram-sha-256` or `scram-sha-512` |
+| `username` | unset | Kafka user to sign in as |
+| `password` | unset | Its password; better from `KAIROX_KAFKA_SASL_PASSWORD` |
+
+PLAIN sends the password as is: use it only with TLS on (KairoX logs a
+warning otherwise). **Settings → Kafka tier → Test connection** connects
+with the values on the page and reports what failed.
+
 ## Production example
 
 ```toml

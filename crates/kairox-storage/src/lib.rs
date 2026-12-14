@@ -17,6 +17,7 @@
 pub mod buffered;
 pub mod conformance;
 pub mod memory;
+pub mod scope;
 
 use async_trait::async_trait;
 use kairox_core::{Point, Result, Tags, Timestamp, WriteBatch};

@@ -63,6 +63,7 @@ object_store = { version = "0.14.2", features = ["aws", "azure", "gcp"] }
 jiff = { version = "1.1.1", default-features = false, features = ["std", "tzdb-bundle-always"] }
 roaring = "0.12"
 rustls = "0.23.48"
+rustls-native-certs = "0.8.5"
 scylla = { version = "1.10.0", features = ["rustls-023"] }
 tokio-rustls = "0.26.6"
 zstd = "0.14.5"
@@ -89,6 +90,8 @@ tower-http = { version = "0.7.1", features = ["decompression-gzip", "fs", "set-h
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 url = "2.5"
+# Client-certificate login: subject, alternative names and fingerprint.
+x509-parser = { version = "0.18.1", default-features = false }
 
 # Test and bench only
 http-body-util = "0.1.5"

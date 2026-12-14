@@ -21,6 +21,12 @@ confidence interval.
 
 Authentication costs about 2% on a 1,000-point write.
 
+A key under an ingest rate limit (`rest_write_1k_points/authenticated_bearer_rate_limited`,
+ADR 0020) costs the same as a plain Bearer key, within noise: on a shared
+4-CPU dev VM (2026-12-14) the Bearer rows measured 205 to 211 µs before the
+limits were added and 205 to 211 µs after, the rate-limited key 208 µs.
+With no limit set at all the check is one atomic load.
+
 ## Write-ahead log (append + fsync, group commit)
 
 | Writers × 1,000-point batches | Points/s |

@@ -90,6 +90,15 @@ export type NewRule = Schemas['NewRule']
 export type CheckSubject = Schemas['CheckSubject']
 export type AccessCheckResult = Schemas['AccessCheckResult']
 export type AuditEvent = Schemas['AuditEvent']
+export type CertMode = Schemas['CertMode']
+export type CertField = Schemas['CertField']
+export type CertAuthView = Schemas['CertAuthView']
+export type CertMapping = Schemas['CertMapping']
+export type NewCertMapping = Schemas['NewCertMapping']
+export type CertInspectResult = Schemas['CertInspectResult']
+export type LimitValues = Schemas['LimitValues']
+export type LimitRecord = Schemas['LimitRecord']
+export type LimitTargetKind = Schemas['LimitTargetKind']
 export type AuditOutcome = Schemas['AuditOutcome']
 export interface AuditFilter {
   from?: number
@@ -250,13 +259,27 @@ export const api = {
   rules: () => request<{ rules: AclRule[] }>('/api/v1/acl').then((r) => r.rules),
   createRule: (r: NewRule) => request<AclRule>('/api/v1/acl', post(r)),
   deleteRule: (id: string) => request<void>(`/api/v1/acl/${encodeURIComponent(id)}`, { method: 'DELETE' }),
-  checkAccess: (subject: CheckSubject, metric: string) =>
-    request<AccessCheckResult>('/api/v1/acl/check', post({ subject, metric })),
+  /** `tags`: one series of the metric; leave out to check the metric. */
+  checkAccess: (subject: CheckSubject, metric: string, tags?: Record<string, string>) =>
+    request<AccessCheckResult>('/api/v1/acl/check', post({ subject, metric, tags })),
   audit: (f: AuditFilter) => {
     const q = new URLSearchParams()
     for (const [k, v] of Object.entries(f)) if (v !== undefined && v !== '') q.set(k, String(v))
     return request<{ events: AuditEvent[] }>(`/api/v1/audit?${q}`).then((r) => r.events)
   },
+  certAuth: () => request<CertAuthView>('/api/v1/certauth'),
+  updateCertAuth: (u: { mode?: CertMode; ca_pem?: string }) =>
+    request<CertAuthView>('/api/v1/certauth', { method: 'PUT', body: JSON.stringify(u) }),
+  createCertMapping: (m: NewCertMapping) => request<CertMapping>('/api/v1/certauth/mappings', post(m)),
+  deleteCertMapping: (id: string) =>
+    request<void>(`/api/v1/certauth/mappings/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  limits: () => request<{ limits: LimitRecord[] }>('/api/v1/limits').then((r) => r.limits),
+  setLimits: (kind: LimitTargetKind, name: string, v: LimitValues) =>
+    request<LimitRecord | undefined>(`/api/v1/limits/${kind}/${encodeURIComponent(name)}`, {
+      method: 'PUT',
+      body: JSON.stringify(v),
+    }),
+  inspectCertificate: (pem: string) => request<CertInspectResult>('/api/v1/certauth/inspect', post({ pem })),
   revokeApiKey: (id: string) => request<void>(`/api/v1/apikeys/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 
   jobs: () => request<{ jobs: Job[] }>('/api/v1/jobs').then((r) => r.jobs),
