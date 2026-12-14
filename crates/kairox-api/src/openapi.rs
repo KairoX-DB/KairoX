@@ -31,6 +31,7 @@ use utoipa::{OpenApi, ToSchema};
         delete_annotation, list_users, create_user, get_user, update_user, delete_user, list_groups,
         create_group, update_group, delete_group, list_rules, create_rule, delete_rule, check_access, audit_log,
         get_certauth, update_certauth, create_cert_mapping, delete_cert_mapping, inspect_certificate,
+        list_limits, set_limits,
         get_settings, update_settings, reset_settings, settings_action, asset_levels, list_assets, create_asset,
         get_asset, update_asset, delete_asset, asset_values, compression_rules, put_compression_rule,
         delete_compression_rule, compression_stats, compression_preview
@@ -45,7 +46,7 @@ use utoipa::{OpenApi, ToSchema};
         AnnotationQuery, AnnotationList, User, NewUser, UserUpdate, UserList, Group, NewGroup, GroupUpdate, GroupList, Subject,
         AclRule, NewRule, RuleList, CheckSubject, AccessCheck, AccessCheckResult, AuditOutcome, AuditEvent, AuditList,
         CertMode, CertField, CertTarget, CertInfo, CertMapping, NewCertMapping, CertAuthView, CertAuthUpdate,
-        CertInspect, CertInspectResult,
+        CertInspect, CertInspectResult, LimitTargetKind, LimitTarget, LimitValues, LimitRecord, LimitList,
         SettingSection, SettingAction, SettingChoice, SettingType, SettingSource, SettingEntry, SettingsView, SettingsChange, SettingsReset,
         SettingsErrors, crate::cluster::ClusterView, crate::cluster::StorageView, crate::cluster::Advice, kairox_storage::StorageTopology, kairox_storage::StorageNode, kairox_storage::KeyspaceReplication, crate::cluster::ClusterCounters, kairox_cluster::Member,
         kairox_cluster::NodeStats, kairox_cluster::NodeRole,
@@ -667,6 +668,51 @@ pub struct CertInspectResult {
 
 #[derive(Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
+pub enum LimitTargetKind {
+    User,
+    Group,
+    ApiKey,
+}
+
+/// `{"kind": "user", "name": "op"}`, `{"kind": "group", ...}` or
+/// `{"kind": "api_key", "name": "<key id>"}`.
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct LimitTarget {
+    pub kind: LimitTargetKind,
+    pub name: String,
+}
+
+/// Caps on one caller, per node. Null or missing: unlimited.
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct LimitValues {
+    /// Queries (query, tags query, delete) running at once; one more gets 429.
+    pub max_concurrent_queries: Option<u32>,
+    /// Points one query may read; past it the query stops with 413.
+    pub max_points_per_query: Option<u64>,
+    /// Seconds one query may run; past it the query stops with 504.
+    pub max_query_seconds: Option<u32>,
+    /// Points written per second; past it writes get 429 with Retry-After.
+    pub ingest_points_per_second: Option<u64>,
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct LimitRecord {
+    pub target: LimitTarget,
+    pub max_concurrent_queries: Option<u32>,
+    pub max_points_per_query: Option<u64>,
+    pub max_query_seconds: Option<u32>,
+    pub ingest_points_per_second: Option<u64>,
+    /// Milliseconds since the epoch.
+    pub updated: i64,
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct LimitList {
+    pub limits: Vec<LimitRecord>,
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
 pub enum AuditOutcome {
     Ok,
     /// Refused: bad credentials or not allowed.
@@ -1026,6 +1072,7 @@ pub struct RestoreReport {
     responses(
         (status = 204, description = "Written to the write-ahead log"),
         (status = 400, description = "Invalid body", body = Errors),
+        (status = 429, description = "Over the caller's ingest rate limit; retry after Retry-After seconds", body = Errors),
         (status = 503, description = "WAL full or storage down: retry", body = Errors)
     ),
     security((), ("bearer" = []), ("basic" = [])))]
@@ -1037,6 +1084,9 @@ fn write() {}
         (status = 200, body = QueryResponse),
         (status = 400, description = "Invalid query", body = Errors),
         (status = 409, description = "Cancelled with DELETE /api/v1/queries/{id}", body = Errors),
+        (status = 413, description = "Reads more points than the caller's limit", body = Errors),
+        (status = 429, description = "The caller already runs as many queries as its limit allows", body = Errors),
+        (status = 504, description = "Ran longer than the caller's query time limit", body = Errors),
         (status = 503, description = "Every query slot is busy, or storage is down: retry", body = Errors)
     ),
     security((), ("bearer" = []), ("basic" = [])))]
@@ -1409,6 +1459,21 @@ fn delete_rule() {}
 #[utoipa::path(post, path = "/api/v1/acl/check", tag = "security", request_body = AccessCheck,
     responses((status = 200, body = AccessCheckResult), (status = 404, body = Errors)), security(("basic" = [])))]
 fn check_access() {}
+
+/// Per-user, per-group and per-API-key limits. A user's limit is its own
+/// value, else the most generous of its groups' values; the built-in admin
+/// is never limited.
+#[utoipa::path(get, path = "/api/v1/limits", tag = "security", responses((status = 200, body = LimitList)),
+    security(("basic" = [])))]
+fn list_limits() {}
+
+/// Set the limits of a user, group (`kind` `group`) or API key (`api_key`,
+/// by id). All values null removes them (204).
+#[utoipa::path(put, path = "/api/v1/limits/{kind}/{name}", tag = "security", request_body = LimitValues,
+    params(("kind" = String, Path, description = "user, group or api_key"), ("name" = String, Path)),
+    responses((status = 200, body = LimitRecord), (status = 204), (status = 400, body = Errors), (status = 404, body = Errors)),
+    security(("basic" = [])))]
+fn set_limits() {}
 
 /// Client-certificate login: mode, trusted CA, mappings.
 #[utoipa::path(get, path = "/api/v1/certauth", tag = "security", responses((status = 200, body = CertAuthView)),

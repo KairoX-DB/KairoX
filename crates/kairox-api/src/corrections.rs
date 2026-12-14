@@ -38,6 +38,9 @@ pub async fn correct(State(api): State<Ctx>, caller: Caller, access: AccessExt, 
     if let Err(r) = auth::check_series(&access, batches.iter().map(|b| (b.name.as_str(), &b.tags)), Permission::Write) {
         return r;
     }
+    if let Err(r) = api.check_ingest_rate(&access, &batches) {
+        return r;
+    }
     let by = caller.map(|axum::Extension(p)| crate::jobs::owner(&p)).unwrap_or_else(|| "anonymous".into());
     let who = Author { by: &by, reason, at: now_ms() };
     let mut corrected = 0;

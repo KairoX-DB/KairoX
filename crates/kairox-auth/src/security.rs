@@ -213,6 +213,8 @@ pub(crate) struct Cache {
     /// Client-certificate login: CA and mode, and the mappings.
     pub cert: crate::cert::CertAuth,
     pub cert_maps: Vec<crate::cert::CertMapping>,
+    /// Per-user, group and key limits.
+    pub limits: BTreeMap<crate::limits::LimitTarget, crate::limits::LimitRecord>,
     /// Records were read from the store at least once.
     pub loaded: bool,
 }
@@ -274,6 +276,8 @@ pub struct Security {
     argon_slots: tokio::sync::Semaphore,
     audit: Arc<dyn AuditStore>,
     pub(crate) cert_infos: crate::cert::InfoCache,
+    /// Some limit record exists ([`Security::limits_of`] fast path).
+    pub(crate) any_limits: std::sync::atomic::AtomicBool,
 }
 
 /// Concurrent Argon2 computations (19 MiB each).
@@ -334,6 +338,7 @@ impl Security {
             argon_slots: tokio::sync::Semaphore::new(ARGON_PARALLEL),
             audit: Arc::new(MemoryAuditStore::default()),
             cert_infos: Default::default(),
+            any_limits: Default::default(),
         }
     }
 
@@ -430,13 +435,14 @@ impl Security {
                 if let Some(r) = parse::<AclRule>(&k, &v) {
                     cache.rules.push(r);
                 }
-            } else {
+            } else if !crate::limits::load(&mut cache, &k, &v) {
                 crate::cert::load(&mut cache, &k, &v);
             }
         }
         cache.rules.sort_by(|a, b| (a.created, &a.id).cmp(&(b.created, &b.id)));
         cache.cert_maps.sort_by(|a, b| (a.created, &a.id).cmp(&(b.created, &b.id)));
         let admin_now_set = cache.admin_hash.is_some();
+        self.any_limits.store(!cache.limits.is_empty(), std::sync::atomic::Ordering::Relaxed);
         *self.write() = cache;
         if admin_now_set {
             // Possibly set on another node.
@@ -659,6 +665,9 @@ impl Security {
         self.write().keys.retain(|_, k| k.id != id);
         if let Err(e) = self.delete_cert_mappings_of(&crate::cert::CertTarget::ApiKey(id.to_string())).await {
             tracing::warn!(error = %e, key = id, "certificate mappings of a revoked key were not deleted");
+        }
+        if let Err(e) = self.clear_limits(&crate::limits::LimitTarget::ApiKey(id.to_string())).await {
+            tracing::warn!(error = %e, key = id, "limits of a revoked key were not deleted");
         }
         Ok(true)
     }

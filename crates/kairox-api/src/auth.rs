@@ -121,6 +121,7 @@ pub fn need_for(method: &Method, path: &str) -> Need {
             | "settings"
             | "cluster"
             | "certauth"
+            | "limits"
     ) {
         return Need::Admin;
     }
@@ -185,6 +186,7 @@ pub fn audit_action(method: &Method, path: &str) -> Option<(String, String)> {
         ["groups", ..] => named("group"),
         ["acl", ..] => named("acl"),
         ["certauth"] => Some(("certauth.update".into(), String::new())),
+        ["limits", kind, name] => Some(("limits.update".into(), format!("{kind}:{name}"))),
         ["certauth", "inspect"] => None,
         ["certauth", "mappings"] => Some(("certauth.map".into(), String::new())),
         ["certauth", "mappings", id] => Some(("certauth.unmap".into(), id.to_string())),

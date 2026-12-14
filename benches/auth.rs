@@ -1,13 +1,13 @@
 //! Cost of authentication on the REST write path: the same 1,000-point
 //! request in passwordless mode (no credentials) and in authenticated mode
 //! (Bearer API key, and Basic with the admin password, cached after the
-//! first Argon2 check).
+//! first Argon2 check), and with a key under an ingest rate limit.
 
 use axum::body::Body;
 use axum::http::Request;
 use criterion::{Criterion, Throughput, criterion_group, criterion_main};
 use kairox_api::{Api, ApiOptions, Limits, router_with};
-use kairox_auth::{AccessMode, Permission, Security};
+use kairox_auth::{AccessMode, LimitTarget, LimitValues, Permission, Security};
 use kairox_storage::memory::MemoryStore;
 use std::sync::Arc;
 use tower::ServiceExt;
@@ -26,10 +26,15 @@ fn auth(c: &mut Criterion) {
     g.throughput(Throughput::Elements(1000));
     for (name, mode) in [("passwordless", AccessMode::Passwordless), ("authenticated", AccessMode::Authenticated)] {
         let security = Arc::new(Security::in_memory(mode));
-        let (header, basic) = rt.block_on(async {
+        let (header, basic, limited) = rt.block_on(async {
             security.setup(&security.setup_token().unwrap(), PASSWORD).await.unwrap();
             let (_, key) = security.create_key("bench", Permission::Write, vec![]).await.unwrap();
-            (format!("Bearer {key}"), format!("Basic {}", b64(&format!("admin:{PASSWORD}"))))
+            // A key with an ingest rate limit (too high to refuse): the cost
+            // of the per-caller limit check (ADR 0020).
+            let (k, lkey) = security.create_key("limited", Permission::Write, vec![]).await.unwrap();
+            let rate = LimitValues { ingest_points_per_second: Some(u64::MAX >> 12), ..Default::default() };
+            security.set_limits(LimitTarget::ApiKey(k.id), rate).await.unwrap();
+            (format!("Bearer {key}"), format!("Basic {}", b64(&format!("admin:{PASSWORD}"))), format!("Bearer {lkey}"))
         });
         let app = router_with(
             Api::new(Arc::new(MemoryStore::new()), Limits::default()),
@@ -38,7 +43,11 @@ fn auth(c: &mut Criterion) {
         let variants: Vec<(&str, Option<String>)> = if mode == AccessMode::Passwordless {
             vec![("none", None)]
         } else {
-            vec![("bearer", Some(header.clone())), ("basic", Some(basic.clone()))]
+            vec![
+                ("bearer", Some(header.clone())),
+                ("basic", Some(basic.clone())),
+                ("bearer_rate_limited", Some(limited.clone())),
+            ]
         };
         for (cred, h) in variants {
             g.bench_function(format!("{name}_{cred}"), |b| {

@@ -36,6 +36,8 @@ pub enum QueryError {
     Invalid(Vec<String>),
     /// The backend failed; maps to HTTP 500 (or 503 when unavailable).
     Storage(kairox_core::Error),
+    /// The query read more than [`QueryEnv::max_points`] points.
+    TooManyPoints(u64),
 }
 
 impl From<kairox_core::Error> for QueryError {
@@ -217,6 +219,9 @@ pub async fn execute<S: Storage + ?Sized>(store: &S, req: QueryRequest, now: i64
 pub struct QueryEnv<'a> {
     /// The query cache, for queries that set `cache_time`.
     pub cache: Option<&'a cache::QueryCache>,
+    /// Most points the query may read (per-caller limit); it stops with
+    /// [`QueryError::TooManyPoints`] once its reads pass this.
+    pub max_points: Option<u64>,
 }
 
 /// Metrics of one query read at once. Each runs its own series reads side
@@ -229,6 +234,9 @@ struct Read<'a> {
     /// Cache, `range` part of the key, `cache_time` in ms.
     cache: Option<(&'a cache::QueryCache, String, i64)>,
     now: i64,
+    /// Points read so far by every metric of the query, and the limit.
+    read_points: std::sync::atomic::AtomicU64,
+    max_points: Option<u64>,
 }
 
 /// [`execute`] with node services.
@@ -246,6 +254,8 @@ pub async fn execute_with<S: Storage + ?Sized>(
             _ => None,
         },
         now,
+        read_points: Default::default(),
+        max_points: env.max_points,
     };
     // The metrics of one query are independent: read them side by side, as
     // KairosDB does, at most METRICS_AT_ONCE at a time, answers in order.
@@ -348,6 +358,12 @@ async fn run_metric<S: Storage + ?Sized>(
         }
         None => Arc::new(store.scan_with(&m.name, start, end, filter, read.opts).await?),
     };
+    if let Some(max) = read.max_points {
+        let n: u64 = data.iter().map(|sd| sd.points.len() as u64).sum();
+        if read.read_points.fetch_add(n, std::sync::atomic::Ordering::Relaxed) + n > max {
+            return Err(QueryError::TooManyPoints(max));
+        }
+    }
     for sd in data.iter() {
         let tags = &sd.tags;
         let key: Vec<Option<String>> = group_tags.iter().map(|g| tags.get(g).cloned()).collect();
@@ -473,4 +489,30 @@ fn render(
         values.reverse();
     }
     values.into_iter().map(|(t, v)| json!([t, v])).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kairox_core::{Point, Value, WriteBatch};
+    use kairox_storage::PointStore;
+    use kairox_storage::memory::MemoryStore;
+
+    #[tokio::test]
+    async fn max_points_stops_a_query() {
+        let s = MemoryStore::new();
+        for name in ["a", "b"] {
+            let points = (0..60).map(|t| Point::new(t, Value::Long(t))).collect();
+            s.write(vec![WriteBatch { name: name.into(), tags: [("h".to_string(), "x".to_string())].into(), points }])
+                .await
+                .unwrap();
+        }
+        let q = || -> QueryRequest {
+            serde_json::from_value(json!({"start_absolute": 0, "metrics": [{"name": "a"}, {"name": "b"}]})).unwrap()
+        };
+        let env = |n| QueryEnv { cache: None, max_points: Some(n) };
+        assert!(execute_with(&s, q(), 1000, env(120)).await.is_ok());
+        // Both metrics together pass the limit, though each alone does not.
+        assert!(matches!(execute_with(&s, q(), 1000, env(100)).await, Err(QueryError::TooManyPoints(100))));
+    }
 }

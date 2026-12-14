@@ -17,6 +17,8 @@
 //! | `DELETE /api/v1/acl/{id}`      |                                                         |
 //! | `POST   /api/v1/acl/check`     | `{subject: {kind: user/api_key/anonymous, name}, metric, tags?}` -> `{read, write, read_tags, write_tags, reason}` |
 //! | `GET    /api/v1/audit`         | `?from=&to=&limit=&actor=&action=&outcome=` newest first |
+//! | `GET    /api/v1/limits`        | `{limits: [{target: {kind, name}, max_concurrent_queries, ...}]}` |
+//! | `PUT    /api/v1/limits/{kind}/{name}` | kind `user`, `group` or `api_key`; `{max_concurrent_queries?, max_points_per_query?, max_query_seconds?, ingest_points_per_second?}`, null or missing = unlimited |
 
 use crate::auth::{AuthState, bad_request, internal, noted, parse};
 use axum::{
@@ -45,6 +47,8 @@ pub fn routes(st: AuthState) -> Router {
         .route("/api/v1/acl/check", post(check))
         .route("/api/v1/acl/{id}", delete(delete_rule))
         .route("/api/v1/audit", get(audit))
+        .route("/api/v1/limits", get(list_limits))
+        .route("/api/v1/limits/{kind}/{name}", axum::routing::put(set_limits))
         .with_state(st)
 }
 
@@ -298,5 +302,36 @@ async fn audit(State(st): State<AuthState>, Query(q): Query<AuditParams>) -> Res
     match st.security.audit_events(&query).await {
         Ok(events) => Json(json!({ "events": events })).into_response(),
         Err(e) => internal(e),
+    }
+}
+
+async fn list_limits(State(st): State<AuthState>) -> Response {
+    Json(json!({ "limits": st.security.list_limits() })).into_response()
+}
+
+async fn set_limits(State(st): State<AuthState>, Path((kind, name)): Path<(String, String)>, body: Bytes) -> Response {
+    use kairox_auth::{LimitTarget, LimitValues};
+    let target = match kind.as_str() {
+        "user" => LimitTarget::User(name),
+        "group" => LimitTarget::Group(name),
+        "api_key" => LimitTarget::ApiKey(name),
+        _ => return bad_request(format!("unknown kind '{kind}': use user, group or api_key")),
+    };
+    let v: LimitValues = match parse(&body) {
+        Ok(v) => v,
+        Err(r) => return r,
+    };
+    let text = |o: Option<u64>| o.map_or_else(|| "unlimited".to_string(), |n| n.to_string());
+    let detail = format!(
+        "concurrent queries {}, points per query {}, query seconds {}, ingest points/s {}",
+        text(v.max_concurrent_queries.map(u64::from)),
+        text(v.max_points_per_query),
+        text(v.max_query_seconds.map(u64::from)),
+        text(v.ingest_points_per_second)
+    );
+    match st.security.set_limits(target.clone(), v).await {
+        Ok(Some(r)) => noted(Json(r).into_response(), Some(target.label()), detail),
+        Ok(None) => noted(StatusCode::NO_CONTENT.into_response(), Some(target.label()), "limits removed"),
+        Err(e) => manage_error(e),
     }
 }

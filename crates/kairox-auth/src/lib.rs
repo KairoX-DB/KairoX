@@ -11,6 +11,7 @@ pub mod accounts;
 pub mod acl;
 pub mod audit;
 pub mod cert;
+pub mod limits;
 pub mod security;
 pub mod store;
 
@@ -19,6 +20,7 @@ use serde::{Deserialize, Serialize};
 pub use accounts::{GroupInfo, ManageError, NewUser, UserUpdate};
 pub use acl::{AclRule, KeyRule, MetricPattern, Permission, Subject, TagConditions};
 pub use audit::{AuditEvent, AuditQuery, AuditStore, FileAuditStore, MemoryAuditStore, Outcome};
+pub use limits::{LimitRecord, LimitTarget, LimitValues};
 pub use security::{ApiKey, AuthError, Explanation, Group, Need, Principal, Security, SeriesScope, User};
 pub use store::{FileStore, MemorySecretStore, SecretStore};
 

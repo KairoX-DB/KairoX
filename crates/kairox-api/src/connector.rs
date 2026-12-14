@@ -374,6 +374,11 @@ impl ConnectorService {
             reg.batches_rejected.fetch_add(1, Relaxed);
             return ack(S::Rejected, m, 0);
         }
+        // A caller over its ingest rate retries later, as when the WAL is full.
+        if self.api.check_ingest_rate_of(&self.security, principal, &batches).is_err() {
+            let rate = self.security.limits_of(principal).ingest_points_per_second.unwrap_or_default();
+            return ack(S::Retry, format!("over the ingest limit of {rate} points per second; retry shortly"), 0);
+        }
         match self.api.ingest(batches).await {
             Ok(points) => {
                 reg.points.fetch_add(points as u64, Relaxed);

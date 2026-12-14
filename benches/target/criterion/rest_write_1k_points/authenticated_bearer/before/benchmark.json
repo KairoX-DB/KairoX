@@ -1,0 +1,1 @@
+{"group_id":"rest_write_1k_points","function_id":"authenticated_bearer","value_str":null,"throughput":{"Elements":1000},"full_id":"rest_write_1k_points/authenticated_bearer","directory_name":"rest_write_1k_points/authenticated_bearer","title":"rest_write_1k_points/authenticated_bearer"}

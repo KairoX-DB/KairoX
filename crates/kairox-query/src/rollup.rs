@@ -123,6 +123,7 @@ pub async fn run<S: Storage + ?Sized>(store: &S, body: &J, since: Option<i64>, n
             Ok(n) => (n, None),
             Err(QueryError::Invalid(e)) => (0, Some(e.join("; "))),
             Err(QueryError::Storage(e)) => (0, Some(e.to_string())),
+            Err(QueryError::TooManyPoints(n)) => (0, Some(format!("read more than {n} points"))),
         };
         out.push(Outcome { metric, save_as, points, error });
     }

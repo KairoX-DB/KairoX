@@ -852,6 +852,47 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/limits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Per-user, per-group and per-API-key limits. A user's limit is its own
+         *     value, else the most generous of its groups' values; the built-in admin
+         *     is never limited.
+         */
+        get: operations["list_limits"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/limits/{kind}/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set the limits of a user, group (`kind` `group`) or API key (`api_key`,
+         *     by id). All values null removes them (204).
+         */
+        put: operations["set_limits"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/metadata/{service}": {
         parameters: {
             query?: never;
@@ -2093,6 +2134,58 @@ export interface components {
             series: {
                 [key: string]: string;
             };
+        };
+        LimitList: {
+            limits: components["schemas"]["LimitRecord"][];
+        };
+        LimitRecord: {
+            target: components["schemas"]["LimitTarget"];
+            /** Format: int32 */
+            max_concurrent_queries?: number | null;
+            /** Format: int64 */
+            max_points_per_query?: number | null;
+            /** Format: int32 */
+            max_query_seconds?: number | null;
+            /** Format: int64 */
+            ingest_points_per_second?: number | null;
+            /**
+             * Format: int64
+             * @description Milliseconds since the epoch.
+             */
+            updated: number;
+        };
+        /**
+         * @description `{"kind": "user", "name": "op"}`, `{"kind": "group", ...}` or
+         *     `{"kind": "api_key", "name": "<key id>"}`.
+         */
+        LimitTarget: {
+            kind: components["schemas"]["LimitTargetKind"];
+            name: string;
+        };
+        /** @enum {string} */
+        LimitTargetKind: "user" | "group" | "api_key";
+        /** @description Caps on one caller, per node. Null or missing: unlimited. */
+        LimitValues: {
+            /**
+             * Format: int32
+             * @description Queries (query, tags query, delete) running at once; one more gets 429.
+             */
+            max_concurrent_queries?: number | null;
+            /**
+             * Format: int64
+             * @description Points one query may read; past it the query stops with 413.
+             */
+            max_points_per_query?: number | null;
+            /**
+             * Format: int32
+             * @description Seconds one query may run; past it the query stops with 504.
+             */
+            max_query_seconds?: number | null;
+            /**
+             * Format: int64
+             * @description Points written per second; past it writes get 429 with Retry-After.
+             */
+            ingest_points_per_second?: number | null;
         };
         Login: {
             username: string;
@@ -3955,6 +4048,15 @@ export interface operations {
                     "application/json": components["schemas"]["Errors"];
                 };
             };
+            /** @description Over the caller's ingest rate limit; retry after Retry-After seconds */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Errors"];
+                };
+            };
             /** @description WAL full or storage down: retry */
             503: {
                 headers: {
@@ -4105,8 +4207,35 @@ export interface operations {
                     "application/json": components["schemas"]["Errors"];
                 };
             };
+            /** @description Reads more points than the caller's limit */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Errors"];
+                };
+            };
+            /** @description The caller already runs as many queries as its limit allows */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Errors"];
+                };
+            };
             /** @description Every query slot is busy, or storage is down: retry */
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Errors"];
+                };
+            };
+            /** @description Ran longer than the caller's query time limit */
+            504: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -4595,6 +4724,74 @@ export interface operations {
                 };
                 content: {
                     "application/octet-stream": number[];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Errors"];
+                };
+            };
+        };
+    };
+    list_limits: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LimitList"];
+                };
+            };
+        };
+    };
+    set_limits: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description user, group or api_key */
+                kind: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LimitValues"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LimitRecord"];
+                };
+            };
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Errors"];
                 };
             };
             404: {

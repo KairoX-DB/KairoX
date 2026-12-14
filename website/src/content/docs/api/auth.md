@@ -81,3 +81,26 @@ curl --cert line1.pem --key line1.key https://kairox:8443/api/v1/auth/status
 
 API: `GET/PUT /api/v1/certauth`, `POST /api/v1/certauth/mappings`,
 `DELETE /api/v1/certauth/mappings/{id}`, `POST /api/v1/certauth/inspect`.
+
+## Limits
+
+Under **Security → Limits** an administrator can cap what one user, group
+or API key asks of the server. Nothing is limited until a value is set.
+
+| Limit | When it is passed |
+|---|---|
+| Queries at once | `429 Too Many Requests` with `Retry-After: 1` |
+| Points per query | the query stops: `413` with a message naming the limit |
+| Query time (seconds) | the query stops: `504` with a message naming the limit |
+| Ingest rate (points per second) | `429` with `Retry-After` (seconds until the rate allows more); connectors are told to retry |
+
+A user's own value wins; otherwise the most generous value among its groups
+applies. The built-in `admin` is never limited. Each server enforces the
+limits on its own traffic. Every refusal counts in
+`kairox_limit_hits_total{limit, principal}` on `/metrics`, and every change
+is in the audit log (`limits.update`).
+
+```sh
+curl -u admin:"$ADMIN_PASSWORD" -X PUT localhost:8080/api/v1/limits/api_key/<key id> \
+  -H 'Content-Type: application/json' -d '{"ingest_points_per_second": 50000}'
+```

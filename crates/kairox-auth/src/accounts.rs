@@ -171,6 +171,7 @@ impl Security {
         }
         self.delete_rules_of(&Subject::User(name.to_string())).await?;
         self.delete_cert_mappings_of(&crate::cert::CertTarget::User(name.to_string())).await?;
+        self.clear_limits(&crate::limits::LimitTarget::User(name.to_string())).await?;
         self.store.delete(&format!("{KEY_USER}{name}")).await?;
         self.write().users.remove(name);
         self.end_logins(name);
@@ -219,6 +220,7 @@ impl Security {
             return Err(no_group(name));
         }
         self.delete_rules_of(&Subject::Group(name.to_string())).await?;
+        self.clear_limits(&crate::limits::LimitTarget::Group(name.to_string())).await?;
         let members: Vec<UserRecord> =
             self.read().users.values().filter(|u| u.user.groups.iter().any(|g| g == name)).cloned().collect();
         for mut m in members {

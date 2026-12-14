@@ -96,6 +96,9 @@ export type CertAuthView = Schemas['CertAuthView']
 export type CertMapping = Schemas['CertMapping']
 export type NewCertMapping = Schemas['NewCertMapping']
 export type CertInspectResult = Schemas['CertInspectResult']
+export type LimitValues = Schemas['LimitValues']
+export type LimitRecord = Schemas['LimitRecord']
+export type LimitTargetKind = Schemas['LimitTargetKind']
 export type AuditOutcome = Schemas['AuditOutcome']
 export interface AuditFilter {
   from?: number
@@ -270,6 +273,12 @@ export const api = {
   createCertMapping: (m: NewCertMapping) => request<CertMapping>('/api/v1/certauth/mappings', post(m)),
   deleteCertMapping: (id: string) =>
     request<void>(`/api/v1/certauth/mappings/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  limits: () => request<{ limits: LimitRecord[] }>('/api/v1/limits').then((r) => r.limits),
+  setLimits: (kind: LimitTargetKind, name: string, v: LimitValues) =>
+    request<LimitRecord | undefined>(`/api/v1/limits/${kind}/${encodeURIComponent(name)}`, {
+      method: 'PUT',
+      body: JSON.stringify(v),
+    }),
   inspectCertificate: (pem: string) => request<CertInspectResult>('/api/v1/certauth/inspect', post({ pem })),
   revokeApiKey: (id: string) => request<void>(`/api/v1/apikeys/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 

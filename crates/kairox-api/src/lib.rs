@@ -41,6 +41,7 @@ pub mod features;
 pub mod jobs;
 pub mod metrics;
 pub mod openapi;
+pub mod quota;
 pub mod rollups;
 pub mod running;
 pub mod settings;
@@ -144,6 +145,8 @@ pub struct Api {
     compression_rules: tokio::sync::Mutex<Vec<kairox_ingest::compression::Rule>>,
     /// Asset changes on this node, one at a time.
     asset_lock: tokio::sync::Mutex<()>,
+    /// Per-user, group and key limits in force on this node.
+    quotas: quota::Quotas,
 }
 
 impl Api {
@@ -171,6 +174,7 @@ impl Api {
             compression_hold_ms: AtomicU64::new(limits.compression_hold.as_millis() as u64),
             compression_rules: Default::default(),
             asset_lock: Default::default(),
+            quotas: Default::default(),
         })
     }
 
@@ -277,7 +281,7 @@ impl Api {
     }
 
     fn env(&self) -> kairox_query::QueryEnv<'_> {
-        kairox_query::QueryEnv { cache: Some(&self.cache) }
+        kairox_query::QueryEnv { cache: Some(&self.cache), max_points: None }
     }
 }
 
@@ -430,6 +434,12 @@ fn query_error(e: QueryError) -> Response {
     match e {
         QueryError::Invalid(e) => errors(StatusCode::BAD_REQUEST, e),
         QueryError::Storage(e) => storage_error(e),
+        QueryError::TooManyPoints(n) => errors(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            vec![format!(
+                "the query reads more than {n} points, the most allowed for this caller; narrow the time range or the tags (limit set under Security, Limits)"
+            )],
+        ),
     }
 }
 
@@ -460,6 +470,9 @@ async fn write(State(api): State<Ctx>, access: AccessExt, body: Bytes) -> Respon
     // written); rules with tag conditions allow only some series.
     if let Err(r) = auth::check_series(&access, batches.iter().map(|b| (b.name.as_str(), &b.tags)), Permission::Write) {
         m.write_rejected.fetch_add(1, Relaxed);
+        return r;
+    }
+    if let Err(r) = api.check_ingest_rate(&access, &batches) {
         return r;
     }
     match api.ingest(batches).await {
@@ -516,20 +529,54 @@ async fn query_slot(api: &Api) -> Result<tokio::sync::SemaphorePermit<'_>, Respo
 /// Who sent a request, for the running query list.
 type Caller = Option<axum::Extension<kairox_auth::Principal>>;
 
-/// What a query is, for the running query list.
+/// What a query is, for the running query list, and the caller's limits.
 struct QueryInfo {
     kind: &'static str,
     metrics: Vec<String>,
     principal: String,
+    limits: kairox_auth::LimitValues,
 }
 
 impl QueryInfo {
-    fn new(kind: &'static str, req: &kairox_query::QueryRequest, caller: Caller) -> Self {
+    fn new(kind: &'static str, req: &kairox_query::QueryRequest, caller: Caller, access: &AccessExt) -> Self {
         QueryInfo {
             kind,
             metrics: req.metrics.iter().map(|m| m.name.clone()).collect(),
             principal: caller.map_or_else(|| "anonymous".into(), |p| p.0.label()),
+            limits: limits_of(access),
         }
+    }
+}
+
+/// The caller's per-user, group or key limits ([`quota`]).
+fn limits_of(access: &AccessExt) -> kairox_auth::LimitValues {
+    access.as_ref().map(|a| a.security.limits_of(&a.principal)).unwrap_or_default()
+}
+
+impl Api {
+    /// 429 when the caller's ingest rate is used up ([`quota`]).
+    pub(crate) fn check_ingest_rate(
+        &self,
+        access: &AccessExt,
+        batches: &[kairox_core::WriteBatch],
+    ) -> Result<(), Response> {
+        let Some(a) = access else { return Ok(()) };
+        self.check_ingest_rate_of(&a.security, &a.principal, batches)
+    }
+
+    /// [`Api::check_ingest_rate`] for a known caller.
+    pub(crate) fn check_ingest_rate_of(
+        &self,
+        security: &kairox_auth::Security,
+        principal: &kairox_auth::Principal,
+        batches: &[kairox_core::WriteBatch],
+    ) -> Result<(), Response> {
+        let limits = security.limits_of(principal);
+        if limits.ingest_points_per_second.is_none() {
+            return Ok(());
+        }
+        let points = batches.iter().map(|b| b.points.len()).sum();
+        self.quotas.ingest(&principal.label(), &limits, points)
     }
 }
 
@@ -553,7 +600,16 @@ async fn run_query<T>(
     info: QueryInfo,
     f: impl Future<Output = Result<T, QueryError>>,
 ) -> Result<T, Response> {
+    let _mine = api.quotas.start_query(&info.principal, &info.limits)?;
     let _slot = query_slot(api).await?;
+    let who = info.principal.clone();
+    let max_time = info.limits.max_query_seconds;
+    let f = async {
+        match max_time {
+            None => Some(f.await),
+            Some(s) => tokio::time::timeout(Duration::from_secs(s.into()), f).await.ok(),
+        }
+    };
     let m = &api.metrics;
     m.queries.fetch_add(1, Relaxed);
     m.queries_in_flight.fetch_add(1, Relaxed);
@@ -565,6 +621,25 @@ async fn run_query<T>(
     };
     drop(reg);
     m.queries_in_flight.fetch_sub(1, Relaxed);
+    let r = match r {
+        Some(None) => {
+            m.query_micros.fetch_add(t.elapsed().as_micros() as u64, Relaxed);
+            m.query_errors.fetch_add(1, Relaxed);
+            api.quotas.hit(quota::Limit::QueryTime, &who);
+            let s = max_time.unwrap_or_default();
+            return Err(errors(
+                StatusCode::GATEWAY_TIMEOUT,
+                vec![format!(
+                    "the query ran longer than {s} s, the most allowed for this caller, and was stopped; narrow the time range or the tags (limit set under Security, Limits)"
+                )],
+            ));
+        }
+        Some(Some(r)) => Some(r),
+        None => None,
+    };
+    if let Some(Err(QueryError::TooManyPoints(_))) = &r {
+        api.quotas.hit(quota::Limit::QueryPoints, &who);
+    }
     let Some(r) = r else {
         m.query_micros.fetch_add(t.elapsed().as_micros() as u64, Relaxed);
         m.query_errors.fetch_add(1, Relaxed);
@@ -596,12 +671,13 @@ async fn query(
     if req.writes() && matches!(may_write, Some(axum::Extension(auth::MayWrite(false)))) {
         return errors(StatusCode::FORBIDDEN, vec!["save_as needs write access".into()]);
     }
-    let info = QueryInfo::new("query", &req, caller);
+    let info = QueryInfo::new("query", &req, caller, &access);
     // A caller limited to some series reads through its rules, past the
     // query cache (which holds what other callers read).
     let by_series = access.as_ref().is_some_and(|a| a.by_series());
     let store = auth::store_for(&access, &api.store);
-    let env = if by_series { kairox_query::QueryEnv::default() } else { api.env() };
+    let mut env = if by_series { kairox_query::QueryEnv::default() } else { api.env() };
+    env.max_points = info.limits.max_points_per_query;
     match run_query(&api, info, kairox_query::execute_with(store.as_ref(), req, now_ms(), env)).await {
         Ok(v) => Json(v).into_response(),
         Err(r) => r,
@@ -616,7 +692,7 @@ async fn query_tags(State(api): State<Ctx>, caller: Caller, access: AccessExt, b
     if let Err(r) = check_query(&access, &req, Permission::Read) {
         return r;
     }
-    let info = QueryInfo::new("query_tags", &req, caller);
+    let info = QueryInfo::new("query_tags", &req, caller, &access);
     let store = auth::store_for(&access, &api.store);
     match run_query(&api, info, kairox_query::query_tags(store.as_ref(), req, now_ms())).await {
         Ok(v) => Json(v).into_response(),
@@ -637,7 +713,7 @@ async fn delete_points(State(api): State<Ctx>, caller: Caller, access: AccessExt
         return r;
     }
     let names: Vec<String> = req.metrics.iter().map(|m| m.name.clone()).collect();
-    let info = QueryInfo::new("delete", &req, caller);
+    let info = QueryInfo::new("delete", &req, caller, &access);
     // Rules with tag conditions: only the series they allow are deleted.
     let store = auth::store_for(&access, &api.store);
     match run_query(&api, info, kairox_query::delete_with(store.as_ref(), req, now_ms(), api.env())).await {
@@ -783,6 +859,7 @@ async fn status(State(api): State<Ctx>) -> Json<serde_json::Value> {
 
 async fn prometheus(State(api): State<Ctx>) -> Response {
     let mut body = api.metrics.render(&api.store.metrics());
+    api.quotas.render(&mut body);
     let c = api.cache.stats();
     for (name, help, counter, v) in [
         ("kairox_query_cache_hits_total", "Metric reads answered from the query cache", true, c.hits as f64),
@@ -814,4 +891,29 @@ async fn prometheus(State(api): State<Ctx>) -> Response {
     api.connectors.render(&mut body);
     cluster::render(&api, &mut body);
     ([(axum::http::header::CONTENT_TYPE, "text/plain; version=0.0.4")], body).into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn query_time_limit_stops_a_query() {
+        let api = Api::new(Arc::new(kairox_storage::memory::MemoryStore::new()), Limits::default());
+        let info = QueryInfo {
+            kind: "query",
+            metrics: vec![],
+            principal: "user:slow".into(),
+            limits: kairox_auth::LimitValues { max_query_seconds: Some(1), ..Default::default() },
+        };
+        let t = Instant::now();
+        let never = std::future::pending::<Result<(), QueryError>>();
+        let r = run_query(&api, info, never).await.err().unwrap();
+        assert_eq!(r.status(), StatusCode::GATEWAY_TIMEOUT);
+        assert!(t.elapsed() >= Duration::from_secs(1));
+        let mut out = String::new();
+        api.quotas.render(&mut out);
+        assert!(out.contains("limit=\"query_time\",principal=\"user:slow\"} 1"), "{out}");
+        assert_eq!(api.running.list().len(), 0, "no longer listed as running");
+    }
 }

@@ -1594,6 +1594,16 @@
               }
             }
           },
+          "429": {
+            "description": "Over the caller's ingest rate limit; retry after Retry-After seconds",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          },
           "503": {
             "description": "WAL full or storage down: retry",
             "content": {
@@ -1810,8 +1820,38 @@
               }
             }
           },
+          "413": {
+            "description": "Reads more points than the caller's limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "The caller already runs as many queries as its limit allows",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          },
           "503": {
             "description": "Every query slot is busy, or storage is down: retry",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Ran longer than the caller's query time limit",
             "content": {
               "application/json": {
                 "schema": {
@@ -2568,6 +2608,104 @@
           {
             "bearer": []
           },
+          {
+            "basic": []
+          }
+        ]
+      }
+    },
+    "/api/v1/limits": {
+      "get": {
+        "tags": [
+          "security"
+        ],
+        "summary": "Per-user, per-group and per-API-key limits. A user's limit is its own\nvalue, else the most generous of its groups' values; the built-in admin\nis never limited.",
+        "operationId": "list_limits",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LimitList"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "basic": []
+          }
+        ]
+      }
+    },
+    "/api/v1/limits/{kind}/{name}": {
+      "put": {
+        "tags": [
+          "security"
+        ],
+        "summary": "Set the limits of a user, group (`kind` `group`) or API key (`api_key`,\nby id). All values null removes them (204).",
+        "operationId": "set_limits",
+        "parameters": [
+          {
+            "name": "kind",
+            "in": "path",
+            "description": "user, group or api_key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LimitValues"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LimitRecord"
+                }
+              }
+            }
+          },
+          "204": {},
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          }
+        },
+        "security": [
           {
             "basic": []
           }
@@ -6264,6 +6402,135 @@
             "propertyNames": {
               "type": "string"
             }
+          }
+        }
+      },
+      "LimitList": {
+        "type": "object",
+        "required": [
+          "limits"
+        ],
+        "properties": {
+          "limits": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LimitRecord"
+            }
+          }
+        }
+      },
+      "LimitRecord": {
+        "type": "object",
+        "required": [
+          "target",
+          "updated"
+        ],
+        "properties": {
+          "target": {
+            "$ref": "#/components/schemas/LimitTarget"
+          },
+          "max_concurrent_queries": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "max_points_per_query": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "max_query_seconds": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "ingest_points_per_second": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "updated": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Milliseconds since the epoch."
+          }
+        }
+      },
+      "LimitTarget": {
+        "type": "object",
+        "description": "`{\"kind\": \"user\", \"name\": \"op\"}`, `{\"kind\": \"group\", ...}` or\n`{\"kind\": \"api_key\", \"name\": \"<key id>\"}`.",
+        "required": [
+          "kind",
+          "name"
+        ],
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/LimitTargetKind"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "LimitTargetKind": {
+        "type": "string",
+        "enum": [
+          "user",
+          "group",
+          "api_key"
+        ]
+      },
+      "LimitValues": {
+        "type": "object",
+        "description": "Caps on one caller, per node. Null or missing: unlimited.",
+        "properties": {
+          "max_concurrent_queries": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Queries (query, tags query, delete) running at once; one more gets 429.",
+            "minimum": 0
+          },
+          "max_points_per_query": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Points one query may read; past it the query stops with 413.",
+            "minimum": 0
+          },
+          "max_query_seconds": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Seconds one query may run; past it the query stops with 504.",
+            "minimum": 0
+          },
+          "ingest_points_per_second": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Points written per second; past it writes get 429 with Retry-After.",
+            "minimum": 0
           }
         }
       },
