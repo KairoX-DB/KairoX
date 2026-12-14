@@ -5,6 +5,8 @@
 //! leaf certificate followed by any intermediates; the key file holds a
 //! PKCS#8, PKCS#1 (RSA) or SEC1 (EC) private key.
 
+pub mod self_signed;
+
 pub use rustls::ServerConfig;
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};

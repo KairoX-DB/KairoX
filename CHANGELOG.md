@@ -30,6 +30,15 @@ All notable changes to KairoX are recorded here. The format follows
 
 ### Added
 
+- Automatic HTTPS certificate: turn on Settings → HTTPS → Automatic
+  certificate (`[http] self_signed_tls = true`, or `KAIROX_SELF_SIGNED_TLS=true`
+  in Docker) and KairoX makes a self-signed certificate for its host name and
+  addresses, keeps it in `<data_dir>/tls/`, logs its SHA-256 fingerprint and
+  renews it before it expires without a restart. **Show certificate** in
+  Settings shows the fingerprint to compare with the browser. Extra names go
+  in `http.tls_names`; `[connectors] self_signed_tls` uses the same
+  certificate for the connector port. Certificate files you give still take
+  precedence.
 - Cluster → Storage (`GET /api/v1/cluster/storage`): Cassandra snitch,
   version, datacenters, racks, nodes and keyspace replication, with advice
   (disk over 80%, replication factor against nodes, missing datacenter,

@@ -371,7 +371,7 @@ function ActionButton({ action }: { action: SettingAction }) {
     <div className="kx-set-action">
       <Button variant="secondary" onClick={() => run.mutate()} disabled={run.isPending}>
         <IconPlayerPlay size={16} className="me-1" aria-hidden="true" />
-        {run.isPending ? 'Testing…' : action.label}
+        {run.isPending ? 'Working…' : action.label}
       </Button>
       <div className="small">
         {run.isError && <div className="kx-set-error">{run.error.message}</div>}
@@ -379,7 +379,7 @@ function ActionButton({ action }: { action: SettingAction }) {
           <div role="status" className="d-flex align-items-center gap-2">
             <span className="kx-dot" style={{ background: r.ok ? 'var(--kx-ok)' : 'var(--kx-bad)' }} />
             <span style={{ color: r.ok ? 'var(--kx-ok)' : 'var(--kx-bad)' }}>
-              {r.ok ? 'Works' : 'Failed'}
+              {typeof r.title === 'string' ? r.title : r.ok ? 'Works' : 'Failed'}
               {r.message ? `: ${r.message}` : ''}
               {typeof r.millis === 'number' ? ` (${r.millis} ms)` : ''}
             </span>

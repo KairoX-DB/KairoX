@@ -30,8 +30,15 @@ listen = "0.0.0.0:8080"
 # query_cache_points = 2000000        # cache_time cache size; 0 turns it off
 # stamp_server_time = false          # give values without a server timestamp the receive time
 
-# HTTPS. PEM files; the certificate file holds the chain. Send SIGHUP to
-# reload after renewing (systemctl reload kairox).
+# HTTPS the easy way: KairoX makes and renews its own (self-signed)
+# certificate in <data_dir>/tls/. Browsers warn once; compare the
+# fingerprint in the log or Settings > HTTPS > Show certificate.
+# self_signed_tls = true
+# tls_names = ["historian.example.com"]   # extra names or addresses for it
+
+# HTTPS with your own certificate (takes precedence). PEM files; the
+# certificate file holds the chain. Send SIGHUP to reload after renewing
+# (systemctl reload kairox).
 # [http.tls]
 # cert_file = "/etc/kairox/tls/server.pem"
 # key_file = "/etc/kairox/tls/server.key"
@@ -107,6 +114,7 @@ audit_file_mb = 64
 enabled = false
 listen = "127.0.0.1:8090"             # this host only; 0.0.0.0:8090 for connectors elsewhere
 # tls = { cert_file = "/etc/kairox/tls/server.pem", key_file = "/etc/kairox/tls/server.key" }
+# self_signed_tls = true              # or TLS with the automatic certificate (see [http])
 max_batch_points = 50000              # most points in one write batch
 
 # Several servers as one (docs: Cluster). Needs Cassandra storage. Each
