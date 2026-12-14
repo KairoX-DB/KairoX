@@ -609,7 +609,7 @@ pub async fn add(State(api): State<Ctx>, Json(b): Json<AddBody>) -> Response {
         Ok(k) => k,
         Err(m) => return bad(StatusCode::INTERNAL_SERVER_ERROR, m),
     };
-    let Ok(data) = Aes256Gcm::new(&k.into()).encrypt(Nonce::from_slice(&nonce), plain.as_slice()) else {
+    let Ok(data) = Aes256Gcm::new(&k.into()).encrypt(&Nonce::from(nonce), plain.as_slice()) else {
         return bad(StatusCode::INTERNAL_SERVER_ERROR, "encryption failed");
     };
     let sealed = Sealed { salt: hex(&salt), nonce: hex(&nonce), data: hex(&data) };
@@ -969,7 +969,10 @@ pub async fn accept(State(api): State<Ctx>, req: axum::extract::Request) -> Resp
         Ok(k) => k,
         Err(m) => return bad(StatusCode::INTERNAL_SERVER_ERROR, m),
     };
-    let Ok(plain) = Aes256Gcm::new(&k.into()).decrypt(Nonce::from_slice(&nonce), data.as_slice()) else {
+    let Ok(nonce) = Nonce::try_from(nonce.as_slice()) else {
+        return bad(StatusCode::BAD_REQUEST, "not a join offer");
+    };
+    let Ok(plain) = Aes256Gcm::new(&k.into()).decrypt(&nonce, data.as_slice()) else {
         wrong_try(&api, ip);
         tracing::warn!(from = %ip, "cluster join: offer sealed with another key");
         return bad(StatusCode::FORBIDDEN, "This server waits with another join key.");
