@@ -335,8 +335,10 @@ async fn string_boolean_and_state_values() {
 }
 
 /// A storage backend that is down: every read and write fails with
-/// `Unavailable`, as Cassandra does when it cannot be reached.
-struct DownBackend;
+/// `Unavailable`, as Cassandra does when it cannot be reached. With `true`,
+/// Cassandra is reachable but reads time out (a large query at the
+/// consistency level): `Timeout` instead.
+struct DownBackend(bool);
 
 fn down<T>() -> kairox_core::Result<T> {
     Err(kairox_core::Error::Unavailable("cassandra: down".into()))
@@ -383,6 +385,9 @@ impl kairox_storage::PointStore for DownBackend {
         _: i64,
         _: &kairox_storage::TagFilter,
     ) -> kairox_core::Result<Vec<kairox_storage::SeriesData>> {
+        if self.0 {
+            return Err(kairox_core::Error::Timeout("cassandra: read timeout at LOCAL_QUORUM".into()));
+        }
         down()
     }
     async fn delete_range(&self, _: &str, _: i64, _: i64, _: &kairox_storage::TagFilter) -> kairox_core::Result<()> {
@@ -401,7 +406,8 @@ async fn storage_down_query_answers_from_the_wal_marked_partial() {
     use kairox_storage::buffered::{BufferConfig, BufferedStore};
     let dir = tempfile::tempdir().unwrap();
     let store =
-        BufferedStore::open(Arc::new(DownBackend), BufferConfig::new(kairox_wal::WalConfig::new(dir.path()))).unwrap();
+        BufferedStore::open(Arc::new(DownBackend(false)), BufferConfig::new(kairox_wal::WalConfig::new(dir.path())))
+            .unwrap();
     let app = router(Arc::new(store));
     let (s, _) = post_json(&app, "/api/v1/datapoints", seed()).await;
     assert_eq!(s, 204);
@@ -423,6 +429,28 @@ async fn storage_down_query_answers_from_the_wal_marked_partial() {
         .unwrap();
     let (s, h, _) = kairox_integration_tests::send_full(&app, req).await;
     assert_eq!(s, 200);
+    assert!(h.get("x-kairox-partial").is_none());
+}
+
+/// Run-2 field report: a big query timing out on a reachable Cassandra came
+/// back 200 with only the log tail, marked partial. A timeout is not an
+/// outage: it stays an error (504), with no partial answer.
+#[tokio::test(flavor = "multi_thread")]
+async fn storage_read_timeout_is_504_not_partial() {
+    use kairox_storage::buffered::{BufferConfig, BufferedStore};
+    let dir = tempfile::tempdir().unwrap();
+    let store =
+        BufferedStore::open(Arc::new(DownBackend(true)), BufferConfig::new(kairox_wal::WalConfig::new(dir.path())))
+            .unwrap();
+    let app = router(Arc::new(store));
+    assert_eq!(post_json(&app, "/api/v1/datapoints", seed()).await.0, 204);
+    let q = json!({"start_absolute": 0, "metrics": [{"name": "cpu"}]});
+    let req = axum::http::Request::post("/api/v1/datapoints/query")
+        .header("content-type", "application/json")
+        .body(axum::body::Body::from(q.to_string()))
+        .unwrap();
+    let (s, h, r) = kairox_integration_tests::send_full(&app, req).await;
+    assert_eq!(s, 504, "{r}");
     assert!(h.get("x-kairox-partial").is_none());
 }
 

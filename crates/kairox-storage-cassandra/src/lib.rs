@@ -316,8 +316,95 @@ fn err(e: impl std::fmt::Display) -> Error {
     Error::Storage(format!("cassandra: {e}"))
 }
 
-fn unavailable(e: impl std::fmt::Display) -> Error {
-    Error::Unavailable(format!("cassandra: {e}"))
+/// A failed request to Cassandra, classified: down (cannot be reached),
+/// timed out, or busy (reachable but failed the request for a passing
+/// reason). Only "down" lets a read answer from the write-ahead log alone.
+fn unavailable<E: std::error::Error + 'static>(e: E) -> Error {
+    let msg = format!("cassandra: {e}");
+    match classify(&e) {
+        Kind::Down => Error::Unavailable(msg),
+        Kind::Timeout => Error::Timeout(msg),
+        Kind::Busy => Error::Busy(msg),
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Down,
+    Timeout,
+    Busy,
+}
+
+/// Walk the driver's error types to the cause. Anything not recognised as a
+/// timeout or a server-side failure counts as Cassandra being down (the
+/// session could not be built, no host, no connection, broken connection).
+fn classify(e: &(dyn std::error::Error + 'static)) -> Kind {
+    use scylla::client::pager::{NextPageError, NextRowError};
+    use scylla::errors::{ExecutionError, PagerExecutionError, PrepareError, RequestAttemptError, RequestError};
+    fn attempt(a: &RequestAttemptError) -> Kind {
+        use scylla::errors::DbError;
+        match a {
+            RequestAttemptError::DbError(db, _) => match db {
+                DbError::ReadTimeout { .. } | DbError::WriteTimeout { .. } => Kind::Timeout,
+                // Too few live replicas for the consistency level, or the
+                // node is still joining: the data cannot be read at all.
+                DbError::Unavailable { .. } | DbError::IsBootstrapping => Kind::Down,
+                _ => Kind::Busy,
+            },
+            RequestAttemptError::BrokenConnectionError(_) | RequestAttemptError::UnableToAllocStreamId => Kind::Down,
+            _ => Kind::Busy,
+        }
+    }
+    fn request(r: &RequestError) -> Kind {
+        match r {
+            RequestError::EmptyPlan | RequestError::ConnectionPoolError(_) => Kind::Down,
+            RequestError::RequestTimeout(_) => Kind::Timeout,
+            RequestError::LastAttemptError(a) => attempt(a),
+            _ => Kind::Busy,
+        }
+    }
+    fn prepare(p: &PrepareError) -> Kind {
+        match p {
+            PrepareError::ConnectionPoolError(_) => Kind::Down,
+            PrepareError::AllAttemptsFailed { first_attempt } => attempt(first_attempt),
+            _ => Kind::Busy,
+        }
+    }
+    fn page(p: &NextPageError) -> Kind {
+        match p {
+            NextPageError::RequestFailure(r) => request(r),
+            _ => Kind::Busy,
+        }
+    }
+    if let Some(x) = e.downcast_ref::<ExecutionError>() {
+        return match x {
+            ExecutionError::EmptyPlan | ExecutionError::ConnectionPoolError(_) => Kind::Down,
+            ExecutionError::RequestTimeout(_) => Kind::Timeout,
+            ExecutionError::LastAttemptError(a) => attempt(a),
+            ExecutionError::PrepareError(p) => prepare(p),
+            _ => Kind::Busy,
+        };
+    }
+    if let Some(x) = e.downcast_ref::<PagerExecutionError>() {
+        return match x {
+            PagerExecutionError::NextPageError(p) => page(p),
+            PagerExecutionError::PrepareError(p) => prepare(p),
+            _ => Kind::Busy,
+        };
+    }
+    if let Some(x) = e.downcast_ref::<NextRowError>() {
+        return match x {
+            NextRowError::NextPageError(p) => page(p),
+            _ => Kind::Busy,
+        };
+    }
+    if let Some(x) = e.downcast_ref::<RequestError>() {
+        return request(x);
+    }
+    if let Some(x) = e.downcast_ref::<RequestAttemptError>() {
+        return attempt(x);
+    }
+    Kind::Down
 }
 
 /// A row from a paged read: a failed page fetch (Cassandra down or slow) is
@@ -1750,6 +1837,49 @@ mod tests {
     }
 
     use super::*;
+
+    /// Run-2 field report: only an outage may turn a read into a partial
+    /// answer from the log. Timeouts and server-side failures of a reachable
+    /// Cassandra are classified apart.
+    #[test]
+    fn driver_errors_are_classified_down_timeout_or_busy() {
+        use scylla::errors::{DbError, ExecutionError, RequestAttemptError};
+        use scylla::statement::Consistency;
+        let db = |e: DbError| ExecutionError::LastAttemptError(RequestAttemptError::DbError(e, "x".into()));
+        assert!(matches!(unavailable(ExecutionError::EmptyPlan), Error::Unavailable(_)));
+        assert!(matches!(unavailable(ExecutionError::RequestTimeout(Duration::from_secs(12))), Error::Timeout(_)));
+        let rt = DbError::ReadTimeout {
+            consistency: Consistency::LocalQuorum,
+            received: 1,
+            required: 2,
+            data_present: false,
+        };
+        assert!(matches!(unavailable(db(rt)), Error::Timeout(_)));
+        let un = DbError::Unavailable { consistency: Consistency::LocalQuorum, required: 2, alive: 1 };
+        assert!(matches!(unavailable(db(un)), Error::Unavailable(_)));
+        assert!(matches!(unavailable(db(DbError::Overloaded)), Error::Busy(_)));
+        assert!(matches!(
+            unavailable(ExecutionError::LastAttemptError(RequestAttemptError::UnableToAllocStreamId)),
+            Error::Unavailable(_)
+        ));
+        // A paged read whose next page times out.
+        let page =
+            scylla::client::pager::NextRowError::NextPageError(scylla::client::pager::NextPageError::RequestFailure(
+                scylla::errors::RequestError::RequestTimeout(Duration::from_secs(1)),
+            ));
+        assert!(matches!(row_err(page), Error::Timeout(_)));
+    }
+
+    /// Nothing listens: the store is down, not slow.
+    #[tokio::test]
+    async fn unreachable_cassandra_is_unavailable() {
+        let mut cfg = CassandraConfig::new(vec!["127.0.0.1:1".into()]);
+        cfg.request_timeout_ms = 2000;
+        match CassandraStore::connect(cfg).await {
+            Err(e) => assert!(matches!(e, Error::Unavailable(_)), "{e:?}"),
+            Ok(_) => panic!("connected to nothing"),
+        }
+    }
 
     #[test]
     fn rows_and_ids() {

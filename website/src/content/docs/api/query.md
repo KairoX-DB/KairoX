@@ -102,6 +102,12 @@ still in the log and adds the header `X-KairoX-Partial: storage-unavailable`
 (status 200). Clients that need complete data should treat that header as
 an incomplete answer and retry later.
 
+That applies only when Cassandra is down (connection refused, no live
+hosts or replicas). When Cassandra is reachable but the read fails, the
+query fails as usual: `504` when the read timed out (narrow the time range
+or the tags, or raise the Cassandra request timeout), `503` when Cassandra
+is overloaded, `500` for other errors. There is no partial answer then.
+
 ## Group by
 
 `group_by` is a list; each grouper splits the results further.

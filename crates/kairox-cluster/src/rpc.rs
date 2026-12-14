@@ -334,7 +334,9 @@ impl ClusterApi for Service {
             .map_err(|e| Status::invalid_argument(format!("bad forwarded batch: {e}")))?;
         match self.cluster.receive(batches).await {
             Ok(n) => Ok(Response::new(ForwardReply { points: n as u64 })),
-            Err(kairox_core::Error::Unavailable(m)) => Err(Status::unavailable(m)),
+            Err(kairox_core::Error::Unavailable(m) | kairox_core::Error::Timeout(m) | kairox_core::Error::Busy(m)) => {
+                Err(Status::unavailable(m))
+            }
             Err(e) => Err(Status::internal(e.to_string())),
         }
     }

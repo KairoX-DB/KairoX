@@ -238,7 +238,7 @@ impl Api {
                 Ok(points)
             }
             Err(e) => {
-                if matches!(e, kairox_core::Error::Unavailable(_)) {
+                if e.is_transient() {
                     self.metrics.write_unavailable.fetch_add(1, Relaxed);
                 }
                 Err(e)
@@ -479,7 +479,9 @@ fn parse_query(body: &Bytes) -> Result<kairox_query::QueryRequest, Response> {
 pub(crate) fn storage_error(e: kairox_core::Error) -> Response {
     let code = match e {
         // Backpressure: tell clients to retry instead of dropping data.
-        kairox_core::Error::Unavailable(_) => StatusCode::SERVICE_UNAVAILABLE,
+        kairox_core::Error::Unavailable(_) | kairox_core::Error::Busy(_) => StatusCode::SERVICE_UNAVAILABLE,
+        // Reachable storage that did not answer in time (a large query).
+        kairox_core::Error::Timeout(_) => StatusCode::GATEWAY_TIMEOUT,
         _ => StatusCode::INTERNAL_SERVER_ERROR,
     };
     errors(code, vec![e.to_string()])

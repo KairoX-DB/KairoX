@@ -135,10 +135,28 @@ pub struct WriteBatch {
 pub enum Error {
     #[error("storage error: {0}")]
     Storage(String),
+    /// The storage cannot be reached at all (connection refused, no hosts,
+    /// not enough live replicas, write-ahead log full): retry later.
     #[error("storage unavailable: {0}")]
     Unavailable(String),
+    /// The storage is reachable but did not answer in time (client or
+    /// server-side read/write timeout): retry, perhaps with a smaller request.
+    #[error("storage timeout: {0}")]
+    Timeout(String),
+    /// The storage is reachable but refused or failed the request for a
+    /// passing reason (overloaded, read failure on a replica): retry later.
+    #[error("storage busy: {0}")]
+    Busy(String),
     #[error("io error: {0}")]
     Io(#[from] std::io::Error),
+}
+
+impl Error {
+    /// A passing condition worth retrying (the storage is down, slow or
+    /// busy), as opposed to a request the storage rejects.
+    pub fn is_transient(&self) -> bool {
+        matches!(self, Error::Unavailable(_) | Error::Timeout(_) | Error::Busy(_))
+    }
 }
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
