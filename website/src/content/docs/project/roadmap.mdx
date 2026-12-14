@@ -93,9 +93,9 @@ In review as [pull request 22](https://github.com/bisudw/KairoX/pull/22).
 | Optional Kafka / Redpanda tier | Built |
 | Helm chart | Built |
 | Cassandra topology page with scaling advice, and compressing stored data | Built |
-| Multi-server tests: join and leave, failover, rebalancing, leader handoff, gossip with 4 servers on 3 machines | Done, all pass ([report](../test-report/)) |
+| Multi-server tests: join and leave, failover, rebalancing, leader handoff, gossip with 4 servers on 3 machines | Done, all pass ([report](../../benchmarks/cluster-test-report/)) |
 | Failure tests: a server cut off, a server killed, Cassandra down, everything down | Done, no accepted point lost |
-| Gate: 1 billion points per hour (280,000 points/s) with one server down | Done: 504,000,000 points in 30 min, all stored ([report](../test-report/)) |
+| Gate: 1 billion points per hour (280,000 points/s) with one server down | Done: 504,000,000 points in 30 min, all stored ([report](../../benchmarks/cluster-test-report/)) |
 
 "Built" means the feature works and passes its automated tests, including
 tests with several nodes in one process. The phase is done only after the

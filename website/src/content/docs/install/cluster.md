@@ -9,7 +9,7 @@ in its write-ahead log until Cassandra has it. When a server stops, the
 others take over its series within seconds.
 
 :::tip[Prefer the web UI?]
-[Set up a cluster](../../architecture/cluster-setup/) shows how to build a
+[Set up a cluster](../cluster-setup/) shows how to build a
 cluster from the web UI with a one-time join key, step by step with
 screenshots. This page covers the config-file setup.
 :::

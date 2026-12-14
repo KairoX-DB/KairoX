@@ -52,8 +52,32 @@ const features: { title: string; body: string; icon: string; href?: string }[] =
   {
     title: 'Built to scale out',
     body: 'Ingest, query and coordinator roles, gossip discovery, 4,096 virtual shards and separate read and write datacenters. Tested on real servers: a server lost, Cassandra down, everything down, no point lost.',
-    href: '/project/test-report/',
+    href: '/benchmarks/cluster-test-report/',
     icon: 'M6 6h4v4H6zM14 6h4v4h-4zM6 14h4v4H6zM14 14h4v4h-4z',
+  },
+];
+
+const reports: { title: string; body: string; href: string; when: string; icon: string }[] = [
+  {
+    title: 'KairoX vs KairosDB',
+    when: 'Round 2 · Dec 2026',
+    body: 'Every query from the slides above, one meter and ten meters, plus write speed and the correctness check, with the setup and caveats.',
+    href: '/benchmarks/kairosdb/',
+    icon: 'M4 20V10M10 20V4M16 20v-7M22 20H2',
+  },
+  {
+    title: 'Cluster and failure tests',
+    when: 'Phase 3 · Dec 2026',
+    body: '280,000 points/s for 30 minutes with a server killed: 504 million points, all stored. Plus joins, failover, network loss and Cassandra outages.',
+    href: '/benchmarks/cluster-test-report/',
+    icon: 'M6 6h4v4H6zM14 6h4v4h-4zM6 14h4v4H6zM14 14h4v4h-4z',
+  },
+  {
+    title: 'Engine baselines',
+    when: 'Dec 2026',
+    body: 'Micro-benchmarks for JSON ingest, auth, the write-ahead log, Cassandra writes and aggregation, used to catch slowdowns in every change.',
+    href: '/benchmarks/baselines/',
+    icon: 'M12 3v4M12 17v4M3 12h4M17 12h4M5.6 5.6l2.8 2.8M15.6 15.6l2.8 2.8M5.6 18.4l2.8-2.8M15.6 8.4l2.8-2.8',
   },
 ];
 
@@ -168,7 +192,7 @@ const phases = [
   <section class="section" id="benchmarks">
     <div class="wrap">
       <header class="section-head">
-        <p class="kicker">Benchmarks</p>
+        <p class="kicker">Benchmarks and test reports</p>
         <h2>KairoX vs KairosDB, measured.</h2>
         <p class="muted">
           Round 2, December 2026. Both systems on the same server, the same Cassandra node and the same 4.3 million points.
@@ -176,6 +200,22 @@ const phases = [
         </p>
       </header>
       <BenchmarkSlides />
+      <h3 class="reports-title">Full reports</h3>
+      <div class="cards">
+        {
+          reports.map((r) => (
+            <a class="card report-card" href={url(r.href)}>
+              <svg class="card-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d={r.icon} />
+              </svg>
+              <p class="report-when">{r.when}</p>
+              <h3>{r.title}</h3>
+              <p>{r.body}</p>
+              <span class="card-link">Read the report →</span>
+            </a>
+          ))
+        }
+      </div>
     </div>
   </section>
 

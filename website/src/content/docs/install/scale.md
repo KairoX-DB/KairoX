@@ -63,7 +63,7 @@ KairoX servers are added for rate, not for space:
 
 - **2 or 3 servers** behind a load balancer for HA: a server that stops is
   noticed in about 4 seconds, and its series move to the others (tested:
-  [test report](../../project/test-report/)).
+  [test report](../../benchmarks/cluster-test-report/)).
 - **More servers** when ingest or queries need more CPU. Each server takes
   an equal share of the 4,096 shards.
 

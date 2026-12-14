@@ -4,7 +4,7 @@ description: How KairoX scales from one node to a cluster handling a billion poi
 ---
 
 KairoX is sized for **1 billion points per hour** (about 280,000 points per
-second) with 10x headroom by adding nodes. This page describes the design. [Set up a cluster](../cluster-setup/)
+second) with 10x headroom by adding nodes. This page describes the design. [Set up a cluster](../../install/cluster-setup/)
 walks through building one from the web UI, step by step with screenshots,
 and [Run a cluster](../../install/cluster/) covers the config-file setup.
 
@@ -55,17 +55,14 @@ An optional **Kafka or Redpanda tier** sits between ingest and storage for
 very high rates and for surviving the loss of an ingest node's disk. It is
 available now (off by default); see [Kafka tier](../kafka/).
 
-## Phase 3 gate
+## Tested at 1 billion points per hour
 
-The cluster must sustain **280,000 points per second with one node down**,
-proven by a load test at 1 billion points per hour. The load generator
-(`tools/loadgen`) and the single-node results so far are in
-[the benchmarks](https://github.com/bisudw/KairoX/blob/main/docs/benchmarks.md#load-test-1-billion-points-per-hour).
-
-## What the cluster UI will show
-
-More moving parts need to be visible: node list and roles, shard ownership,
-WAL buffer depth, the oldest unflushed point, and replay rate per node.
+The cluster sustained **280,000 points per second for 30 minutes with one
+of three servers killed**, and stored every accepted point. The
+[cluster test report](../../benchmarks/cluster-test-report/) has this run
+and every join, failover and outage test. The cluster pages in the web UI
+show the servers and their roles, shards, storage and
+sync state.
 
 ## Other scale features
 
