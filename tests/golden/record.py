@@ -39,6 +39,20 @@ def monthly_data(metric):
              "datapoints": [[BASE + i * 6 * HOUR + 1_800_000, i] for i in range(4 * 150)]}]
 
 
+Y2022 = 1_640_995_200_000  # 2022-01-01T00:00:00Z
+
+
+def yearly_data(metric):
+    """A point every 7 hours for 3 years from 2022 (crosses year ends,
+    month ends of every length and the DST changes of New York, Berlin and
+    Sydney), plus every 10 minutes on the days around the 2024 changes."""
+    pts = [[Y2022 + i * 7 * HOUR + 1_234, i % 97] for i in range(3 * 365 * 24 // 7)]
+    for day in (BASE + 68 * DAY, BASE + 89 * DAY, BASE + 96 * DAY, BASE + 300 * DAY, BASE + 307 * DAY):
+        pts += [[day + i * 10 * MIN + 5_000, i % 13] for i in range(3 * 144)]
+    pts = sorted({t: v for t, v in pts}.items())
+    return [{"name": metric, "tags": {"host": "y"}, "datapoints": [[t, v] for t, v in pts]}]
+
+
 METERS = [f"EM-{i:02d}" for i in range(1, 11)]
 METER_METRICS = ["golden.meter.power", "golden.meter.voltage", "golden.meter.current"]
 METER_START = BASE - 3 * DAY  # 50 days: crosses KairoX's 3-week storage rows
@@ -206,7 +220,53 @@ def cases():
                                                          "align_sampling": True, "align_start_time": True}],
                                                    start=BASE + 80 * DAY, end=BASE + 95 * DAY),
                                                  time_zone="Europe/Berlin"))
+    calendar_cases(out)
     return out
+
+
+def calendar_cases(out):
+    """align_sampling, align_start_time and align_end_time with calendar
+    units (months, years) and time zones, including DST changes."""
+    yy = "golden.yearly"
+    y_end = Y2022 + 3 * 365 * DAY
+
+    def cal(name, agg, v, unit, start, end, tz=None, **flags):
+        a = {"name": agg, "sampling": samp(v, unit)}
+        a.update(flags)
+        body = q(yy, [a], start=start, end=end)
+        if tz:
+            body["time_zone"] = tz
+        out[f"cal_{name}"] = (yearly_data, body)
+
+    both = {"align_sampling": True, "align_start_time": True}
+    cal("count_years_utc", "count", 1, "years", Y2022, y_end, **both)
+    cal("count_years_new_york", "count", 1, "years", Y2022, y_end, "America/New_York", **both)
+    cal("sum_years_end_kolkata", "sum", 1, "years", Y2022, y_end, "Asia/Kolkata",
+        align_sampling=True, align_end_time=True)
+    cal("count_years_offset", "count", 1, "years", Y2022 + 100 * DAY + 3 * HOUR, y_end, align_start_time=True)
+    cal("count_years_first_point", "count", 1, "years", Y2022 + 100 * DAY + 3 * HOUR, y_end)
+    cal("count_2months_end", "count", 2, "months", Y2022 + 20 * DAY, Y2022 + 400 * DAY, align_end_time=True)
+    cal("count_3months_sampling_ny", "count", 3, "months", Y2022 + 45 * DAY, Y2022 + 800 * DAY,
+        "America/New_York", align_sampling=True)
+    cal("max_months_sydney", "max", 1, "months", Y2022, Y2022 + 500 * DAY, "Australia/Sydney", **both)
+    cal("avg_months_berlin_end", "avg", 1, "months", Y2022 + 59 * DAY, Y2022 + 430 * DAY, "Europe/Berlin",
+        align_end_time=True)
+    cal("count_weeks_kolkata", "count", 1, "weeks", BASE + 3 * DAY + 7 * HOUR, BASE + 120 * DAY, "Asia/Kolkata",
+        **both)
+    # Days and hours across DST changes (New York 2024-03-10 and 2024-11-03,
+    # Berlin 2024-03-31, Sydney 2024-04-07).
+    cal("count_days_ny_spring", "count", 1, "days", BASE + 66 * DAY, BASE + 73 * DAY, "America/New_York", **both)
+    cal("count_days_ny_fall", "count", 1, "days", BASE + 298 * DAY, BASE + 312 * DAY, "America/New_York", **both)
+    cal("count_hours_ny_fall", "count", 1, "hours", BASE + 307 * DAY, BASE + 309 * DAY + 6 * HOUR,
+        "America/New_York", **both)
+    cal("sum_3h_berlin_spring_end", "sum", 3, "hours", BASE + 89 * DAY + 2 * HOUR, BASE + 91 * DAY,
+        "Europe/Berlin", align_sampling=True, align_end_time=True)
+    cal("count_days_sydney_fall_no_align", "count", 1, "days", BASE + 95 * DAY + 13 * HOUR, BASE + 99 * DAY,
+        "Australia/Sydney")
+    cal("count_7m_sampling_ny", "count", 7, "minutes", BASE + 68 * DAY + 3 * HOUR + 11_000,
+        BASE + 68 * DAY + 9 * HOUR, "America/New_York", align_sampling=True)
+    cal("last_45m_start_kolkata", "last", 45, "minutes", BASE + 300 * DAY + 17 * MIN, BASE + 301 * DAY,
+        "Asia/Kolkata", align_start_time=True)
 
 
 def meter_cases(out):
@@ -299,7 +359,7 @@ def main():
         if only and name not in only:
             continue
         metric = data_fn.__name__
-        data = data_fn({series_data: "golden.main", monthly_data: "golden.monthly"}.get(data_fn))
+        data = data_fn({series_data: "golden.main", monthly_data: "golden.monthly", yearly_data: "golden.yearly"}.get(data_fn))
         if metric not in written:
             s, r = post(base, "/api/v1/datapoints", data)
             assert s == 204, (s, r)
