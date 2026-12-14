@@ -134,6 +134,8 @@ pub struct JobsSettings {
     /// `access_key_id`, `secret_access_key`, `account_name`, `account_key`.
     /// Without them the provider's environment variables are used.
     pub storage_options: std::collections::BTreeMap<String, String>,
+    /// Largest database snapshot file that may be uploaded, in GB. Default 50.
+    pub snapshot_upload_max_gb: u64,
 }
 
 impl Default for JobsSettings {
@@ -147,6 +149,7 @@ impl Default for JobsSettings {
             run_rollups: true,
             storage: None,
             storage_options: Default::default(),
+            snapshot_upload_max_gb: 50,
         }
     }
 }
@@ -875,6 +878,13 @@ pub fn registry() -> Registry {
         .add(Setting::int("jobs.retention_days", "Keep finished jobs", 1, 3650).default(7).unit("days").help("Finished jobs and their files are deleted after this many days."))
         .add(Setting::bool("jobs.run_schedules", "Run scheduled jobs here").default(true).help("With several servers, turn this on for one server only."))
         .add(Setting::bool("jobs.run_rollups", "Run roll-ups here").default(true).help("With several servers, turn this on for one server only."))
+        .add(
+            Setting::int("jobs.snapshot_upload_max_gb", "Largest snapshot upload", 1, 100_000)
+                .default(50)
+                .unit("GB")
+                .advanced()
+                .help("Largest database snapshot file that may be uploaded on Jobs > Database snapshots (to restore a snapshot from another installation). Takes effect after a restart."),
+        )
         .add(Setting::path("jobs.dir", "Job files folder").optional().advanced().default_text("<data folder>/jobs").help("Where exports, uploads and backups are kept. Use a shared folder when several servers serve the web UI."));
 
     r.section(

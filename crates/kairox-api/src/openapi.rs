@@ -24,7 +24,7 @@ use utoipa::{OpenApi, ToSchema};
         write, query, query_tags, delete_points, delete_metric, metric_names, tag_names, tag_values, version,
         meta_service_keys, meta_keys, meta_get, meta_put, meta_delete, features, feature,
         health_check, health_status, stats, crate::cluster::get, crate::cluster::storage, crate::join::start, crate::join::issue_key, crate::join::get_key, crate::join::find, crate::join::add, crate::join::joining, crate::join::wait, crate::join::stop_waiting, crate::join::hello, crate::join::accept, crate::join::remove_member, crate::join::change_role, crate::storage_join::control, crate::storage_join::set_copies, metrics, auth_status, auth_setup, auth_login, auth_logout, auth_password,
-        list_keys, create_key, update_key, revoke_key, list_lockouts, unlock_account, list_jobs, submit_job, import_job, get_job, cancel_job, delete_job,
+        list_keys, create_key, update_key, revoke_key, list_lockouts, unlock_account, list_jobs, submit_job, import_job, upload_snapshot, get_job, cancel_job, delete_job,
         job_file, test_job_storage, list_schedules, create_schedule, delete_schedule, run_schedule, config_restore,
         list_rollups, create_rollup, get_rollup, update_rollup, delete_rollup, rollup_status, run_rollup,
         list_queries, kill_query, correct, correction_history, create_annotation, query_annotations,
@@ -1020,6 +1020,9 @@ pub enum NewJob {
     DbSnapshot {
         /// Days to keep it; 0 keeps it until deleted. Default 30.
         keep_days: Option<u32>,
+        /// Read only: the file name of an uploaded snapshot
+        /// (`POST /api/v1/jobs/snapshots/upload`).
+        uploaded: Option<String>,
     },
     /// Write a snapshot back (admin). The file is checked completely first.
     DbRestore {
@@ -1738,6 +1741,21 @@ fn submit_job() {}
     responses((status = 202, body = Job), (status = 400, body = Errors), (status = 403, body = Errors)),
     security(("bearer" = []), ("basic" = [])))]
 fn import_job() {}
+
+/// Upload a database snapshot file (`.kxsnap`, e.g. from another
+/// installation; admin). Its header is checked at once (400 if it is not a
+/// KairoX snapshot); a `db_snapshot` job then reads it completely and,
+/// once it passes, lists it for restore. Larger than
+/// `jobs.snapshot_upload_max_gb`: 413.
+#[utoipa::path(post, path = "/api/v1/jobs/snapshots/upload", tag = "jobs",
+    params(
+        ("file_name" = Option<String>, Query, description = "Shown on the snapshot"),
+        ("keep_days" = Option<u32>, Query, description = "Days to keep it; default 30, 0 until deleted")
+    ),
+    request_body(content = Vec<u8>, content_type = "application/octet-stream"),
+    responses((status = 202, body = Job), (status = 400, body = Errors), (status = 403, body = Errors), (status = 413, body = Errors)),
+    security(("bearer" = []), ("basic" = [])))]
+fn upload_snapshot() {}
 
 /// One job.
 #[utoipa::path(get, path = "/api/v1/jobs/{id}", tag = "jobs", params(("id" = String, Path)),

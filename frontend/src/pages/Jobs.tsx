@@ -9,6 +9,7 @@ import {
   IconPlayerStop,
   IconShieldCheck,
   IconTrash,
+  IconUpload,
 } from '@tabler/icons-react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
@@ -742,6 +743,14 @@ function Snapshots() {
     },
   })
   const remove = useMutation({ mutationFn: api.deleteJob, onSettled: invalidate })
+  const [file, setFile] = useState<File | null>(null)
+  const upload = useMutation({
+    mutationFn: () => api.uploadSnapshot(file!, keep),
+    onSuccess: () => {
+      setFile(null)
+      invalidate()
+    },
+  })
   const chosenJob = snaps.find((j) => j.id === chosen)
 
   return (
@@ -782,6 +791,33 @@ function Snapshots() {
               {take.error.message}
             </Alert>
           )}
+          <Row className="g-2 align-items-end mt-2">
+            <Col sm={8}>
+              <Form.Label className="small" htmlFor="snapshot-file">
+                Or upload a snapshot file (<code>.kxsnap</code>), for example from another installation
+              </Form.Label>
+              <Form.Control
+                id="snapshot-file"
+                type="file"
+                accept=".kxsnap"
+                onChange={(e) => setFile((e.target as HTMLInputElement).files?.[0] ?? null)}
+              />
+            </Col>
+            <Col sm={4}>
+              <Button variant="outline-primary" onClick={() => upload.mutate()} disabled={!file || upload.isPending}>
+                <IconUpload size={16} className="me-1" />
+                {upload.isPending ? 'Uploading…' : 'Upload'}
+              </Button>
+            </Col>
+          </Row>
+          <div className="small text-secondary mt-1">
+            The file is read completely and checked before it is listed; then restore it as below.
+          </div>
+          {upload.isError && (
+            <Alert variant="danger" className="mt-2">
+              {upload.error.message}
+            </Alert>
+          )}
         </Card.Body>
         {snaps.length > 0 && (
           <Table responsive className="card-table table-vcenter mb-0">
@@ -798,10 +834,15 @@ function Snapshots() {
             <tbody>
               {snaps.map((j) => {
                 const f = j.files[0]
-                const rows = (j.summary as { rows?: number } | null)?.rows
+                const sum = j.summary as { rows?: number; snapshot_created?: number } | null
+                const rows = sum?.rows
+                const uploaded = (j.spec as unknown as { uploaded?: string }).uploaded
                 return (
                   <tr key={j.id} className={j.id === chosen ? 'table-active' : undefined}>
-                    <td>{when(j.started ?? j.created)}</td>
+                    <td>
+                      {when(sum?.snapshot_created ?? j.started ?? j.created)}
+                      {uploaded && <div className="small text-secondary">uploaded: {uploaded}</div>}
+                    </td>
                     <td>
                       <Badge bg={STATUS_BG[j.status]}>{j.status}</Badge>
                       {j.error && <div className="small text-danger">{j.error}</div>}

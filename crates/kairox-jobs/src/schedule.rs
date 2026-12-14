@@ -143,7 +143,9 @@ impl ScheduledJob {
             ScheduledJob::PackBlocks { min_age_hours } => {
                 JobSpec::PackBlocks(PackSpec { min_age_hours: *min_age_hours, ..Default::default() })
             }
-            ScheduledJob::DbSnapshot { keep_days } => JobSpec::DbSnapshot(SnapshotSpec { keep_days: *keep_days }),
+            ScheduledJob::DbSnapshot { keep_days } => {
+                JobSpec::DbSnapshot(SnapshotSpec { keep_days: *keep_days, uploaded: None })
+            }
         }
     }
 }

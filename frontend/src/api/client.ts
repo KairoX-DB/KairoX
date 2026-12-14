@@ -371,6 +371,12 @@ export const api = {
         headers: { 'Content-Type': 'application/octet-stream', ...(passphrase ? { 'X-Passphrase': passphrase } : {}) },
       },
     ),
+  /** A database snapshot file from another installation; checked, then listed for restore. */
+  uploadSnapshot: (file: File, keepDays: number) =>
+    request<Job>(
+      `/api/v1/jobs/snapshots/upload?${new URLSearchParams({ file_name: file.name, keep_days: String(keepDays) })}`,
+      { method: 'POST', body: file, headers: { 'Content-Type': 'application/octet-stream' } },
+    ),
   cancelJob: (id: string) => request<void>(`/api/v1/jobs/${encodeURIComponent(id)}/cancel`, post({})),
   deleteJob: (id: string) => request<void>(`/api/v1/jobs/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   jobFileUrl: (id: string, name: string) =>

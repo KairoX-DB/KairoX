@@ -1029,6 +1029,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/jobs/snapshots/upload": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Upload a database snapshot file (`.kxsnap`, e.g. from another
+         *     installation; admin). Its header is checked at once (400 if it is not a
+         *     KairoX snapshot); a `db_snapshot` job then reads it completely and,
+         *     once it passes, lists it for restore. Larger than
+         *     `jobs.snapshot_upload_max_gb`: 413.
+         */
+        post: operations["upload_snapshot"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/jobs/storage/test": {
         parameters: {
             query?: never;
@@ -2966,6 +2989,11 @@ export interface components {
              * @description Days to keep it; 0 keeps it until deleted. Default 30.
              */
             keep_days?: number | null;
+            /**
+             * @description Read only: the file name of an uploaded snapshot
+             *     (`POST /api/v1/jobs/snapshots/upload`).
+             */
+            uploaded?: string | null;
             /** @enum {string} */
             type: "db_snapshot";
         } | {
@@ -5939,6 +5967,58 @@ export interface operations {
                 };
             };
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Errors"];
+                };
+            };
+        };
+    };
+    upload_snapshot: {
+        parameters: {
+            query?: {
+                /** @description Shown on the snapshot */
+                file_name?: string;
+                /** @description Days to keep it; default 30, 0 until deleted */
+                keep_days?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/octet-stream": number[];
+            };
+        };
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Job"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Errors"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Errors"];
+                };
+            };
+            413: {
                 headers: {
                     [name: string]: unknown;
                 };

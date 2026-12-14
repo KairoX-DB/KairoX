@@ -407,6 +407,7 @@ async fn main() -> ExitCode {
     jcfg.points_per_sec = cfg.jobs.points_per_sec;
     jcfg.retention = Duration::from_secs(cfg.jobs.retention_days * 24 * 3600);
     jcfg.run_schedules = cfg.jobs.run_schedules;
+    jcfg.snapshot_upload_max = cfg.jobs.snapshot_upload_max_gb.saturating_mul(1 << 30);
     jcfg.storage = cfg
         .jobs
         .storage

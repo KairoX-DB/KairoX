@@ -5,6 +5,7 @@
 //! | `GET    /api/v1/jobs`                     | read  | your jobs (an admin sees every job)        |
 //! | `POST   /api/v1/jobs`                     | read  | `{type: "export", ...}`; `import` (from job storage) needs write; `config_backup` admin |
 //! | `POST   /api/v1/jobs/import`              | write | body: the file; `?format=&dry_run=&file_name=`; `X-Passphrase` header for encrypted files |
+//! | `POST   /api/v1/jobs/snapshots/upload`    | admin | body: a database snapshot file; `?file_name=&keep_days=`; checked, then listed |
 //! | `GET    /api/v1/jobs/storage/test`        | admin | check the configured job storage           |
 //! | `GET    /api/v1/jobs/{id}`                | read  | one job                                    |
 //! | `POST   /api/v1/jobs/{id}/cancel`         | read  | stop a queued or running job               |
@@ -61,6 +62,7 @@ pub fn routes(st: JobsState) -> Router {
     Router::new()
         .route("/api/v1/jobs", get(list).post(submit))
         .route("/api/v1/jobs/import", post(import).layer(axum::extract::DefaultBodyLimit::max(UPLOAD_LIMIT)))
+        .route("/api/v1/jobs/snapshots/upload", post(upload_snapshot).layer(axum::extract::DefaultBodyLimit::disable()))
         .route("/api/v1/jobs/storage/test", get(test_storage))
         .route("/api/v1/jobs/{id}", get(one).delete(remove))
         .route("/api/v1/jobs/{id}/cancel", post(cancel))
@@ -353,6 +355,84 @@ async fn import(State(st): State<JobsState>, Query(q): Query<ImportParams>, req:
             let _ = std::fs::remove_dir_all(&dir);
             submit_error(e)
         }
+    }
+}
+
+#[derive(Deserialize)]
+struct SnapshotUploadParams {
+    file_name: Option<String>,
+    keep_days: Option<u32>,
+}
+
+/// A database snapshot file from another installation (or saved
+/// elsewhere): streamed to the job folder, its header checked at once,
+/// then a `db_snapshot` job reads it completely and lists it for restore.
+async fn upload_snapshot(State(st): State<JobsState>, Query(q): Query<SnapshotUploadParams>, req: Request) -> Response {
+    let p = principal(&req);
+    if let Err(r) = allowed(&st, &p, Need::Admin) {
+        return r;
+    }
+    let max = st.jobs.config().snapshot_upload_max;
+    let too_big = || {
+        err(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            format!(
+                "the file is larger than {} GB, the most allowed (Settings > Background jobs > Largest snapshot upload)",
+                max >> 30
+            ),
+        )
+    };
+    let declared =
+        req.headers().get(header::CONTENT_LENGTH).and_then(|v| v.to_str().ok()).and_then(|v| v.parse::<u64>().ok());
+    if declared.is_some_and(|n| n > max) {
+        return too_big();
+    }
+    let (id, dir) = match st.jobs.new_id() {
+        Ok(x) => x,
+        Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e),
+    };
+    let path = dir.join(kairox_jobs::snapshot::UPLOAD);
+    let saved = async {
+        let mut f = tokio::fs::File::create(&path).await?;
+        let mut stream = req.into_body().into_data_stream();
+        let mut n = 0u64;
+        while let Some(chunk) = stream.next().await {
+            let chunk = chunk.map_err(std::io::Error::other)?;
+            n += chunk.len() as u64;
+            if n > max {
+                return Ok(None);
+            }
+            f.write_all(&chunk).await?;
+        }
+        f.sync_all().await?;
+        Ok::<Option<u64>, std::io::Error>(Some(n))
+    }
+    .await;
+    let fail = |r: Response| {
+        let _ = std::fs::remove_dir_all(&dir);
+        r
+    };
+    match saved {
+        Ok(None) => return fail(too_big()),
+        Ok(Some(0)) => return fail(err(StatusCode::BAD_REQUEST, "the uploaded file is empty")),
+        Ok(Some(_)) => {}
+        Err(e) => return fail(err(StatusCode::BAD_REQUEST, format!("upload failed: {e}"))),
+    }
+    let p2 = path.clone();
+    match tokio::task::spawn_blocking(move || kairox_jobs::snapshot::check_header(&p2)).await {
+        Ok(Ok(())) => {}
+        Ok(Err(e)) => return fail(err(StatusCode::BAD_REQUEST, e)),
+        Err(e) => return fail(err(StatusCode::INTERNAL_SERVER_ERROR, e)),
+    }
+    let name = q
+        .file_name
+        .map(|n| n.chars().filter(|c| !c.is_control()).take(200).collect::<String>())
+        .filter(|n| !n.trim().is_empty())
+        .unwrap_or_else(|| "uploaded snapshot".into());
+    let spec = kairox_jobs::snapshot::SnapshotSpec { keep_days: q.keep_days.unwrap_or(30), uploaded: Some(name) };
+    match st.jobs.submit_with_id(id.clone(), JobSpec::DbSnapshot(spec), &owner(&p)).await {
+        Ok(j) => crate::auth::noted((StatusCode::ACCEPTED, Json(j)).into_response(), Some(id), "snapshot upload"),
+        Err(e) => fail(submit_error(e)),
     }
 }
 

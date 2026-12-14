@@ -3106,6 +3106,98 @@
         ]
       }
     },
+    "/api/v1/jobs/snapshots/upload": {
+      "post": {
+        "tags": [
+          "jobs"
+        ],
+        "summary": "Upload a database snapshot file (`.kxsnap`, e.g. from another\ninstallation; admin). Its header is checked at once (400 if it is not a\nKairoX snapshot); a `db_snapshot` job then reads it completely and,\nonce it passes, lists it for restore. Larger than\n`jobs.snapshot_upload_max_gb`: 413.",
+        "operationId": "upload_snapshot",
+        "parameters": [
+          {
+            "name": "file_name",
+            "in": "query",
+            "description": "Shown on the snapshot",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "keep_days",
+            "in": "query",
+            "description": "Days to keep it; default 30, 0 until deleted",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                }
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Job"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "basic": []
+          }
+        ]
+      }
+    },
     "/api/v1/jobs/storage/test": {
       "get": {
         "tags": [
@@ -8638,6 +8730,13 @@
                 "format": "int32",
                 "description": "Days to keep it; 0 keeps it until deleted. Default 30.",
                 "minimum": 0
+              },
+              "uploaded": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Read only: the file name of an uploaded snapshot\n(`POST /api/v1/jobs/snapshots/upload`)."
               },
               "type": {
                 "type": "string",

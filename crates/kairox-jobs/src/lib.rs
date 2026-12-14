@@ -67,6 +67,8 @@ pub struct JobsConfig {
     pub run_schedules: bool,
     /// Keep finished job files in object storage instead of `dir`.
     pub storage: Option<storage::StorageConfig>,
+    /// Largest database snapshot file that may be uploaded, in bytes.
+    pub snapshot_upload_max: u64,
 }
 
 impl JobsConfig {
@@ -78,6 +80,7 @@ impl JobsConfig {
             retention: Duration::from_secs(7 * 24 * 3600),
             run_schedules: true,
             storage: None,
+            snapshot_upload_max: 50 << 30,
         }
     }
 }
@@ -579,6 +582,11 @@ impl Jobs {
                 if s.keep_days > 3650 {
                     return Err(SubmitError::Invalid("keep_days must be 3650 or less (0 keeps it)".into()));
                 }
+                if s.uploaded.is_some() && !self.inner.cfg.dir.join(&id).join(snapshot::UPLOAD).is_file() {
+                    return Err(SubmitError::Invalid(
+                        "send the snapshot file to POST /api/v1/jobs/snapshots/upload".into(),
+                    ));
+                }
                 if self.inner.snapshots.get().is_none() {
                     return Err(SubmitError::Invalid(snapshot::not_available().to_string()));
                 }
@@ -798,6 +806,7 @@ impl Jobs {
                     None => Err(kairosdb::not_available()),
                 },
                 JobSpec::Compress(s) => compress::run(&ctx, s).await,
+                JobSpec::DbSnapshot(s) if s.uploaded.is_some() => snapshot::run_upload(&ctx).await,
                 JobSpec::DbSnapshot(_) => match inner.snapshots.get() {
                     Some(d) => snapshot::run_snapshot(&ctx, d.as_ref()).await,
                     None => Err(snapshot::not_available()),

@@ -199,6 +199,24 @@ series exist for up to 5 minutes). This works with the one KairoX and one
 Cassandra per server layout, with no extra container; see ADR 0019 for why
 it is a CQL-level copy rather than `nodetool snapshot`.
 
+### Restore a snapshot from another installation
+
+On a fresh install (or any other), upload the `.kxsnap` file on **Jobs >
+Database snapshots > Upload**, or over the API (admin):
+
+```bash
+curl -u admin:... -X POST -H 'Content-Type: application/octet-stream' \
+  --data-binary @kairox-db-1765700000000.kxsnap \
+  'https://kairox:8080/api/v1/jobs/snapshots/upload?file_name=plant1.kxsnap&keep_days=30'
+```
+
+A file that is not a KairoX snapshot is refused at once (400). The upload
+becomes a `db_snapshot` job that reads the whole file and checks every
+table's row count; only when it succeeds is the snapshot listed and can be
+restored as above. Files larger than **Settings > Background jobs > Largest
+snapshot upload** (`jobs.snapshot_upload_max_gb`, default 50 GB) are
+refused with 413.
+
 ## Compress stored history
 
 An admin can pack finished hours of stored points into compressed blocks

@@ -414,3 +414,129 @@ async fn exports_stay_inside_tag_conditions() {
         json!({"type": "export", "metrics": ["plant.temp"], "tags": {"site": ["p1"]}, "start": 0, "end": 10_000});
     assert_eq!(send_full(&n.app, req("POST", "/api/v1/jobs", Some(&two), Some(spec))).await.0, 202);
 }
+
+/// Data tables of JSON rows in memory, keyed by their `k` field.
+#[derive(Default)]
+struct FakeDb {
+    tables: std::sync::Mutex<std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>>,
+}
+
+struct FakeRows(Vec<String>);
+
+#[async_trait::async_trait]
+impl kairox_storage::RowReader for FakeRows {
+    async fn next_rows(&mut self) -> kairox_core::Result<Option<Vec<String>>> {
+        Ok((!self.0.is_empty()).then(|| std::mem::take(&mut self.0)))
+    }
+}
+
+#[async_trait::async_trait]
+impl kairox_storage::Snapshots for FakeDb {
+    fn snapshot_source(&self) -> String {
+        "fake".into()
+    }
+    async fn snapshot_tables(&self) -> kairox_core::Result<Vec<String>> {
+        Ok(self.tables.lock().unwrap().keys().cloned().collect())
+    }
+    async fn table_rows(&self, t: &str) -> kairox_core::Result<Box<dyn kairox_storage::RowReader>> {
+        Ok(Box::new(FakeRows(self.tables.lock().unwrap()[t].values().cloned().collect())))
+    }
+    async fn truncate_table(&self, t: &str) -> kairox_core::Result<()> {
+        self.tables.lock().unwrap().get_mut(t).unwrap().clear();
+        Ok(())
+    }
+    async fn insert_rows(&self, t: &str, rows: &[String]) -> kairox_core::Result<()> {
+        let mut all = self.tables.lock().unwrap();
+        for r in rows {
+            let k = serde_json::from_str::<Value>(r).unwrap()["k"].as_str().unwrap().to_string();
+            all.get_mut(t).unwrap().insert(k, r.clone());
+        }
+        Ok(())
+    }
+    fn restored(&self) {}
+}
+
+async fn snapshot_node(db: Arc<FakeDb>, max_upload: u64) -> (Router, tempfile::TempDir) {
+    let dir = tempfile::tempdir().unwrap();
+    let secrets: Arc<dyn SecretStore> = Arc::new(MemorySecretStore::default());
+    let security = Arc::new(Security::open(AccessMode::Authenticated, secrets.clone()).await);
+    security.setup(&security.setup_token().unwrap(), PASSWORD).await.unwrap();
+    let store: Arc<dyn kairox_storage::Storage> = Arc::new(MemoryStore::new());
+    let mut cfg = JobsConfig::new(dir.path());
+    cfg.points_per_sec = 0;
+    cfg.snapshot_upload_max = max_upload;
+    let jobs = Jobs::open(store.clone(), Arc::new(MemorySecretStore::default()), secrets, None, cfg).await.unwrap();
+    jobs.set_snapshots(db);
+    let opts = ApiOptions { security, secure_cookie: false, ui_dir: None, admin: true, jobs: Some(jobs) };
+    (router_with(Api::new(store, Limits::default()), opts), dir)
+}
+
+fn upload(path: &str, auth: &str, body: Vec<u8>) -> Request<Body> {
+    Request::builder()
+        .method("POST")
+        .uri(path)
+        .header("authorization", auth)
+        .header("content-type", "application/octet-stream")
+        .body(Body::from(body))
+        .unwrap()
+}
+
+/// Field report: a fresh install could not restore a snapshot taken
+/// elsewhere. The file is uploaded, checked completely, listed, restored.
+#[tokio::test]
+async fn snapshot_upload_from_another_install() {
+    let admin = basic("admin", PASSWORD);
+    let row = |k: &str, v: i64| json!({"k": k, "v": v}).to_string();
+    let old = Arc::new(FakeDb::default());
+    old.tables
+        .lock()
+        .unwrap()
+        .insert("points".into(), (0..5).map(|i| (format!("p{i}"), row(&format!("p{i}"), i))).collect());
+    let (a, _da) = snapshot_node(old, 1 << 30).await;
+    let (s, _, j) =
+        send_full(&a, req("POST", "/api/v1/jobs", Some(&admin), Some(json!({"type": "db_snapshot"})))).await;
+    assert_eq!(s, 202, "{j}");
+    let snap = wait_done(&a, j["id"].as_str().unwrap(), Some(&admin)).await;
+    assert_eq!(snap["status"], "succeeded", "{snap}");
+    let url =
+        format!("/api/v1/jobs/{}/files/{}", snap["id"].as_str().unwrap(), snap["files"][0]["name"].as_str().unwrap());
+    let (s, _, file) = raw(&a, req("GET", &url, Some(&admin), None)).await;
+    assert_eq!(s, 200);
+
+    // The fresh install has the tables, empty.
+    let fresh = Arc::new(FakeDb::default());
+    fresh.tables.lock().unwrap().insert("points".into(), Default::default());
+    let (b, _db) = snapshot_node(fresh.clone(), file.len() as u64 + 10).await;
+    let path = "/api/v1/jobs/snapshots/upload?file_name=old.kxsnap&keep_days=0";
+    let (s, _, r) = send_full(&b, upload(path, &basic("nobody", "x"), file.clone())).await;
+    assert_eq!(s, 401, "{r}");
+    let (s, _, r) = send_full(&b, upload(path, &admin, b"not a snapshot".to_vec())).await;
+    assert_eq!(s, 400, "{r}");
+    assert!(r["errors"][0].as_str().unwrap().contains("not a KairoX database snapshot"), "{r}");
+    let mut big = file.clone();
+    big.extend_from_slice(&[0u8; 64]);
+    let (s, _, r) = send_full(&b, upload(path, &admin, big)).await;
+    assert_eq!(s, 413, "{r}");
+    // Cut short: refused at once, or by the full check; never listed as usable.
+    let (s, _, j) = send_full(&b, upload(path, &admin, file[..file.len() * 2 / 3].to_vec())).await;
+    if s == 202 {
+        let cut = wait_done(&b, j["id"].as_str().unwrap(), Some(&admin)).await;
+        assert_eq!(cut["status"], "failed", "{cut}");
+    } else {
+        assert_eq!(s, 400, "{j}");
+    }
+
+    let (s, _, j) = send_full(&b, upload(path, &admin, file)).await;
+    assert_eq!(s, 202, "{j}");
+    let up = wait_done(&b, j["id"].as_str().unwrap(), Some(&admin)).await;
+    assert_eq!(up["status"], "succeeded", "{up}");
+    assert_eq!(up["spec"]["uploaded"], "old.kxsnap");
+    assert_eq!(up["summary"]["rows"], 5);
+    assert!(up["expires"].is_null(), "kept until deleted");
+
+    let restore = json!({"type": "db_restore", "snapshot": up["id"], "confirm": "RESTORE"});
+    let (s, _, j) = send_full(&b, req("POST", "/api/v1/jobs", Some(&admin), Some(restore))).await;
+    assert_eq!(s, 202, "{j}");
+    assert_eq!(wait_done(&b, j["id"].as_str().unwrap(), Some(&admin)).await["status"], "succeeded");
+    assert_eq!(fresh.tables.lock().unwrap()["points"].len(), 5, "restored on the fresh install");
+}

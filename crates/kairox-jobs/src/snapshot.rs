@@ -43,12 +43,25 @@ pub struct SnapshotSpec {
     /// Days to keep the snapshot; 0 keeps it until deleted. Default 30.
     #[serde(default = "thirty")]
     pub keep_days: u32,
+    /// Name of the file this snapshot was uploaded from (another
+    /// installation's snapshot); set by `POST /api/v1/jobs/snapshots/upload`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub uploaded: Option<String>,
 }
 
 impl Default for SnapshotSpec {
     fn default() -> Self {
-        SnapshotSpec { keep_days: thirty() }
+        SnapshotSpec { keep_days: thirty(), uploaded: None }
     }
+}
+
+/// An uploaded snapshot file in the job's folder, before it is checked.
+pub const UPLOAD: &str = "upload.kxsnap";
+
+/// Check the first line of an uploaded file: a KairoX snapshot this
+/// version can read. The whole file is checked by the job.
+pub fn check_header(path: &std::path::Path) -> Result<()> {
+    open(path).map(|_| ())
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -146,6 +159,34 @@ pub(crate) async fn run_snapshot(ctx: &Ctx, db: &dyn Snapshots) -> Result<Outcom
     Ok(Outcome {
         files: vec![describe(&path)?],
         summary: json!({"source": header.source, "tables": counts, "rows": progress.points}),
+    })
+}
+
+/// An uploaded snapshot: read it completely and check every table's row
+/// count; only then is it listed as a snapshot that can be restored.
+pub(crate) async fn run_upload(ctx: &Ctx) -> Result<Outcome> {
+    let upload = ctx.dir().join(UPLOAD);
+    let p = upload.clone();
+    let checked = tokio::task::spawn_blocking(move || verify(&p)).await.map_err(|e| Error::Storage(e.to_string()))?;
+    let (header, counts) = match checked {
+        Ok(x) => x,
+        Err(e) => {
+            let _ = std::fs::remove_file(&upload);
+            return Err(e);
+        }
+    };
+    let path = ctx.dir().join(format!("kairox-db-{}.kxsnap", header.created));
+    std::fs::rename(&upload, &path)?;
+    let rows: u64 = counts.values().sum();
+    Ok(Outcome {
+        files: vec![describe(&path)?],
+        summary: json!({
+            "source": header.source,
+            "tables": counts,
+            "rows": rows,
+            "snapshot_created": header.created,
+            "snapshot_kairox": header.kairox,
+        }),
     })
 }
 

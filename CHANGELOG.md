@@ -8,6 +8,10 @@ All notable changes to KairoX are recorded here. The format follows
 
 ### Fixed
 
+- A fresh install can restore a database snapshot taken elsewhere: upload
+  the `.kxsnap` file on Jobs > Database snapshots
+  (`POST /api/v1/jobs/snapshots/upload`); it is checked completely before it
+  is listed. Size limit `jobs.snapshot_upload_max_gb` (default 50 GB).
 - The security policy (electronic signature switches, password length,
   session limits, lockout, sign-in notice, API key life, audit-safe changes)
   applies to every server of a cluster: it is kept in the shared security
