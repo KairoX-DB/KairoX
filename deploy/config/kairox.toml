@@ -76,6 +76,7 @@ max_bytes = 10737418240               # 10 GiB budget; writes get 503 when it is
 segment_bytes = 67108864              # 64 MiB
 sync = "fsync"                        # fsync | os
 replay_points_per_sec = 0             # cap on catch-up rate into Cassandra (0 = none)
+tail_max_points = 1000000             # unflushed points kept in memory so queries see them (0 = none)
 
 # Background jobs: export, import, configuration backup.
 [jobs]
@@ -107,6 +108,35 @@ access_mode = "passwordless"
 audit_retention_days = 365
 # Memory backend: size of audit.jsonl in data_dir before it is rotated.
 audit_file_mb = 64
+# Shortest new password; web UI sign-in limits (idle 0 = never sign out).
+password_min_length = 12
+session_max_hours = 12
+session_idle_minutes = 0
+# Notice on the sign-in page (empty = none); true = people must tick "I agree".
+login_banner = ""
+login_banner_accept = false
+# Lock an account for lockout_minutes after lockout_failures wrong passwords
+# within lockout_window_minutes (0 failures = never lock). Unlock on the
+# Users page, or with `kairox unlock <name>` on a server.
+lockout_failures = 5
+lockout_window_minutes = 15
+lockout_minutes = 15
+# New API keys must expire within this many days (0 = no limit).
+api_key_max_days = 0
+# Refuse changes while the audit log cannot be written (recommended for
+# regulated sites; env KAIROX_AUDIT_REQUIRED).
+audit_required = false
+# Extra web addresses whose pages may send changes with the session cookie
+# (a reverse proxy that does not pass the Host header).
+# trusted_origins = ["https://historian.example.com"]
+
+# Electronic signatures (21 CFR Part 11 / EU GMP Annex 11), per kind of action.
+[security.signatures]
+corrections = false
+deletes = false
+settings = false
+accounts = false
+restores = false
 
 # gRPC endpoint for connectors (OPC UA, MQTT, ...; docs/connectors.md).
 # Connectors authenticate with an API key that has write permission.
@@ -130,6 +160,8 @@ rpc_listen = "0.0.0.0:8091"           # cluster port: membership and forwarded w
 forward_writes = true
 gossip_interval_ms = 1000
 dead_after_ms = 10000
+replicate_wal = true                  # copy the write-ahead log to one other server (ADR 0018)
+replication_ack = "peer"              # peer: confirm writes once the copy is there too; local: after the local save
 # How servers find each other: seeds, dns, kubernetes or mdns.
 discovery = { method = "seeds", seeds = [] }
 # On Kubernetes: discovery = { method = "kubernetes", service = "kairox-cluster", namespace = "default", port = 8091 }
@@ -163,3 +195,14 @@ max_series = 1000000                  # series compressed at once; more are stor
 # fetch_max_bytes = 8388608
 # fetch_max_wait_ms = 500
 # request_timeout_ms = 10000          # unacknowledged writes get 503 after this
+#
+# [kafka.tls]                         # brokers with SSL / SASL_SSL listeners
+# enabled = false
+# ca_file = "/etc/kairox/tls/kafka-ca.pem"   # empty: the system's trusted CAs
+# cert_file = "/etc/kairox/tls/kafka-client.pem"   # only for mutual TLS
+# key_file = "/etc/kairox/tls/kafka-client.key"
+#
+# [kafka.sasl]
+# mechanism = "none"                  # none | plain | scram-sha-256 | scram-sha-512
+# username = "kairox"
+# password = ""                       # better: KAIROX_KAFKA_SASL_PASSWORD

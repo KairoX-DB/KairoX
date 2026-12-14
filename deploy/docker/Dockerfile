@@ -24,7 +24,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
  && rm -rf /var/lib/apt/lists/* \
  && useradd --system --uid 10001 --home-dir /var/lib/kairox kairox \
  && mkdir -p /etc/kairox /var/lib/kairox /usr/share/kairox \
- && chown kairox:kairox /var/lib/kairox
+ && chown kairox:kairox /var/lib/kairox \
+ && chmod 0750 /var/lib/kairox
 COPY --from=build /usr/local/bin/kairox /usr/bin/kairox
 COPY --from=ui /src/frontend/dist /usr/share/kairox/ui
 COPY deploy/config/kairox.toml /etc/kairox/kairox.toml

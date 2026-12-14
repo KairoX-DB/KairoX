@@ -7,7 +7,7 @@
 //   /security/audit     audit log
 //   /security/account   your own password
 
-import { IconCopy, IconDownload, IconKey, IconTrash } from '@tabler/icons-react'
+import { IconCopy, IconDownload, IconKey, IconLockOpen, IconSignature, IconTrash } from '@tabler/icons-react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { type ReactNode, useMemo, useState } from 'react'
 import { Alert, Badge, Button, Card, Form, InputGroup, Table } from 'react-bootstrap'
@@ -15,19 +15,23 @@ import { Link } from 'react-router'
 import {
   type AccessMode,
   type AclRule,
+  type ApiKey,
   ApiError,
   type AuditEvent,
   type AuditOutcome,
   type CheckSubject,
   type Permission,
+  type Signature,
   type User,
   api,
 } from '../api/client.ts'
 import { useAuth } from '../auth.tsx'
 import { SubPageHeader } from '../components/SectionLayout.tsx'
 import { Select } from '../components/Select.tsx'
+import { earliestDate, expiryState, expiryText, fromDateInput, latestDate, toDateInput } from '../security/expiry.ts'
+import { formatTags, parseSeries, parseTags } from '../security/tags.ts'
 
-const errorText = (e: unknown) => (e instanceof ApiError ? e.errors.join('; ') || e.message : String(e))
+export const errorText = (e: unknown) => (e instanceof ApiError ? e.errors.join('; ') || e.message : String(e))
 
 const PERMISSIONS: { value: Permission; label: string }[] = [
   { value: 'read', label: 'Read' },
@@ -65,7 +69,7 @@ function Dot({ color }: { color: string }) {
 }
 
 /** Renders `children` for administrators only. */
-function AdminOnly({ children }: { children: ReactNode }) {
+export function AdminOnly({ children }: { children: ReactNode }) {
   const auth = useAuth()
   if (!auth.status) return null
   if (auth.isAdmin) return <>{children}</>
@@ -79,7 +83,7 @@ function AdminOnly({ children }: { children: ReactNode }) {
 }
 
 /** A table card on the left and forms stacked on the right; both scroll on their own. */
-function Split({ children, side }: { children: ReactNode; side: ReactNode }) {
+export function Split({ children, side }: { children: ReactNode; side: ReactNode }) {
   return (
     <div className="kx-split">
       <Card className="kx-split-main">{children}</Card>
@@ -209,14 +213,18 @@ function useRefreshAccounts() {
 
 function NewUserForm() {
   const refresh = useRefreshAccounts()
+  const auth = useAuth()
+  const minLen = auth.status?.policy.password_min_length ?? 12
   const [name, setName] = useState('')
+  const [fullName, setFullName] = useState('')
   const [password, setPassword] = useState('')
   const [admin, setAdmin] = useState(false)
   const [groups, setGroups] = useState<string[]>([])
   const create = useMutation({
-    mutationFn: () => api.createUser({ name: name.trim(), password, admin, groups }),
+    mutationFn: () => api.createUser({ name: name.trim(), full_name: fullName.trim(), password, admin, groups }),
     onSuccess: () => {
       setName('')
+      setFullName('')
       setPassword('')
       setAdmin(false)
       setGroups([])
@@ -247,12 +255,22 @@ function NewUserForm() {
               required
             />
           </Form.Group>
+          <Form.Group className="mb-2" controlId="nu-full">
+            <Form.Label>Full name</Form.Label>
+            <Form.Control
+              value={fullName}
+              maxLength={200}
+              onChange={(e) => setFullName(e.target.value)}
+              placeholder="e.g. Jane Doe (shown with electronic signatures)"
+              autoComplete="off"
+            />
+          </Form.Group>
           <Form.Group className="mb-2" controlId="nu-pass">
-            <Form.Label>Password (12+ characters)</Form.Label>
+            <Form.Label>Password ({minLen}+ characters)</Form.Label>
             <Form.Control
               type="password"
               value={password}
-              minLength={12}
+              minLength={minLen}
               onChange={(e) => setPassword(e.target.value)}
               autoComplete="new-password"
               required
@@ -294,8 +312,10 @@ function EditUserForm({ user, onClose }: { user: User; onClose: () => void }) {
   const [disabled, setDisabled] = useState(user.disabled)
   const [groups, setGroups] = useState<string[]>(user.groups)
   const [password, setPassword] = useState('')
+  const [fullName, setFullName] = useState(user.full_name ?? '')
   const save = useMutation({
-    mutationFn: () => api.updateUser(user.name, { admin, disabled, groups, password: password || undefined }),
+    mutationFn: () =>
+      api.updateUser(user.name, { full_name: fullName.trim(), admin, disabled, groups, password: password || undefined }),
     onSuccess: () => {
       setPassword('')
       return refresh()
@@ -324,6 +344,10 @@ function EditUserForm({ user, onClose }: { user: User; onClose: () => void }) {
             save.mutate()
           }}
         >
+          <Form.Group className="mb-2" controlId="eu-full">
+            <Form.Label>Full name</Form.Label>
+            <Form.Control value={fullName} maxLength={200} onChange={(e) => setFullName(e.target.value)} />
+          </Form.Group>
           <Form.Label className="mb-1">Groups</Form.Label>
           <GroupPicker value={groups} onChange={setGroups} />
           <Form.Check
@@ -430,16 +454,46 @@ function UserAccess({ user }: { user: User }) {
   )
 }
 
+/** Accounts locked after failed sign-ins, by name. */
+function useLockouts() {
+  const client = useQueryClient()
+  const lockouts = useQuery({ queryKey: ['lockouts'], queryFn: api.lockouts, refetchInterval: 30_000 })
+  const unlock = useMutation({
+    mutationFn: api.unlockAccount,
+    onSuccess: () => client.invalidateQueries({ queryKey: ['lockouts'] }),
+  })
+  const locked = new Map((lockouts.data ?? []).map((l) => [l.user, l]))
+  return { locked, unlock }
+}
+
+const untilText = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+
 export function UsersPage() {
   const users = useQuery({ queryKey: ['users'], queryFn: api.users })
   const [selected, setSelected] = useState<string | null>(null)
   const user = users.data?.find((u) => u.name === selected)
+  const { locked, unlock } = useLockouts()
+  const admin = locked.get('admin')
   return (
     <AdminOnly>
       <SubPageHeader title="Users">
         People who sign in with a user name and password. Click a user to change them. The built-in{' '}
-        <code>admin</code> account is not listed.
+        <code>admin</code> account is not listed. After too many wrong passwords an account is locked for a while
+        (Settings, Security); unlock it here.
       </SubPageHeader>
+      {admin && (
+        <Alert variant="warning" className="d-flex align-items-center gap-2">
+          <span>
+            The built-in <code>admin</code> account is locked until {untilText(admin.locked_until)} after failed sign-ins
+            {admin.source ? ` from ${admin.source}` : ''}.
+          </span>
+          <Button size="sm" variant="outline-dark" className="ms-auto" onClick={() => unlock.mutate('admin')}>
+            <IconLockOpen size={16} className="me-1" />
+            Unlock
+          </Button>
+        </Alert>
+      )}
+      {unlock.isError && <Alert variant="danger">{errorText(unlock.error)}</Alert>}
       <Split
         side={user ? <EditUserForm key={user.name} user={user} onClose={() => setSelected(null)} /> : <NewUserForm />}
       >
@@ -472,8 +526,31 @@ export function UsersPage() {
                 <td>{u.admin ? <Badge bg="primary-lt">Administrator</Badge> : 'User'}</td>
                 <td className="text-secondary">{u.groups.join(', ') || '–'}</td>
                 <td>
-                  <Dot color={u.disabled ? 'var(--kx-bad)' : 'var(--kx-ok)'} />
-                  {u.disabled ? 'Disabled' : 'Active'}
+                  {locked.has(u.name) ? (
+                    <span className="d-inline-flex align-items-center gap-2">
+                      <span>
+                        <Dot color="var(--kx-warn)" />
+                        Locked until {untilText(locked.get(u.name)!.locked_until)}
+                      </span>
+                      <Button
+                        size="sm"
+                        variant="outline-secondary"
+                        disabled={unlock.isPending}
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          unlock.mutate(u.name)
+                        }}
+                      >
+                        <IconLockOpen size={14} className="me-1" />
+                        Unlock
+                      </Button>
+                    </span>
+                  ) : (
+                    <>
+                      <Dot color={u.disabled ? 'var(--kx-bad)' : 'var(--kx-ok)'} />
+                      {u.disabled ? 'Disabled' : 'Active'}
+                    </>
+                  )}
                 </td>
                 <td className="text-secondary">{new Date(u.created).toLocaleDateString()}</td>
               </tr>
@@ -615,6 +692,41 @@ export function GroupsPage() {
 
 // ---------------------------------------------------------------- rules
 
+/** Optional tag conditions of a rule, typed as `site=plant1|plant2, line=a`. */
+function TagsField({
+  id,
+  value,
+  onChange,
+  error,
+}: {
+  id: string
+  value: string
+  onChange: (v: string) => void
+  error?: string
+}) {
+  return (
+    <Form.Group className="mb-2" controlId={id}>
+      <Form.Label>Only series with (optional)</Form.Label>
+      <Form.Control
+        className="font-monospace"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder="e.g. site=plant1"
+        isInvalid={!!error}
+      />
+      {error ? (
+        <Form.Control.Feedback type="invalid">{error}</Form.Control.Feedback>
+      ) : (
+        <Form.Text>
+          Leave empty for every series. Separate tags with commas and values with <code>|</code>:{' '}
+          <code>site=plant1|plant2, line=a</code> allows series of plant 1 or 2 on line a only. Queries, listings and
+          exports then show only those series, and writes of other series are refused.
+        </Form.Text>
+      )}
+    </Form.Group>
+  )
+}
+
 function AddRule({ metrics }: { metrics: string[] }) {
   const client = useQueryClient()
   const users = useQuery({ queryKey: ['users'], queryFn: api.users })
@@ -622,6 +734,8 @@ function AddRule({ metrics }: { metrics: string[] }) {
   const [who, setWho] = useState('')
   const [pattern, setPattern] = useState('')
   const [permission, setPermission] = useState<Permission>('read')
+  const [tagText, setTagText] = useState('')
+  const parsed = parseTags(tagText)
   const matching = useMemo(() => {
     const p = pattern.trim()
     return p ? metrics.filter((m) => patternMatches(p, m)) : []
@@ -629,10 +743,11 @@ function AddRule({ metrics }: { metrics: string[] }) {
   const create = useMutation({
     mutationFn: () => {
       const [kind, name] = who.split(':', 2) as ['user' | 'group', string]
-      return api.createRule({ subject: { kind, name }, pattern: pattern.trim(), permission })
+      return api.createRule({ subject: { kind, name }, pattern: pattern.trim(), permission, tags: parsed.tags })
     },
     onSuccess: () => {
       setPattern('')
+      setTagText('')
       return client.invalidateQueries({ queryKey: ['rules'] })
     },
   })
@@ -699,7 +814,8 @@ function AddRule({ metrics }: { metrics: string[] }) {
               ))}
             </Select>
           </Form.Group>
-          <Button type="submit" className="w-100 mt-2" disabled={create.isPending || !who}>
+          <TagsField id="ar-tags" value={tagText} onChange={setTagText} error={parsed.error} />
+          <Button type="submit" className="w-100 mt-2" disabled={create.isPending || !who || !!parsed.error}>
             Add rule
           </Button>
           {create.isError && (
@@ -727,10 +843,13 @@ function TestAccess() {
   const keys = useQuery({ queryKey: ['apikeys'], queryFn: api.apiKeys })
   const [who, setWho] = useState('anonymous:')
   const [metric, setMetric] = useState('')
+  const [series, setSeries] = useState('')
+  const parsed = parseSeries(series)
   const check = useMutation({
     mutationFn: () => {
       const [kind, name] = who.split(':', 2) as [CheckSubject['kind'], string]
-      return api.checkAccess(kind === 'anonymous' ? { kind } : { kind, name }, metric.trim())
+      const tags = Object.keys(parsed.tags).length ? parsed.tags : undefined
+      return api.checkAccess(kind === 'anonymous' ? { kind } : { kind, name }, metric.trim(), tags)
     },
   })
   return (
@@ -771,15 +890,36 @@ function TestAccess() {
               aria-label="Metric"
               required
             />
-            <Button type="submit" variant="outline-primary" disabled={check.isPending}>
+            <Button type="submit" variant="outline-primary" disabled={check.isPending || !!parsed.error}>
               Check
             </Button>
           </InputGroup>
+          <Form.Control
+            className="mt-2 font-monospace"
+            value={series}
+            onChange={(e) => setSeries(e.target.value)}
+            placeholder="series tags (optional), e.g. site=plant1"
+            aria-label="Series tags"
+            isInvalid={!!parsed.error}
+          />
+          {parsed.error && <Form.Control.Feedback type="invalid">{parsed.error}</Form.Control.Feedback>}
         </Form>
         {check.data && (
           <div className="mt-2">
             <Verdict label="Read" ok={check.data.read} />
             <Verdict label="Write" ok={check.data.write} />
+            {check.data.read_tags && (
+              <div className="small mt-1">
+                Reads only series with{' '}
+                <span className="font-monospace">{check.data.read_tags.map(formatTags).join(' or ')}</span>
+              </div>
+            )}
+            {check.data.write_tags && (
+              <div className="small mt-1">
+                Writes only series with{' '}
+                <span className="font-monospace">{check.data.write_tags.map(formatTags).join(' or ')}</span>
+              </div>
+            )}
             <div className="text-secondary small mt-1">{check.data.reason}</div>
           </div>
         )}
@@ -833,6 +973,7 @@ export function RulesPage() {
             <tr>
               <th>Who</th>
               <th>Metrics</th>
+              <th>Series</th>
               <th>May</th>
               <th>Added</th>
               <th />
@@ -841,7 +982,7 @@ export function RulesPage() {
           <tbody>
             {rules.data?.length === 0 && (
               <tr>
-                <td colSpan={5} className="text-secondary">
+                <td colSpan={6} className="text-secondary">
                   No rules yet. Add one on the right.
                 </td>
               </tr>
@@ -850,6 +991,13 @@ export function RulesPage() {
               <tr key={r.id}>
                 <td>{subjectText(r)}</td>
                 <td className="font-monospace">{r.pattern}</td>
+                <td>
+                  {r.tags && Object.keys(r.tags).length ? (
+                    <span className="font-monospace small">{formatTags(r.tags)}</span>
+                  ) : (
+                    <span className="text-secondary">all</span>
+                  )}
+                </td>
                 <td>{permLabel(r.permission)}</td>
                 <td className="text-secondary">{new Date(r.created).toLocaleDateString()}</td>
                 <td className="text-end">
@@ -879,26 +1027,34 @@ export function RulesPage() {
 
 function NewKeyForm() {
   const client = useQueryClient()
+  const maxDays = useAuth().status?.policy.api_key_max_days ?? 0
+  const latest = latestDate(maxDays)
+  const [expires, setExpires] = useState('')
+  // With a longest key life, a new key expires at the latest allowed date unless another is chosen.
+  const expiresValue = expires || latest || ''
   const [name, setName] = useState('')
   // One row per rule; an empty pattern means every metric.
-  const [rules, setRules] = useState<{ pattern: string; permission: Permission }[]>([
-    { pattern: '', permission: 'write' },
+  const [rules, setRules] = useState<{ pattern: string; permission: Permission; tags: string }[]>([
+    { pattern: '', permission: 'write', tags: '' },
   ])
   const [secret, setSecret] = useState<{ name: string; value: string } | null>(null)
   const [copied, setCopied] = useState(false)
-  const setRule = (i: number, r: Partial<{ pattern: string; permission: Permission }>) =>
+  const setRule = (i: number, r: Partial<{ pattern: string; permission: Permission; tags: string }>) =>
     setRules((rs) => rs.map((x, j) => (j === i ? { ...x, ...r } : x)))
+  const tagError = rules.map((r) => parseTags(r.tags).error).find(Boolean)
   const create = useMutation({
     mutationFn: () =>
       api.createApiKeyRules(
         name.trim(),
-        rules.map((r) => ({ pattern: r.pattern.trim() || '*', permission: r.permission })),
+        rules.map((r) => ({ pattern: r.pattern.trim() || '*', permission: r.permission, tags: parseTags(r.tags).tags })),
+        fromDateInput(expiresValue),
       ),
     onSuccess: (r) => {
       setSecret({ name: r.key.name, value: r.secret })
       setCopied(false)
       setName('')
-      setRules([{ pattern: '', permission: 'write' }])
+      setExpires('')
+      setRules([{ pattern: '', permission: 'write', tags: '' }])
       return client.invalidateQueries({ queryKey: ['apikeys'] })
     },
   })
@@ -930,37 +1086,48 @@ function NewKeyForm() {
           <Form.Label className="mb-1">What the key may do</Form.Label>
           <div className="kx-keyrules">
             {rules.map((r, i) => (
-              <div className="kx-keyrule" key={i}>
+              <div key={i}>
+                <div className="kx-keyrule">
+                  <Form.Control
+                    className="font-monospace"
+                    value={r.pattern}
+                    onChange={(e) => setRule(i, { pattern: e.target.value })}
+                    placeholder="all metrics, or plant1.line1.*"
+                    list="kx-metric-names"
+                    aria-label={`Rule ${i + 1}: metrics`}
+                  />
+                  <Select
+                    value={r.permission}
+                    onChange={(e) => setRule(i, { permission: e.target.value as Permission })}
+                    aria-label={`Rule ${i + 1}: may`}
+                    style={{ width: 150, flex: 'none' }}
+                  >
+                    {PERMISSIONS.map((p) => (
+                      <option key={p.value} value={p.value}>
+                        {p.label}
+                      </option>
+                    ))}
+                  </Select>
+                  <Button
+                    variant="link"
+                    className="kx-keyrule-del"
+                    aria-label={`Remove rule ${i + 1}`}
+                    title="Remove this rule"
+                    disabled={rules.length === 1}
+                    onClick={() => setRules((rs) => rs.filter((_, j) => j !== i))}
+                  >
+                    <IconTrash size={16} />
+                  </Button>
+                </div>
                 <Form.Control
-                  className="font-monospace"
-                  value={r.pattern}
-                  onChange={(e) => setRule(i, { pattern: e.target.value })}
-                  placeholder="all metrics, or plant1.line1.*"
-                  list="kx-metric-names"
-                  aria-label={`Rule ${i + 1}: metrics`}
+                  size="sm"
+                  className="font-monospace mt-1"
+                  value={r.tags}
+                  onChange={(e) => setRule(i, { tags: e.target.value })}
+                  placeholder="only series with (optional), e.g. site=plant1"
+                  aria-label={`Rule ${i + 1}: only series with`}
+                  isInvalid={!!parseTags(r.tags).error}
                 />
-                <Select
-                  value={r.permission}
-                  onChange={(e) => setRule(i, { permission: e.target.value as Permission })}
-                  aria-label={`Rule ${i + 1}: may`}
-                  style={{ width: 150, flex: 'none' }}
-                >
-                  {PERMISSIONS.map((p) => (
-                    <option key={p.value} value={p.value}>
-                      {p.label}
-                    </option>
-                  ))}
-                </Select>
-                <Button
-                  variant="link"
-                  className="kx-keyrule-del"
-                  aria-label={`Remove rule ${i + 1}`}
-                  title="Remove this rule"
-                  disabled={rules.length === 1}
-                  onClick={() => setRules((rs) => rs.filter((_, j) => j !== i))}
-                >
-                  <IconTrash size={16} />
-                </Button>
               </div>
             ))}
           </div>
@@ -968,15 +1135,39 @@ function NewKeyForm() {
             variant="link"
             size="sm"
             className="px-0 mt-1"
-            onClick={() => setRules((rs) => [...rs, { pattern: '', permission: 'read' }])}
+            onClick={() => setRules((rs) => [...rs, { pattern: '', permission: 'read', tags: '' }])}
           >
             + Add a rule
           </Button>
           <Form.Text as="div">
             Leave the metrics empty for every metric. Use one rule per set of metrics, such as{' '}
-            <code>plant1.*</code> write and <code>plant2.*</code> read; the key may do what any rule allows.
+            <code>plant1.*</code> write and <code>plant2.*</code> read; the key may do what any rule allows. To limit a
+            rule to some series, add tags such as <code>site=plant1</code> (several values with <code>|</code>, several
+            tags with commas).
           </Form.Text>
-          <Button type="submit" className="w-100 mt-3" disabled={create.isPending || !name.trim()}>
+          {tagError && (
+            <Alert variant="danger" className="mt-2 mb-0 py-2">
+              {tagError}
+            </Alert>
+          )}
+          <Form.Group className="mt-3" controlId="nk-expires">
+            <Form.Label>Expires on</Form.Label>
+            <Form.Control
+              type="date"
+              value={expiresValue}
+              min={earliestDate()}
+              max={latest}
+              required={maxDays > 0}
+              onChange={(e) => setExpires(e.target.value)}
+            />
+            <Form.Text>
+              {maxDays > 0
+                ? `Keys must expire within ${maxDays} days (Settings, Security). `
+                : 'Leave empty for a key that never expires. '}
+              The key stops working at the end of that day; this page warns 14 days before.
+            </Form.Text>
+          </Form.Group>
+          <Button type="submit" className="w-100 mt-3" disabled={create.isPending || !name.trim() || !!tagError}>
             Create key
           </Button>
         </Form>
@@ -1007,9 +1198,75 @@ function NewKeyForm() {
   )
 }
 
+/** A key's expiry, with a warning when near, and a small editor. */
+function KeyExpiry({ k }: { k: ApiKey }) {
+  const client = useQueryClient()
+  const maxDays = useAuth().status?.policy.api_key_max_days ?? 0
+  const [editing, setEditing] = useState(false)
+  const [date, setDate] = useState('')
+  const save = useMutation({
+    mutationFn: (expires: number | null) => api.updateApiKey(k.id, { expires }),
+    onSuccess: () => {
+      setEditing(false)
+      return client.invalidateQueries({ queryKey: ['apikeys'] })
+    },
+  })
+  const state = expiryState(k.expires)
+  const color = { never: undefined, ok: undefined, soon: 'var(--kx-warn)', expired: 'var(--kx-bad)' }[state]
+  if (!editing)
+    return (
+      <div className="small">
+        <span className={state === 'never' || state === 'ok' ? 'text-secondary' : 'fw-semibold'}>
+          {color && <Dot color={color} />}
+          {expiryText(k.expires)}
+        </span>{' '}
+        <Button
+          variant="link"
+          size="sm"
+          className="p-0 align-baseline"
+          onClick={() => {
+            setDate(k.expires ? toDateInput(k.expires) : latestDate(maxDays) ?? '')
+            setEditing(true)
+          }}
+        >
+          Change
+        </Button>
+      </div>
+    )
+  return (
+    <div className="d-flex flex-column gap-1" style={{ minWidth: 190 }}>
+      <Form.Control
+        size="sm"
+        type="date"
+        value={date}
+        min={earliestDate()}
+        max={latestDate(maxDays)}
+        aria-label={`Expiry of ${k.name}`}
+        onChange={(e) => setDate(e.target.value)}
+      />
+      <div className="d-flex gap-1">
+        <Button size="sm" disabled={save.isPending || !fromDateInput(date)} onClick={() => save.mutate(fromDateInput(date))}>
+          Save
+        </Button>
+        {maxDays === 0 && (
+          <Button size="sm" variant="outline-secondary" disabled={save.isPending} onClick={() => save.mutate(null)}>
+            Never
+          </Button>
+        )}
+        <Button size="sm" variant="link" onClick={() => setEditing(false)}>
+          Cancel
+        </Button>
+      </div>
+      {save.isError && <div className="small text-danger">{errorText(save.error)}</div>}
+    </div>
+  )
+}
+
 export function KeysPage() {
   const client = useQueryClient()
   const keys = useQuery({ queryKey: ['apikeys'], queryFn: api.apiKeys })
+  const soon = keys.data?.filter((k) => expiryState(k.expires) === 'soon') ?? []
+  const expired = keys.data?.filter((k) => expiryState(k.expires) === 'expired') ?? []
   const names = useQuery({ queryKey: ['metricnames'], queryFn: () => api.metricNames(), staleTime: 60_000 })
   const revoke = useMutation({
     mutationFn: api.revokeApiKey,
@@ -1026,6 +1283,22 @@ export function KeysPage() {
         For applications and collectors. Send a key as <code>Authorization: Bearer &lt;key&gt;</code> or as the
         password of HTTP Basic auth.
       </SubPageHeader>
+      {(soon.length > 0 || expired.length > 0) && (
+        <Alert variant={expired.length > 0 ? 'danger' : 'warning'}>
+          {expired.length > 0 && (
+            <div>
+              Expired, refused when used: {expired.map((k) => k.name).join(', ')}. Give the clients a new key, then
+              revoke these.
+            </div>
+          )}
+          {soon.length > 0 && (
+            <div>
+              Expiring within 14 days: {soon.map((k) => k.name).join(', ')}. Change the date, or give the clients a
+              new key in time.
+            </div>
+          )}
+        </Alert>
+      )}
       <Split side={<NewKeyForm />}>
         <Table responsive className="card-table table-vcenter mb-0">
           <thead>
@@ -1033,13 +1306,14 @@ export function KeysPage() {
               <th>Name</th>
               <th colSpan={2}>May</th>
               <th>Created</th>
+              <th>Expiry</th>
               <th />
             </tr>
           </thead>
           <tbody>
             {keys.data?.length === 0 && (
               <tr>
-                <td colSpan={5} className="text-secondary">
+                <td colSpan={6} className="text-secondary">
                   No API keys yet.
                 </td>
               </tr>
@@ -1059,10 +1333,19 @@ export function KeysPage() {
                       ) : (
                         <span className="font-monospace">{r.pattern}</span>
                       )}
+                      {r.tags && Object.keys(r.tags).length > 0 && (
+                        <span className="text-secondary">
+                          {' '}
+                          with <span className="font-monospace">{formatTags(r.tags)}</span>
+                        </span>
+                      )}
                     </div>
                   ))}
                 </td>
                 <td className="text-secondary">{new Date(k.created).toLocaleDateString()}</td>
+                <td>
+                  <KeyExpiry k={k} />
+                </td>
                 <td className="text-end">
                   <Button
                     size="sm"
@@ -1094,6 +1377,11 @@ const ACTIONS: Record<string, string> = {
   'auth.setup': 'Set the admin password',
   'auth.password': 'Changed own password',
   'auth.failed': 'Bad credentials',
+  'auth.certificate': 'Signed in with a certificate',
+  'certauth.update': 'Changed certificate login',
+  'certauth.map': 'Mapped a certificate',
+  'certauth.unmap': 'Removed a certificate mapping',
+  'limits.update': 'Changed limits',
   'access.denied': 'Refused request',
   'user.create': 'Created user',
   'user.update': 'Changed user',
@@ -1105,6 +1393,10 @@ const ACTIONS: Record<string, string> = {
   'acl.delete': 'Deleted access rule',
   'apikey.create': 'Created API key',
   'apikey.revoke': 'Revoked API key',
+  'apikey.update': 'Changed API key',
+  'account.lock': 'Locked account',
+  'account.unlock': 'Unlocked account',
+  'access.cross_site': 'Refused cross-site request',
   'metric.delete': 'Deleted metric',
   'datapoints.delete': 'Deleted data points',
   'job.submit': 'Started job',
@@ -1130,6 +1422,9 @@ const CATEGORIES: { value: string; label: string }[] = [
   { value: 'group.', label: 'Groups' },
   { value: 'acl.', label: 'Access rules' },
   { value: 'apikey.', label: 'API keys' },
+  { value: 'account.', label: 'Account locks' },
+  { value: 'certauth.', label: 'Certificate login' },
+  { value: 'limits.', label: 'Limits' },
   { value: 'metric.', label: 'Deleted metrics' },
   { value: 'datapoints.', label: 'Deleted data points' },
   { value: 'job.', label: 'Jobs' },
@@ -1150,6 +1445,7 @@ const OUTCOME: Record<AuditOutcome, { label: string; color: string }> = {
   ok: { label: 'Done', color: 'var(--kx-ok)' },
   denied: { label: 'Refused', color: 'var(--kx-bad)' },
   failed: { label: 'Failed', color: 'var(--kx-warn)' },
+  pending: { label: 'Result not recorded', color: 'var(--kx-warn)' },
 }
 
 const LIMIT = 2000
@@ -1159,15 +1455,34 @@ const showActor = (a: string) =>
 
 /** "bob" means the user bob; "admin", "anonymous" and "api_key:..." are taken as they are. */
 const actorFilter = (who: string) =>
-  !who ? undefined : who.includes(':') || who === 'admin' || who === 'anonymous' ? who : `user:${who}`
+  !who ? undefined : who.includes(':') || who === 'admin' || who === 'anonymous' || who === 'system' ? who : `user:${who}`
 
 function csv(events: AuditEvent[]) {
   const cell = (v: string) => `"${v.replace(/"/g, '""')}"`
-  const head = ['time', 'actor', 'action', 'target', 'outcome', 'detail', 'source']
+  const head = ['time', 'actor', 'action', 'target', 'outcome', 'detail', 'source', 'signature']
+  const signed = (s?: Signature | null) =>
+    s ? `${s.full_name} (${s.user}) ${s.meaning} at ${new Date(s.time).toISOString()}: ${s.reason} [change ${s.change_sha256}, seal ${s.seal}${s.intact === false ? ', ALTERED' : ''}]` : ''
   const rows = events.map((e) =>
-    [new Date(e.time).toISOString(), e.actor, e.action, e.target, e.outcome, e.detail, e.source].map(cell).join(','),
+    [new Date(e.time).toISOString(), e.actor, e.action, e.target, e.outcome, e.detail, e.source, signed(e.signature)]
+      .map(cell)
+      .join(','),
   )
   return [head.join(','), ...rows].join('\r\n')
+}
+
+/** An electronic signature on an audit event. */
+function SignatureNote({ s }: { s: Signature }) {
+  return (
+    <div
+      className="mt-1 p-1 rounded"
+      style={{ border: `1px solid ${s.intact === false ? 'var(--kx-bad)' : 'var(--kx-ok)'}` }}
+      title={`Change SHA-256 ${s.change_sha256}\nSeal ${s.seal}`}
+    >
+      <IconSignature size={14} className="me-1" />
+      <strong>{s.meaning}</strong> by {s.full_name} ({s.user}), {new Date(s.time).toLocaleString()}: {s.reason}
+      {s.intact === false && <span className="ms-1 text-danger fw-bold">Signature record altered</span>}
+    </div>
+  )
 }
 
 export function AuditPage() {
@@ -1286,7 +1601,10 @@ export function AuditPage() {
                   <Dot color={OUTCOME[e.outcome].color} />
                   {OUTCOME[e.outcome].label}
                 </td>
-                <td className="text-secondary">{e.detail}</td>
+                <td className="text-secondary">
+                  {e.detail}
+                  {e.signature && <SignatureNote s={e.signature} />}
+                </td>
                 <td className="text-secondary font-monospace">{e.source}</td>
               </tr>
             ))}

@@ -85,6 +85,22 @@ LOCAL_QUORUM and queries read from `read_datacenter`. Set
 `read_consistency = "local_one"` for faster dashboards that may lag the
 newest writes by a moment.
 
+## Copies of unsaved writes
+
+Each server keeps a copy of its write-ahead log on one other server
+(**Settings → Cluster → Copy unsaved writes to another server**, on by
+default). If a server dies, disk and all, before its writes reach
+Cassandra, the server holding the copy stores them as soon as the cluster
+declares the dead one gone. Nothing needs to be done by hand.
+
+**Confirm writes** chooses when the sender hears that a write worked:
+*after the copy* (default, safest; about one network round trip more) or
+*after the local save* (the copy follows a moment later). If the other
+server does not answer within 2 seconds, writes are confirmed with the local
+save only until it answers again. The **Servers** page shows, per server,
+where its copy is, how far it is behind, and the copies it holds for others.
+Details: [ADR 0018](https://github.com/KairoX-DB/KairoX/blob/main/docs/adr/0018-wal-peer-replication.md).
+
 ## Watch it
 
 - **Cluster** in the web UI: servers up, the leader, ingest and log backlog
@@ -98,10 +114,15 @@ newest writes by a moment.
 - Prometheus: `kairox_cluster_members_alive`, `kairox_cluster_leader`,
   `kairox_cluster_forwarded_points_total`,
   `kairox_cluster_fallback_points_total` (points kept on the receiving
-  server because the owner was down), `kairox_cluster_rejected_calls_total`.
+  server because the owner was down), `kairox_cluster_rejected_calls_total`,
+  `kairox_wal_replication_lag_records` and `kairox_wal_replication_up` (the
+  copy of this server's log), `kairox_wal_copies_bytes` and
+  `kairox_wal_copies_replayed_points_total` (copies held for others).
 
 ## Limits
 
-- Queries read Cassandra. Points still in a server's write-ahead log (while
-  Cassandra is down or behind) show up once they are flushed.
+- Queries read Cassandra plus the answering server's own write-ahead log
+  tail, so points it holds that are not in Cassandra yet are included. Points
+  still in *another* server's log (while Cassandra is behind) show up once
+  that server has flushed them.
 - Shards are placed automatically; to drain a server, stop it.

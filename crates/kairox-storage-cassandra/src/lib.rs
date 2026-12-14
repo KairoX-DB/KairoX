@@ -12,6 +12,7 @@
 //! | `series_rows`  | `((series_id), row_time)`                     | 3-week rows of a series that hold points   |
 //! | `points`       | `((series_id, row_time), ts)`                 | one row per point, 9-byte encoded value    |
 //! | `string_index` | `((kind), value)`                             | metric names, tag names, tag values        |
+//! | `point_blocks` | `((series_id, row_time), block_start)`        | one Gorilla block per series and hour      |
 //!
 //! `series_id` is the XXH3-64 hash of the metric name and sorted tags.
 //! Rows are 3 weeks wide like KairosDB's, so a partition holds at most
@@ -19,9 +20,11 @@
 //! resolved through `tag_index` with roaring bitmaps (OR within a key, AND
 //! across keys).
 //!
-//! Points are stored one per clustering row: overwrites and deletes are
-//! native and exact. Compressed blocks (Gorilla) for raw history are a later
-//! optimisation behind the same traits.
+//! New points are stored one per clustering row: overwrites and deletes are
+//! native and exact. The `pack_blocks` job later moves the points of closed
+//! hours into compressed blocks ([`blocks`], [`pack`], ADR 0019); reads merge
+//! the blocks of a range with its rows, the rows winning for the same
+//! timestamp, so a write into a packed hour simply overrides.
 //!
 //! The index writes are cached per node: a series, row or name is written to
 //! Cassandra the first time a node sees it and again after the cache is
@@ -54,7 +57,10 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use tokio::sync::OnceCell;
 
+pub mod blocks;
 pub mod kairosdb;
+pub mod pack;
+pub mod snapshot;
 pub mod tls;
 
 /// Partitions of the `series` table per metric.
@@ -343,6 +349,20 @@ struct Stmts {
     del_series_shard: PreparedStatement,
     del_string: PreparedStatement,
     release_version: PreparedStatement,
+    /// Blocks of a partition in a `block_start` range (read profile).
+    sel_blocks: PreparedStatement,
+    /// The same at `LOCAL_QUORUM`, for packing and deletes.
+    sel_blocks_q: PreparedStatement,
+    /// Rows of a partition in a range at `LOCAL_QUORUM`, for packing.
+    sel_points_q: PreparedStatement,
+    /// `(ts, data, series_id, row_time, block_start)`.
+    ins_block: PreparedStatement,
+    /// `(ts, series_id, row_time, block_start)`.
+    del_block: PreparedStatement,
+    /// `(ts, series_id, row_time)`.
+    del_blocks_partition: PreparedStatement,
+    /// `(ts, series_id, row_time, from, to)`: rows written up to `ts` only.
+    del_points_before: PreparedStatement,
 }
 
 struct MetaStmts {
@@ -355,6 +375,7 @@ struct MetaStmts {
 
 struct KvStmts {
     all: PreparedStatement,
+    get: PreparedStatement,
     put: PreparedStatement,
     del: PreparedStatement,
 }
@@ -362,6 +383,9 @@ struct KvStmts {
 struct AuditStmts {
     insert: PreparedStatement,
     select: PreparedStatement,
+    /// The table has the `signature` column (added in phase 4; a table
+    /// made earlier without `create_schema` may lack it).
+    signed: bool,
 }
 
 /// One row of `kairos_security.audit_log` (the auth crate owns the meaning).
@@ -377,6 +401,8 @@ pub struct AuditRow {
     pub outcome: String,
     pub detail: String,
     pub source: String,
+    /// Electronic signature as JSON, or empty (ADR 0021).
+    pub signature: String,
 }
 
 /// Audit rows are partitioned by UTC day (days since the epoch).
@@ -419,6 +445,10 @@ pub struct CassandraStore {
     /// Audit log (`<security keyspace>.audit_log`), prepared on first use.
     audit: OnceCell<AuditStmts>,
     caches: Mutex<Caches>,
+    /// See [`pack::CLOCK_MARGIN_MICROS`]; tests set 0.
+    pack_margin_micros: std::sync::atomic::AtomicI64,
+    /// `INSERT ... JSON` per table, for restores.
+    json_inserts: Mutex<HashMap<String, PreparedStatement>>,
 }
 
 impl CassandraStore {
@@ -432,6 +462,8 @@ impl CassandraStore {
             meta: OnceCell::new(),
             audit: OnceCell::new(),
             caches: Mutex::new(Caches::default()),
+            pack_margin_micros: std::sync::atomic::AtomicI64::new(pack::CLOCK_MARGIN_MICROS),
+            json_inserts: Mutex::default(),
         }
     }
 
@@ -444,6 +476,13 @@ impl CassandraStore {
 
     pub fn config(&self) -> &CassandraConfig {
         &self.cfg
+    }
+
+    /// Tests only: how much older than the start of a pack a row must be
+    /// to be deleted once packed (default one minute, for clock skew).
+    #[doc(hidden)]
+    pub fn set_pack_margin(&self, d: Duration) {
+        self.pack_margin_micros.store(d.as_micros() as i64, std::sync::atomic::Ordering::Relaxed);
     }
 
     async fn kv_table<'a>(&'a self, c: &Connected, jobs: bool) -> Result<&'a KvStmts> {
@@ -462,6 +501,7 @@ impl CassandraStore {
             };
             Ok(KvStmts {
                 all: prep(format!("SELECT k, v FROM {table}")).await?,
+                get: prep(format!("SELECT v FROM {table} WHERE k = ?")).await?,
                 put: prep(format!("INSERT INTO {table} (k, v) VALUES (?, ?)")).await?,
                 del: prep(format!("DELETE FROM {table} WHERE k = ?")).await?,
             })
@@ -524,6 +564,15 @@ impl CassandraStore {
         Ok(out)
     }
 
+    async fn table_get(&self, jobs: bool, key: &str) -> Result<Option<String>> {
+        let c = self.conn().await?;
+        let kv = self.kv_table(c, jobs).await?;
+        let res = c.session.execute_unpaged(&kv.get, (key,)).await.map_err(unavailable)?;
+        let rows = res.into_rows_result().map_err(err)?;
+        let v = rows.maybe_first_row::<(String,)>().map_err(err)?;
+        Ok(v.map(|(v,)| v))
+    }
+
     async fn table_put(&self, jobs: bool, key: &str, value: &str) -> Result<()> {
         let c = self.conn().await?;
         c.session.execute_unpaged(&self.kv_table(c, jobs).await?.put, (key, value)).await.map_err(unavailable)?;
@@ -539,6 +588,11 @@ impl CassandraStore {
     /// Every security record (`kairos_security.kv`).
     pub async fn kv_list(&self) -> Result<Vec<(String, String)>> {
         self.table_list(false).await
+    }
+
+    /// One security record, read now.
+    pub async fn kv_get(&self, key: &str) -> Result<Option<String>> {
+        self.table_get(false, key).await
     }
 
     pub async fn kv_put(&self, key: &str, value: &str) -> Result<()> {
@@ -560,6 +614,25 @@ impl CassandraStore {
                     p.set_execution_profile_handle(Some(c.write.clone()));
                     Ok::<_, Error>(p)
                 };
+                let signed = (
+                    prep(format!(
+                        "INSERT INTO {t} (day, time, id, actor, action, target, outcome, detail, source, signature) \
+                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) USING TTL ?"
+                    ))
+                    .await,
+                    prep(format!(
+                        "SELECT time, id, actor, action, target, outcome, detail, source, signature FROM {t} \
+                         WHERE day = ? AND time >= ? AND time <= ?"
+                    ))
+                    .await,
+                );
+                if let (Ok(insert), Ok(select)) = signed {
+                    return Ok(AuditStmts { insert, select, signed: true });
+                }
+                tracing::warn!(
+                    "{t} has no signature column: electronic signatures are not stored; \
+                     run ALTER TABLE {t} ADD signature text (or set create_schema = true)"
+                );
                 Ok(AuditStmts {
                     insert: prep(format!(
                         "INSERT INTO {t} (day, time, id, actor, action, target, outcome, detail, source) \
@@ -571,6 +644,7 @@ impl CassandraStore {
                          WHERE day = ? AND time >= ? AND time <= ?"
                     ))
                     .await?,
+                    signed: false,
                 })
             })
             .await
@@ -579,39 +653,57 @@ impl CassandraStore {
     /// Store an audit row; it expires after `ttl_secs` (0: never).
     pub async fn audit_append(&self, r: &AuditRow, ttl_secs: i32) -> Result<()> {
         let c = self.conn().await?;
-        let st = &self.audit_stmts(c).await?.insert;
-        let v = (
-            audit_day(r.time),
-            r.time,
-            &r.id,
-            &r.actor,
-            &r.action,
-            &r.target,
-            &r.outcome,
-            &r.detail,
-            &r.source,
-            ttl_secs.max(0),
-        );
-        c.session.execute_unpaged(st, v).await.map_err(unavailable)?;
+        let stmts = self.audit_stmts(c).await?;
+        let (day, ttl) = (audit_day(r.time), ttl_secs.max(0));
+        let (t, id, a, ac, tg, o, d, s) =
+            (r.time, &r.id, &r.actor, &r.action, &r.target, &r.outcome, &r.detail, &r.source);
+        if stmts.signed {
+            let v = (day, t, id, a, ac, tg, o, d, s, &r.signature, ttl);
+            c.session.execute_unpaged(&stmts.insert, v).await.map_err(unavailable)?;
+        } else {
+            if !r.signature.is_empty() {
+                return Err(Error::Storage(
+                    "the audit table cannot store electronic signatures (no signature column)".into(),
+                ));
+            }
+            let v = (day, t, id, a, ac, tg, o, d, s, ttl);
+            c.session.execute_unpaged(&stmts.insert, v).await.map_err(unavailable)?;
+        }
         Ok(())
     }
 
     /// Audit rows of one day between `from` and `to`, newest first.
     pub async fn audit_rows(&self, day: i64, from: i64, to: i64) -> Result<Vec<AuditRow>> {
         let c = self.conn().await?;
-        let st = self.audit_stmts(c).await?.select.clone();
-        type Row = (i64, String, String, String, String, String, String, String);
-        let mut rows = c
-            .session
-            .execute_iter(st, (day, from, to))
-            .await
-            .map_err(unavailable)?
-            .rows_stream::<Row>()
-            .map_err(err)?;
+        let stmts = self.audit_stmts(c).await?;
+        let st = stmts.select.clone();
         let mut out = Vec::new();
-        while let Some(r) = rows.next().await {
-            let (time, id, actor, action, target, outcome, detail, source) = r.map_err(unavailable)?;
-            out.push(AuditRow { time, id, actor, action, target, outcome, detail, source });
+        let pager = c.session.execute_iter(st, (day, from, to)).await.map_err(unavailable)?;
+        if stmts.signed {
+            type Row = (i64, String, String, String, String, String, String, String, Option<String>);
+            let mut rows = pager.rows_stream::<Row>().map_err(err)?;
+            while let Some(r) = rows.next().await {
+                let (time, id, actor, action, target, outcome, detail, source, signature) = r.map_err(unavailable)?;
+                let signature = signature.unwrap_or_default();
+                out.push(AuditRow { time, id, actor, action, target, outcome, detail, source, signature });
+            }
+        } else {
+            type Row = (i64, String, String, String, String, String, String, String);
+            let mut rows = pager.rows_stream::<Row>().map_err(err)?;
+            while let Some(r) = rows.next().await {
+                let (time, id, actor, action, target, outcome, detail, source) = r.map_err(unavailable)?;
+                out.push(AuditRow {
+                    time,
+                    id,
+                    actor,
+                    action,
+                    target,
+                    outcome,
+                    detail,
+                    source,
+                    signature: String::new(),
+                });
+            }
         }
         Ok(out)
     }
@@ -765,22 +857,27 @@ impl CassandraStore {
         let pieces = read_pieces(&rows, start, end, if split { self.cfg.split_slices } else { 1 });
         let parts: Vec<Vec<Point>> = stream::iter(pieces)
             .map(|(row, from, to)| async move {
-                let mut points = Vec::new();
-                let mut rows = c
-                    .session
-                    .execute_iter(c.st.sel_points.clone(), (id, row, from, to))
-                    .await
-                    .map_err(unavailable)?
-                    .rows_stream::<(i64, Vec<u8>)>()
-                    .map_err(err)?;
-                while let Some(r) = rows.next().await {
-                    let (ts, v) = r.map_err(row_err)?;
-                    match decode_value(ts, &v) {
-                        Some(p) => points.push(p),
-                        None => tracing::warn!(series_id = id, ts, "cassandra: skipping undecodable value"),
+                let rows = async {
+                    let mut points = Vec::new();
+                    let mut rows = c
+                        .session
+                        .execute_iter(c.st.sel_points.clone(), (id, row, from, to))
+                        .await
+                        .map_err(unavailable)?
+                        .rows_stream::<(i64, Vec<u8>)>()
+                        .map_err(err)?;
+                    while let Some(r) = rows.next().await {
+                        let (ts, v) = r.map_err(row_err)?;
+                        match decode_value(ts, &v) {
+                            Some(p) => points.push(p),
+                            None => tracing::warn!(series_id = id, ts, "cassandra: skipping undecodable value"),
+                        }
                     }
-                }
-                Ok::<_, Error>(points)
+                    Ok::<_, Error>(points)
+                };
+                let blocks = read_blocks(c, &c.st.sel_blocks, id, row, from, to);
+                let (rows, blocks) = futures::try_join!(rows, blocks)?;
+                Ok::<_, Error>(merge_points(rows, blocks.into_iter().flat_map(|(_, _, p)| p).collect()))
             })
             .buffered(self.cfg.concurrency.max(1))
             .try_collect()
@@ -802,6 +899,116 @@ impl CassandraStore {
             out.push(r.map_err(row_err)?.0);
         }
         Ok(out)
+    }
+}
+
+/// Width of a compressed block: one hour. Divides [`ROW_WIDTH`], so a
+/// block never crosses a partition.
+pub const BLOCK_WIDTH: i64 = 3_600_000;
+
+/// Start of the block window holding `ts`.
+pub fn block_start(ts: Timestamp) -> i64 {
+    ts.saturating_sub(ts.rem_euclid(BLOCK_WIDTH))
+}
+
+/// Microseconds since the epoch: the Cassandra write time of block
+/// statements, so a later delete always shadows an earlier pack.
+pub(crate) fn now_micros() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_micros() as i64).unwrap_or(0)
+}
+
+/// Blocks of one partition that overlap `[from, to]`: `(block_start, raw
+/// bytes, points in [from, to])`. A block that does not decode is skipped
+/// with a warning (its points are unreadable either way).
+async fn read_blocks(
+    c: &Connected,
+    st: &PreparedStatement,
+    id: i64,
+    row: i64,
+    from: Timestamp,
+    to: Timestamp,
+) -> Result<Vec<(i64, Vec<u8>, Vec<Point>)>> {
+    let mut out = Vec::new();
+    let lo = block_start(from).max(row);
+    let mut rows = c
+        .session
+        .execute_iter(st.clone(), (id, row, lo, to))
+        .await
+        .map_err(unavailable)?
+        .rows_stream::<(i64, Vec<u8>)>()
+        .map_err(err)?;
+    while let Some(r) = rows.next().await {
+        let (start, data) = r.map_err(row_err)?;
+        match blocks::decode(&data) {
+            Ok(mut pts) => {
+                pts.retain(|p| p.ts >= from && p.ts <= to);
+                out.push((start, data, pts));
+            }
+            Err(e) => tracing::warn!(series_id = id, block_start = start, error = %e, "cassandra: skipping a block"),
+        }
+    }
+    Ok(out)
+}
+
+/// Join row points and block points (each sorted by time); a row wins over
+/// a block point with the same timestamp, since rows are always newer.
+pub(crate) fn merge_points(rows: Vec<Point>, blocks: Vec<Point>) -> Vec<Point> {
+    if blocks.is_empty() {
+        return rows;
+    }
+    if rows.is_empty() {
+        return blocks;
+    }
+    let mut out = Vec::with_capacity(rows.len() + blocks.len());
+    let mut b = blocks.into_iter().peekable();
+    for r in rows {
+        while let Some(p) = b.next_if(|p| p.ts <= r.ts) {
+            if p.ts < r.ts {
+                out.push(p);
+            }
+        }
+        out.push(r);
+    }
+    out.extend(b);
+    out
+}
+
+impl CassandraStore {
+    /// Remove the points in `[from, to]` (inside partition `row`) from its
+    /// blocks: whole blocks are deleted, others rewritten without them.
+    async fn delete_from_blocks(&self, c: &Connected, id: i64, row: i64, from: Timestamp, to: Timestamp) -> Result<()> {
+        let t = now_micros();
+        let lo = block_start(from).max(row);
+        let mut found = Vec::new();
+        let mut rows = c
+            .session
+            .execute_iter(c.st.sel_blocks_q.clone(), (id, row, lo, to))
+            .await
+            .map_err(unavailable)?
+            .rows_stream::<(i64, Vec<u8>)>()
+            .map_err(err)?;
+        while let Some(r) = rows.next().await {
+            found.push(r.map_err(row_err)?);
+        }
+        for (start, data) in found {
+            if from <= start && start + BLOCK_WIDTH - 1 <= to {
+                c.session.execute_unpaged(&c.st.del_block, (t, id, row, start)).await.map_err(unavailable)?;
+                continue;
+            }
+            let mut pts = blocks::decode(&data).map_err(|e| Error::Storage(format!("cassandra: {e}")))?;
+            let n = pts.len();
+            pts.retain(|p| p.ts < from || p.ts > to);
+            if pts.len() == n {
+                continue;
+            }
+            match blocks::encode(&pts) {
+                Ok(enc) => {
+                    c.session.execute_unpaged(&c.st.ins_block, (t, enc, id, row, start)).await.map_err(unavailable)?
+                }
+                Err(_) => c.session.execute_unpaged(&c.st.del_block, (t, id, row, start)).await.map_err(unavailable)?,
+            };
+        }
+        Ok(())
     }
 }
 
@@ -905,6 +1112,60 @@ async fn connect(cfg: &CassandraConfig) -> Result<Connected> {
         del_series_shard: prep(format!("DELETE FROM {ks}.series WHERE metric = ? AND shard = ?"), w).await?,
         del_string: prep(format!("DELETE FROM {ks}.string_index WHERE kind = ? AND value = ?"), w).await?,
         release_version: prep("SELECT release_version FROM system.local".into(), r).await?,
+        sel_blocks: prep(
+            format!(
+                "SELECT block_start, data FROM {ks}.point_blocks WHERE series_id = ? AND row_time = ? \
+                 AND block_start >= ? AND block_start <= ?"
+            ),
+            r,
+        )
+        .await?,
+        sel_blocks_q: prep(
+            format!(
+                "SELECT block_start, data FROM {ks}.point_blocks WHERE series_id = ? AND row_time = ? \
+                 AND block_start >= ? AND block_start <= ?"
+            ),
+            w,
+        )
+        .await?,
+        sel_points_q: {
+            let mut st = prep(
+                format!("SELECT ts, v FROM {ks}.points WHERE series_id = ? AND row_time = ? AND ts >= ? AND ts <= ?"),
+                w,
+            )
+            .await?;
+            st.set_page_size(POINTS_PAGE_SIZE);
+            st
+        },
+        ins_block: prep(
+            format!(
+                "UPDATE {ks}.point_blocks USING TIMESTAMP ? SET data = ? \
+                 WHERE series_id = ? AND row_time = ? AND block_start = ?"
+            ),
+            w,
+        )
+        .await?,
+        del_block: prep(
+            format!(
+                "DELETE FROM {ks}.point_blocks USING TIMESTAMP ? \
+                 WHERE series_id = ? AND row_time = ? AND block_start = ?"
+            ),
+            w,
+        )
+        .await?,
+        del_blocks_partition: prep(
+            format!("DELETE FROM {ks}.point_blocks USING TIMESTAMP ? WHERE series_id = ? AND row_time = ?"),
+            w,
+        )
+        .await?,
+        del_points_before: prep(
+            format!(
+                "DELETE FROM {ks}.points USING TIMESTAMP ? \
+                 WHERE series_id = ? AND row_time = ? AND ts >= ? AND ts <= ?"
+            ),
+            w,
+        )
+        .await?,
     };
     tracing::info!(contact_points = ?cfg.contact_points, keyspace = %ks, "connected to cassandra");
     Ok(Connected { session, st, write })
@@ -943,6 +1204,10 @@ async fn create_schema(session: &Session, cfg: &CassandraConfig) -> Result<()> {
              PRIMARY KEY ((series_id, row_time), ts)) WITH CLUSTERING ORDER BY (ts ASC)"
         ),
         format!("CREATE TABLE IF NOT EXISTS {ks}.string_index (kind text, value text, PRIMARY KEY ((kind), value))"),
+        format!(
+            "CREATE TABLE IF NOT EXISTS {ks}.point_blocks (series_id bigint, row_time bigint, block_start bigint, \
+             data blob, PRIMARY KEY ((series_id, row_time), block_start)) WITH CLUSTERING ORDER BY (block_start ASC)"
+        ),
         format!("CREATE TABLE IF NOT EXISTS {ks}.jobs (k text PRIMARY KEY, v text)"),
         format!(
             "CREATE TABLE IF NOT EXISTS {ks}.metadata (service text, service_key text, key text, value text, \
@@ -956,9 +1221,11 @@ async fn create_schema(session: &Session, cfg: &CassandraConfig) -> Result<()> {
         format!("CREATE TABLE IF NOT EXISTS {sks}.leases (name text PRIMARY KEY, holder text)"),
         format!(
             "CREATE TABLE IF NOT EXISTS {sks}.audit_log (day bigint, time bigint, id text, actor text, \
-             action text, target text, outcome text, detail text, source text, \
+             action text, target text, outcome text, detail text, source text, signature text, \
              PRIMARY KEY ((day), time, id)) WITH CLUSTERING ORDER BY (time DESC, id ASC)"
         ),
+        // Tables made before electronic signatures (ADR 0021).
+        format!("ALTER TABLE {sks}.audit_log ADD IF NOT EXISTS signature text"),
     ];
     for q in ddl {
         session.query_unpaged(q, &[]).await.map_err(err)?;
@@ -1156,7 +1423,7 @@ impl PointStore for CassandraStore {
                 let (a, b) = (start.max(row), end.min(row + ROW_WIDTH - 1));
                 futs.push(async move {
                     c.session.execute_unpaged(&c.st.del_points_range, (id, row, a, b)).await.map_err(unavailable)?;
-                    Ok::<_, Error>(())
+                    self.delete_from_blocks(c, id, row, a, b).await
                 });
                 row += ROW_WIDTH;
             }
@@ -1178,11 +1445,17 @@ impl PointStore for CassandraStore {
                     // `series_rows` entries stay: other nodes may have them cached.
                     if start <= row && row + ROW_WIDTH - 1 <= end {
                         c.session.execute_unpaged(&c.st.del_points_partition, (id, row)).await.map_err(unavailable)?;
+                        c.session
+                            .execute_unpaged(&c.st.del_blocks_partition, (now_micros(), id, row))
+                            .await
+                            .map_err(unavailable)?;
                     } else {
                         c.session
                             .execute_unpaged(&c.st.del_points_range, (id, row, start, end))
                             .await
                             .map_err(unavailable)?;
+                        let (a, b) = (start.max(row), end.min(row + ROW_WIDTH - 1));
+                        self.delete_from_blocks(c, id, row, a, b).await?;
                     }
                 }
                 Ok::<_, Error>(())
@@ -1209,6 +1482,10 @@ impl PointStore for CassandraStore {
                 while let Some(r) = rows.next().await {
                     let row = r.map_err(row_err)?.0;
                     c.session.execute_unpaged(&c.st.del_points_partition, (id, row)).await.map_err(unavailable)?;
+                    c.session
+                        .execute_unpaged(&c.st.del_blocks_partition, (now_micros(), id, row))
+                        .await
+                        .map_err(unavailable)?;
                 }
                 c.session.execute_unpaged(&c.st.del_series_rows, (id,)).await.map_err(unavailable)?;
                 for (k, v) in tags {

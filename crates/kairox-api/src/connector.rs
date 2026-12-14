@@ -364,7 +364,7 @@ impl ConnectorService {
         // metrics may write only those.
         let refused = batches.iter().find_map(|b| kairox_query::corrections::check_name(&b.name).err()).or_else(|| {
             self.security
-                .check_metrics(principal, batches.iter().map(|b| b.name.as_str()), Permission::Write)
+                .check_series(principal, batches.iter().map(|b| (b.name.as_str(), &b.tags)), Permission::Write)
                 .err()
                 .map(|e| match e {
                     AuthError::Unauthenticated(m) | AuthError::Forbidden(m) => m,
@@ -373,6 +373,11 @@ impl ConnectorService {
         if let Some(m) = refused {
             reg.batches_rejected.fetch_add(1, Relaxed);
             return ack(S::Rejected, m, 0);
+        }
+        // A caller over its ingest rate retries later, as when the WAL is full.
+        if self.api.check_ingest_rate_of(&self.security, principal, &batches).is_err() {
+            let rate = self.security.limits_of(principal).ingest_points_per_second.unwrap_or_default();
+            return ack(S::Retry, format!("over the ingest limit of {rate} points per second; retry shortly"), 0);
         }
         match self.api.ingest(batches).await {
             Ok(points) => {

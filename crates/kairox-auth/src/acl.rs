@@ -4,6 +4,61 @@
 //! protects depends on the access mode (see [`crate::AccessMode`]).
 
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+/// Tag conditions of a rule: for every tag key listed, a series must carry
+/// one of the listed values (AND across keys, OR within a key), like a
+/// query's tag filter. Empty: every series of the matching metrics.
+pub type TagConditions = BTreeMap<String, Vec<String>>;
+
+/// Most tag keys in one rule's conditions.
+pub const MAX_TAG_KEYS: usize = 16;
+/// Most values of one tag key in a rule's conditions.
+pub const MAX_TAG_VALUES: usize = 100;
+
+/// Check and tidy tag conditions typed by an admin: keys and values
+/// trimmed, values de-duplicated and sorted.
+pub fn check_tags(t: &TagConditions) -> Result<TagConditions, String> {
+    if t.len() > MAX_TAG_KEYS {
+        return Err(format!("a rule may have at most {MAX_TAG_KEYS} tag conditions"));
+    }
+    let mut out = TagConditions::new();
+    for (k, vals) in t {
+        let k = k.trim();
+        if k.is_empty() || k.len() > 256 || k.chars().any(|c| c.is_control()) {
+            return Err(format!("tag name '{k}' must be 1 to 256 characters without control characters"));
+        }
+        let mut vs: Vec<String> = vals.iter().map(|v| v.trim().to_string()).filter(|v| !v.is_empty()).collect();
+        vs.sort();
+        vs.dedup();
+        if vs.is_empty() {
+            return Err(format!("give at least one value for tag '{k}'"));
+        }
+        if vs.len() > MAX_TAG_VALUES {
+            return Err(format!("tag '{k}' may list at most {MAX_TAG_VALUES} values"));
+        }
+        if let Some(v) = vs.iter().find(|v| v.len() > 256 || v.chars().any(|c| c.is_control())) {
+            return Err(format!("tag value '{v}' must be at most 256 characters without control characters"));
+        }
+        if out.insert(k.to_string(), vs).is_some() {
+            return Err(format!("tag '{k}' is listed twice"));
+        }
+    }
+    Ok(out)
+}
+
+/// `site=plant1|plant2, line=a`, or `every series` when empty.
+pub fn tags_text(t: &TagConditions) -> String {
+    if t.is_empty() {
+        return "every series".into();
+    }
+    t.iter().map(|(k, v)| format!("{k}={}", v.join("|"))).collect::<Vec<_>>().join(", ")
+}
+
+/// Do the series' tags meet the conditions?
+pub fn tags_match(cond: &TagConditions, tags: &kairox_core::Tags) -> bool {
+    cond.iter().all(|(k, want)| tags.get(k).is_some_and(|v| want.iter().any(|w| w == v)))
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -26,6 +81,16 @@ pub struct KeyRule {
     /// Exact name, `prefix.*` or a glob with `*`; `*` is every metric.
     pub pattern: String,
     pub permission: Permission,
+    /// Only series with these tag values (empty: every series).
+    #[serde(default)]
+    pub tags: TagConditions,
+}
+
+impl KeyRule {
+    /// A rule for every series of the metrics matching `pattern`.
+    pub fn new(pattern: impl Into<String>, permission: Permission) -> Self {
+        KeyRule { pattern: pattern.into(), permission, tags: TagConditions::new() }
+    }
 }
 
 /// `cpu.load` (exact), `app.payments.*` (prefix) or `*.latency` (glob, `*`
@@ -108,6 +173,9 @@ pub struct AclRule {
     /// Exact name, `prefix.*` or a glob with `*`.
     pub pattern: String,
     pub permission: Permission,
+    /// Only series with these tag values (empty: every series).
+    #[serde(default)]
+    pub tags: TagConditions,
     /// Milliseconds since the epoch.
     pub created: i64,
 }

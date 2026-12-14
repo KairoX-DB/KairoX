@@ -82,6 +82,7 @@ kairox`) after renewing the files. See [TLS](../../security/tls/).
 | `segment_bytes` | `67108864` (64 MiB) | Segment file size |
 | `sync` | `"fsync"` | `fsync`: acknowledge after fsync. `os`: acknowledge after the OS write (faster, may lose the last moments on power loss). |
 | `replay_points_per_sec` | `0` | Cap on catch-up rate into Cassandra after an outage (0 = no cap) |
+| `tail_max_points` | `1000000` | Unflushed points kept in memory so queries include them (0 = off) |
 
 See [Write-ahead log](../../architecture/wal/).
 
@@ -105,6 +106,34 @@ Background jobs: [export, import and backup](../../api/jobs/).
 | `access_mode` | `"passwordless"` | `passwordless`, `mixed` or `authenticated`. See [Security model](../../security/overview/). |
 | `audit_retention_days` | `365` | Days [audit events](../../security/audit/) are kept in Cassandra. |
 | `audit_file_mb` | `64` | Memory backend: size of `audit.jsonl` before it is rotated. |
+| `password_min_length` | `12` | Shortest new password (8 to 128). |
+| `session_max_hours` | `12` | A web UI sign-in ends this long after it began. |
+| `session_idle_minutes` | `0` | Sign out of the web UI after this many idle minutes; 0 never. |
+| `signatures.corrections`, `.deletes`, `.settings`, `.accounts`, `.restores` | `false` | Require an [electronic signature](../../security/signatures/) for that kind of action. |
+| `login_banner` | `""` | Notice shown on the sign-in page (several lines); empty for none. Also in `GET /api/v1/auth/status`. |
+| `login_banner_accept` | `false` | People must tick "I agree" to the notice before signing in. |
+| `lockout_failures` | `5` | Lock an account after this many wrong passwords (sign-ins, Basic, signatures); 0 never locks. |
+| `lockout_window_minutes` | `15` | Failures older than this are forgotten. |
+| `lockout_minutes` | `15` | How long a lock lasts (unlock sooner on Security > Users, or `kairox unlock <name>`). |
+| `api_key_max_days` | `0` | New [API keys](../../security/api-keys/) must expire within this many days; 0 no limit. |
+| `audit_required` | `false` | Refuse changes (503) while the [audit log](../../security/audit/) cannot record them (`KAIROX_AUDIT_REQUIRED`). Recommended for regulated sites. |
+| `trusted_origins` | `[]` | Extra web addresses (`https://name`) whose pages may send changes with the UI's session cookie, for a reverse proxy that does not pass the Host header. |
+
+### Cluster-wide settings
+
+The security policy applies to every server of a cluster:
+`password_min_length`, `session_max_hours`, `session_idle_minutes`,
+`login_banner`, `login_banner_accept`, `lockout_failures`,
+`lockout_window_minutes`, `lockout_minutes`, `api_key_max_days`,
+`audit_required` and every `signatures.*` switch. A change on the Settings
+page of any server is saved in the shared security store (Cassandra, with
+users, access rules and limits; `security.json` with the memory backend) and
+the other servers apply it within about 30 seconds. On the first start after
+an upgrade, a server copies its own values (from the Settings page or this
+file) into the shared store for keys not saved there yet. Once saved
+cluster-wide, a value overrides the file; an environment variable (such as
+`KAIROX_AUDIT_REQUIRED`) still wins on its server. Every other setting is
+per server.
 
 ## `[kafka]`
 
@@ -128,6 +157,27 @@ Optional Kafka / Redpanda tier, off by default. See
 | `fetch_max_bytes` | `8388608` | Most bytes one fetch reads from a partition |
 | `fetch_max_wait_ms` | `500` | How long a fetch waits for new records |
 | `request_timeout_ms` | `10000` | A write the brokers do not acknowledge in time gets 503 |
+
+### `[kafka.tls]`
+
+| Key | Default | Meaning |
+|---|---|---|
+| `enabled` | `false` | Encrypt the connection to the brokers (SSL or SASL_SSL listeners) |
+| `ca_file` | unset | CA that signed the brokers' certificates (PEM); unset uses the system's trusted CAs |
+| `cert_file` | unset | Client certificate (PEM), for brokers that require one (mutual TLS) |
+| `key_file` | unset | Its private key (PEM) |
+
+### `[kafka.sasl]`
+
+| Key | Default | Meaning |
+|---|---|---|
+| `mechanism` | `"none"` | `none`, `plain`, `scram-sha-256` or `scram-sha-512` |
+| `username` | unset | Kafka user to sign in as |
+| `password` | unset | Its password; better from `KAIROX_KAFKA_SASL_PASSWORD` |
+
+PLAIN sends the password as is: use it only with TLS on (KairoX logs a
+warning otherwise). **Settings → Kafka tier → Test connection** connects
+with the values on the page and reports what failed.
 
 ## Production example
 

@@ -333,3 +333,101 @@ async fn string_boolean_and_state_values() {
     let at = json!([{"name": "at_time", "sampling": {"value": 20, "unit": "milliseconds"}}]);
     assert_eq!(run(q("pump.state", at)).await, json!([[0, "RUN"], [20, "STOP"], [40, "RUN"]]));
 }
+
+/// A storage backend that is down: every read and write fails with
+/// `Unavailable`, as Cassandra does when it cannot be reached.
+struct DownBackend;
+
+fn down<T>() -> kairox_core::Result<T> {
+    Err(kairox_core::Error::Unavailable("cassandra: down".into()))
+}
+
+#[async_trait::async_trait]
+impl kairox_storage::SeriesIndex for DownBackend {
+    async fn metric_names(&self) -> kairox_core::Result<Vec<String>> {
+        down()
+    }
+    async fn tag_names(&self) -> kairox_core::Result<Vec<String>> {
+        down()
+    }
+    async fn tag_values(&self) -> kairox_core::Result<Vec<String>> {
+        down()
+    }
+    async fn series(
+        &self,
+        _: &str,
+        _: &kairox_storage::TagFilter,
+        _: i64,
+        _: i64,
+    ) -> kairox_core::Result<Vec<kairox_core::Tags>> {
+        down()
+    }
+}
+
+#[async_trait::async_trait]
+impl kairox_storage::MetaStore for DownBackend {
+    async fn health(&self) -> kairox_core::Result<()> {
+        down()
+    }
+}
+
+#[async_trait::async_trait]
+impl kairox_storage::PointStore for DownBackend {
+    async fn write(&self, _: Vec<kairox_core::WriteBatch>) -> kairox_core::Result<()> {
+        down()
+    }
+    async fn scan(
+        &self,
+        _: &str,
+        _: i64,
+        _: i64,
+        _: &kairox_storage::TagFilter,
+    ) -> kairox_core::Result<Vec<kairox_storage::SeriesData>> {
+        down()
+    }
+    async fn delete_range(&self, _: &str, _: i64, _: i64, _: &kairox_storage::TagFilter) -> kairox_core::Result<()> {
+        down()
+    }
+    async fn delete_metric(&self, _: &str) -> kairox_core::Result<()> {
+        down()
+    }
+}
+
+/// Field report: with Cassandra down, queries failed with 503 although the
+/// write-ahead log held the points. They are answered from the log, with
+/// `X-KairoX-Partial: storage-unavailable`.
+#[tokio::test(flavor = "multi_thread")]
+async fn storage_down_query_answers_from_the_wal_marked_partial() {
+    use kairox_storage::buffered::{BufferConfig, BufferedStore};
+    let dir = tempfile::tempdir().unwrap();
+    let store =
+        BufferedStore::open(Arc::new(DownBackend), BufferConfig::new(kairox_wal::WalConfig::new(dir.path()))).unwrap();
+    let app = router(Arc::new(store));
+    let (s, _) = post_json(&app, "/api/v1/datapoints", seed()).await;
+    assert_eq!(s, 204);
+    let q = json!({"start_absolute": 0, "metrics": [{"name": "cpu"}]});
+    let req = axum::http::Request::post("/api/v1/datapoints/query")
+        .header("content-type", "application/json")
+        .body(axum::body::Body::from(q.to_string()))
+        .unwrap();
+    let (s, h, r) = kairox_integration_tests::send_full(&app, req).await;
+    assert_eq!(s, 200, "{r}");
+    assert_eq!(h.get("x-kairox-partial").unwrap(), "storage-unavailable");
+    assert!(r["queries"][0]["sample_size"].as_u64().unwrap() > 0, "{r}");
+
+    // A healthy store answers without the header.
+    let app = app_with_seed().await;
+    let req = axum::http::Request::post("/api/v1/datapoints/query")
+        .header("content-type", "application/json")
+        .body(axum::body::Body::from(q.to_string()))
+        .unwrap();
+    let (s, h, _) = kairox_integration_tests::send_full(&app, req).await;
+    assert_eq!(s, 200);
+    assert!(h.get("x-kairox-partial").is_none());
+}
+
+async fn app_with_seed() -> axum::Router {
+    let a = app();
+    assert_eq!(post_json(&a, "/api/v1/datapoints", seed()).await.0, 204);
+    a
+}

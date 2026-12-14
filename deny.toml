@@ -7,6 +7,12 @@ all-features = true
 [advisories]
 version = 2
 yanked = "deny"
+# Accepted, re-check when the crates that pull them in update
+# (docs/security/iec62443-4-2-sl2.md, supply chain check).
+ignore = [
+    { id = "RUSTSEC-2026-0543", reason = "chrono unmaintained; transitive via scylla, object_store, parquet, rskafka; KairoX uses jiff" },
+    { id = "RUSTSEC-2026-0542", reason = "humantime unmaintained; transitive via object_store" },
+]
 
 [licenses]
 version = 2

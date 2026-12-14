@@ -8,6 +8,26 @@ All notable changes to KairoX are recorded here. The format follows
 
 ### Fixed
 
+- In a cluster without shared job storage, every server lists finished jobs
+  (picked up from the shared records within about 30 seconds) and names the
+  server holding a job's files (`node`); downloads and restores elsewhere
+  say which server to use, and the Snapshots page suggests shared storage.
+- The data folder is created with mode 0750 (no access for others, as the
+  IQ check requires) by the release bundle installer, the Docker image and
+  the systemd unit; the installer fixes it on upgrade, and KairoX removes
+  access for others from its data folder on every start.
+- A fresh install can restore a database snapshot taken elsewhere: upload
+  the `.kxsnap` file on Jobs > Database snapshots
+  (`POST /api/v1/jobs/snapshots/upload`); it is checked completely before it
+  is listed. Size limit `jobs.snapshot_upload_max_gb` (default 50 GB).
+- The security policy (electronic signature switches, password length,
+  session limits, lockout, sign-in notice, API key life, audit-safe changes)
+  applies to every server of a cluster: it is kept in the shared security
+  store like users and access rules, not per server in `settings.json`.
+  Existing per-server values are copied there on upgrade.
+- Queries no longer fail with 503 while Cassandra is down: they answer with
+  the points still in the write-ahead log, marked with the response header
+  `X-KairoX-Partial: storage-unavailable` and a warning in the Query explorer.
 - Every web UI page needs a sign-in in every access mode (passwordless and
   mixed mode showed the pages to anyone). The endpoints only the UI uses,
   `/api/v1/jobs*` and `/api/v1/stats`, now need a signed-in user or an API
@@ -29,6 +49,19 @@ All notable changes to KairoX are recorded here. The format follows
   set aside 28,714 of 504,000,000 points).
 
 ### Added
+
+- IEC 62443 SL2 gaps closed (ADR 0022): a sign-in notice
+  (`security.login_banner`, optionally with "I agree"; in
+  `GET /api/v1/auth/status`); API key expiry (`expires` on create,
+  `PATCH /api/v1/apikeys/{id}`, `security.api_key_max_days`, a 14-day
+  warning on the API keys page); account lockout after 5 failed sign-ins or
+  signatures in 15 minutes (configurable, cluster-wide, audited, unlock on
+  the Users page, `GET/DELETE /api/v1/lockouts`, `kairox unlock <name>`);
+  Content-Security-Policy, Permissions-Policy and Cross-Origin-Opener-Policy
+  headers, and an Origin check on changes made with the UI's session cookie
+  (`security.trusted_origins` for reverse proxies); audit-safe changes
+  (`security.audit_required`: changes are refused with 503 while the audit
+  log cannot record them).
 
 - Automatic HTTPS certificate: turn on Settings → HTTPS → Automatic
   certificate (`[http] self_signed_tls = true`, or `KAIROX_SELF_SIGNED_TLS=true`
@@ -287,6 +320,11 @@ All notable changes to KairoX are recorded here. The format follows
   path (ADR 0010). A `[telnet]` section now stops the server at start-up.
 
 ### Changed
+
+- Accounts are locked for 15 minutes after 5 wrong passwords within 15
+  minutes (new default; `security.lockout_failures = 0` turns it off).
+  `Referrer-Policy` is `same-origin` (was `no-referrer`): other sites still
+  get no Referer.
 
 - Range aggregators without `sampling` now use 1 millisecond buckets
   (KairosDB default) instead of one bucket for the whole query.

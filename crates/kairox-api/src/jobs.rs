@@ -5,6 +5,7 @@
 //! | `GET    /api/v1/jobs`                     | read  | your jobs (an admin sees every job)        |
 //! | `POST   /api/v1/jobs`                     | read  | `{type: "export", ...}`; `import` (from job storage) needs write; `config_backup` admin |
 //! | `POST   /api/v1/jobs/import`              | write | body: the file; `?format=&dry_run=&file_name=`; `X-Passphrase` header for encrypted files |
+//! | `POST   /api/v1/jobs/snapshots/upload`    | admin | body: a database snapshot file; `?file_name=&keep_days=`; checked, then listed |
 //! | `GET    /api/v1/jobs/storage/test`        | admin | check the configured job storage           |
 //! | `GET    /api/v1/jobs/{id}`                | read  | one job                                    |
 //! | `POST   /api/v1/jobs/{id}/cancel`         | read  | stop a queued or running job               |
@@ -61,6 +62,7 @@ pub fn routes(st: JobsState) -> Router {
     Router::new()
         .route("/api/v1/jobs", get(list).post(submit))
         .route("/api/v1/jobs/import", post(import).layer(axum::extract::DefaultBodyLimit::max(UPLOAD_LIMIT)))
+        .route("/api/v1/jobs/snapshots/upload", post(upload_snapshot).layer(axum::extract::DefaultBodyLimit::disable()))
         .route("/api/v1/jobs/storage/test", get(test_storage))
         .route("/api/v1/jobs/{id}", get(one).delete(remove))
         .route("/api/v1/jobs/{id}/cancel", post(cancel))
@@ -117,6 +119,68 @@ fn export_allowed(st: &JobsState, p: &Principal, metrics: &[String]) -> Result<(
     })
 }
 
+/// Rules with tag conditions: an export must stay inside the series the
+/// caller may read. With one condition set for every metric the export's
+/// tag filter is narrowed to it; otherwise the export must already ask for
+/// series inside one of them.
+fn export_tags(st: &JobsState, p: &Principal, spec: &mut kairox_jobs::export::ExportSpec) -> Result<(), Response> {
+    use kairox_auth::SeriesScope;
+    if !st.security.has_tag_conditions(p) {
+        return Ok(());
+    }
+    let asked = kairox_storage::TagFilter { tags: spec.tags.clone() };
+    let mut narrowed: Option<kairox_storage::TagFilter> = None;
+    for m in &spec.metrics {
+        let m = m.trim();
+        let fs = match st.security.series_scope(p, m, Permission::Read) {
+            SeriesScope::All => continue,
+            SeriesScope::Nothing => {
+                return Err(err(StatusCode::FORBIDDEN, format!("no permission to read metric '{m}'")));
+            }
+            SeriesScope::Only(fs) => fs,
+        };
+        if fs.iter().any(|f| asked.within(f)) {
+            continue;
+        }
+        let one = match fs.as_slice() {
+            [f] => asked.intersect(f),
+            _ => None,
+        };
+        match (one, &narrowed) {
+            (Some(n), None) => narrowed = Some(n),
+            (Some(n), Some(prev)) if *prev == n => {}
+            _ => {
+                let allowed: Vec<String> = fs.iter().map(|f| kairox_auth::acl::tags_text(&f.tags)).collect();
+                return Err(err(
+                    StatusCode::FORBIDDEN,
+                    format!(
+                        "'{m}': you may read only series with {}; set the export's tags to one of these",
+                        allowed.join(" or ")
+                    ),
+                ));
+            }
+        }
+    }
+    if let Some(n) = narrowed {
+        // Every metric the export reads must allow the narrowed filter.
+        for m in &spec.metrics {
+            let inside = match st.security.series_scope(p, m.trim(), Permission::Read) {
+                SeriesScope::All => true,
+                SeriesScope::Nothing => false,
+                SeriesScope::Only(fs) => fs.iter().any(|f| n.within(f)),
+            };
+            if !inside {
+                return Err(err(
+                    StatusCode::FORBIDDEN,
+                    format!("'{}': your rules differ by metric; export these metrics separately", m.trim()),
+                ));
+            }
+        }
+        spec.tags = n.tags;
+    }
+    Ok(())
+}
+
 /// The job, if `p` may see it (404 otherwise, so ids do not leak).
 fn visible(st: &JobsState, p: &Principal, id: &str) -> Result<Job, Response> {
     st.jobs
@@ -150,14 +214,17 @@ async fn submit(State(st): State<JobsState>, req: Request) -> Response {
         }
         // Reads a whole other keyspace and writes any metric.
         JobSpec::ImportKairosdb(_) | JobSpec::ConfigBackup(_) => Need::Admin,
-        // Deletes stored points.
-        JobSpec::Compress(_) => Need::Admin,
+        // Deletes stored points; rewrites storage.
+        JobSpec::Compress(_) | JobSpec::PackBlocks(_) => Need::Admin,
+        // Every stored point, in or out.
+        JobSpec::DbSnapshot(_) | JobSpec::DbRestore(_) => Need::Admin,
     };
     if let Err(r) = allowed(&st, &p, need) {
         return r;
     }
-    if let JobSpec::Export(e) = &spec
-        && let Err(r) = export_allowed(&st, &p, &e.metrics)
+    let mut spec = spec;
+    if let JobSpec::Export(e) = &mut spec
+        && let Err(r) = export_allowed(&st, &p, &e.metrics).and_then(|()| export_tags(&st, &p, e))
     {
         return r;
     }
@@ -291,6 +358,84 @@ async fn import(State(st): State<JobsState>, Query(q): Query<ImportParams>, req:
     }
 }
 
+#[derive(Deserialize)]
+struct SnapshotUploadParams {
+    file_name: Option<String>,
+    keep_days: Option<u32>,
+}
+
+/// A database snapshot file from another installation (or saved
+/// elsewhere): streamed to the job folder, its header checked at once,
+/// then a `db_snapshot` job reads it completely and lists it for restore.
+async fn upload_snapshot(State(st): State<JobsState>, Query(q): Query<SnapshotUploadParams>, req: Request) -> Response {
+    let p = principal(&req);
+    if let Err(r) = allowed(&st, &p, Need::Admin) {
+        return r;
+    }
+    let max = st.jobs.config().snapshot_upload_max;
+    let too_big = || {
+        err(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            format!(
+                "the file is larger than {} GB, the most allowed (Settings > Background jobs > Largest snapshot upload)",
+                max >> 30
+            ),
+        )
+    };
+    let declared =
+        req.headers().get(header::CONTENT_LENGTH).and_then(|v| v.to_str().ok()).and_then(|v| v.parse::<u64>().ok());
+    if declared.is_some_and(|n| n > max) {
+        return too_big();
+    }
+    let (id, dir) = match st.jobs.new_id() {
+        Ok(x) => x,
+        Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e),
+    };
+    let path = dir.join(kairox_jobs::snapshot::UPLOAD);
+    let saved = async {
+        let mut f = tokio::fs::File::create(&path).await?;
+        let mut stream = req.into_body().into_data_stream();
+        let mut n = 0u64;
+        while let Some(chunk) = stream.next().await {
+            let chunk = chunk.map_err(std::io::Error::other)?;
+            n += chunk.len() as u64;
+            if n > max {
+                return Ok(None);
+            }
+            f.write_all(&chunk).await?;
+        }
+        f.sync_all().await?;
+        Ok::<Option<u64>, std::io::Error>(Some(n))
+    }
+    .await;
+    let fail = |r: Response| {
+        let _ = std::fs::remove_dir_all(&dir);
+        r
+    };
+    match saved {
+        Ok(None) => return fail(too_big()),
+        Ok(Some(0)) => return fail(err(StatusCode::BAD_REQUEST, "the uploaded file is empty")),
+        Ok(Some(_)) => {}
+        Err(e) => return fail(err(StatusCode::BAD_REQUEST, format!("upload failed: {e}"))),
+    }
+    let p2 = path.clone();
+    match tokio::task::spawn_blocking(move || kairox_jobs::snapshot::check_header(&p2)).await {
+        Ok(Ok(())) => {}
+        Ok(Err(e)) => return fail(err(StatusCode::BAD_REQUEST, e)),
+        Err(e) => return fail(err(StatusCode::INTERNAL_SERVER_ERROR, e)),
+    }
+    let name = q
+        .file_name
+        .map(|n| n.chars().filter(|c| !c.is_control()).take(200).collect::<String>())
+        .filter(|n| !n.trim().is_empty())
+        .unwrap_or_else(|| "uploaded snapshot".into());
+    let spec = kairox_jobs::snapshot::SnapshotSpec { keep_days: q.keep_days.unwrap_or(30), uploaded: Some(name) };
+    match st.jobs.submit_with_id(id.clone(), JobSpec::DbSnapshot(spec), &owner(&p)).await {
+        Ok(j) => crate::auth::noted((StatusCode::ACCEPTED, Json(j)).into_response(), Some(id), "snapshot upload"),
+        Err(e) => fail(submit_error(e)),
+    }
+}
+
 async fn one(State(st): State<JobsState>, Path(id): Path<String>, req: Request) -> Response {
     match visible(&st, &principal(&req), &id) {
         Ok(j) => Json(j).into_response(),
@@ -336,7 +481,17 @@ async fn download(State(st): State<JobsState>, Path((id, name)): Path<(String, S
             res.headers_mut().insert(header::CONTENT_LENGTH, HeaderValue::from(size));
             res
         }
-        Ok(None) => return err(StatusCode::NOT_FOUND, format!("no such file: {name}")),
+        Ok(None) => {
+            return match st.jobs.get(&id).and_then(|j| st.jobs.held_elsewhere(&j)) {
+                Some(node) => err(
+                    StatusCode::NOT_FOUND,
+                    format!(
+                        "the file is on server {node}, which ran the job: download it from that server's web UI, or keep job files in shared storage (Settings > Background jobs > Storage location)"
+                    ),
+                ),
+                None => err(StatusCode::NOT_FOUND, format!("no such file: {name}")),
+            };
+        }
         Err(e) => return err(StatusCode::BAD_GATEWAY, e),
     };
     if let Ok(v) = HeaderValue::from_str(&format!("attachment; filename=\"{name}\"")) {

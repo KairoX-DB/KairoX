@@ -1,12 +1,15 @@
 import {
   IconDatabaseExport,
   IconDatabaseImport,
+  IconDatabase,
   IconDownload,
+  IconFileZip,
   IconCalendarRepeat,
   IconPlayerPlay,
   IconPlayerStop,
   IconShieldCheck,
   IconTrash,
+  IconUpload,
 } from '@tabler/icons-react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
@@ -16,6 +19,7 @@ import { useNavigate } from 'react-router'
 import { SubPageHeader } from '../components/SectionLayout.tsx'
 import { bytes, describeJob, fileBase64, parseMetrics, parseTags, percent } from '../jobs/util.ts'
 import { Select } from '../components/Select.tsx'
+import { settingsApi } from '../settings/api.ts'
 
 const STATUS_BG: Record<Job['status'], string> = {
   queued: 'secondary-lt',
@@ -40,6 +44,23 @@ function Summary({ job }: { job: Job }) {
   return (
     <div className="small text-secondary">
       {s.dry_run === true && <span>Dry run: nothing was written. </span>}
+      {s.ratio !== undefined && s.row_bytes !== undefined && (
+        <span>
+          {Number(s.points).toLocaleString()} points in {Number(s.hours).toLocaleString()} hours:{' '}
+          {bytes(Number(s.row_bytes))} as rows, {bytes(Number(s.block_bytes))} as blocks
+          {s.ratio !== null && ` (${Number(s.ratio).toFixed(1)}× smaller)`}.{' '}
+          {Number(s.kept_rows) > 0 && `${Number(s.kept_rows).toLocaleString()} text or boolean points stay rows. `}
+          {Number(s.skipped_hours) > 0 && `${Number(s.skipped_hours)} hours changed meanwhile and wait for the next run. `}
+        </span>
+      )}
+      {s.snapshot_created !== undefined && (
+        <span>
+          Snapshot of {when(Number(s.snapshot_created))}: {Number(s.rows).toLocaleString()} rows
+          {s.restored !== undefined && `, ${Number(s.restored).toLocaleString()} written back`}.{' '}
+          {((s.skipped_tables as string[] | undefined) ?? []).length > 0 &&
+            `Tables this version does not have were skipped: ${(s.skipped_tables as string[]).join(', ')}. `}
+        </span>
+      )}
       {Number(s.rejected) > 0 && <span className="text-warning">{Number(s.rejected)} invalid records skipped. </span>}
       {Number(s.skipped_rows) > 0 && (
         <span className="text-warning">
@@ -619,6 +640,336 @@ function Backup() {
   )
 }
 
+function PackBlocks() {
+  const invalidate = useInvalidate()
+  const navigate = useNavigate()
+  const [metrics, setMetrics] = useState('')
+  const [age, setAge] = useState(24)
+  const [dryRun, setDryRun] = useState(true)
+  const start_ = useMutation({
+    mutationFn: () =>
+      api.startJob({ type: 'pack_blocks', metrics: parseMetrics(metrics), min_age_hours: age, dry_run: dryRun }),
+    onSuccess: () => {
+      invalidate()
+      navigate('/jobs')
+    },
+  })
+  return (
+    <Card className="mb-3">
+      <Card.Header>
+        <Card.Title>
+          <IconFileZip size={18} className="me-1" />
+          Compress stored history
+        </Card.Title>
+      </Card.Header>
+      <Card.Body>
+        <p className="text-secondary small">
+          Packs each finished hour of a series into one compressed block (Gorilla encoding), usually 5 to 15 times
+          smaller on disk. Nothing is lost: queries return exactly the same values, quality codes included. New data
+          keeps arriving as before and is packed by the next run; add a daily schedule to keep up. Text and on/off
+          values stay as they are. Run a dry run first to see the saving. Needs the Cassandra backend.
+        </p>
+        <Form
+          onSubmit={(e) => {
+            e.preventDefault()
+            start_.mutate()
+          }}
+        >
+          <Row className="g-2 mb-2">
+            <Col sm={8}>
+              <Form.Label className="small">Metrics (blank: all)</Form.Label>
+              <Form.Control placeholder="boiler.*, line1.speed" value={metrics} onChange={(e) => setMetrics(e.target.value)} />
+            </Col>
+            <Col sm={4}>
+              <Form.Label className="small">Only hours older than</Form.Label>
+              <Select value={age} onChange={(e) => setAge(Number(e.target.value))}>
+                <option value={1}>1 hour</option>
+                <option value={24}>1 day</option>
+                <option value={168}>1 week</option>
+                <option value={720}>30 days</option>
+              </Select>
+            </Col>
+          </Row>
+          <Form.Check
+            className="mb-2"
+            id="pack-dry-run"
+            label="Dry run: measure the saving, change nothing"
+            checked={dryRun}
+            onChange={(e) => setDryRun(e.target.checked)}
+          />
+          {start_.isError && <Alert variant="danger">{start_.error.message}</Alert>}
+          <Button type="submit" disabled={start_.isPending}>
+            {dryRun ? 'Measure' : 'Start compressing'}
+          </Button>
+        </Form>
+      </Card.Body>
+    </Card>
+  )
+}
+
+const KEEP: [number, string][] = [
+  [7, '7 days'],
+  [30, '30 days'],
+  [90, '90 days'],
+  [365, '1 year'],
+  [0, 'until deleted'],
+]
+
+function Snapshots() {
+  const invalidate = useInvalidate()
+  const navigate = useNavigate()
+  const jobs = useQuery({ queryKey: ['jobs'], queryFn: api.jobs, refetchInterval: 5000 })
+  const snaps = (jobs.data ?? []).filter((j) => (j.spec as unknown as { type: string }).type === 'db_snapshot')
+  const [keep, setKeep] = useState(30)
+  const [chosen, setChosen] = useState<string | null>(null)
+  const [mode, setMode] = useState<'merge' | 'replace'>('merge')
+  const [confirmText, setConfirmText] = useState('')
+  const take = useMutation({
+    mutationFn: () => api.startJob({ type: 'db_snapshot', keep_days: keep }),
+    onSuccess: () => invalidate(),
+  })
+  const restore = useMutation({
+    mutationFn: (dryRun: boolean) =>
+      api.startJob({
+        type: 'db_restore',
+        snapshot: chosen!,
+        mode,
+        dry_run: dryRun,
+        confirm: dryRun ? undefined : confirmText,
+      }),
+    onSuccess: () => {
+      setConfirmText('')
+      invalidate()
+      navigate('/jobs')
+    },
+  })
+  const remove = useMutation({ mutationFn: api.deleteJob, onSettled: invalidate })
+  // Files on a server's own disk download only from that server: say so in a cluster.
+  const cluster = useQuery({ queryKey: ['cluster'], queryFn: api.cluster })
+  const settings = useQuery({ queryKey: ['settings'], queryFn: settingsApi.get })
+  const servers = cluster.data?.enabled ? cluster.data.members.length : 1
+  const storage = settings.data?.settings.find((e) => e.key === 'jobs.storage')?.value
+  const onLocalDisk = settings.isSuccess && !storage
+  const here = cluster.data?.node_id
+  const holder = (j: Job) => {
+    const m = cluster.data?.members.find((x) => x.id === j.node)
+    return m ? `${m.id} (${m.http})` : (j.node ?? '')
+  }
+  const [file, setFile] = useState<File | null>(null)
+  const upload = useMutation({
+    mutationFn: () => api.uploadSnapshot(file!, keep),
+    onSuccess: () => {
+      setFile(null)
+      invalidate()
+    },
+  })
+  const chosenJob = snaps.find((j) => j.id === chosen)
+
+  return (
+    <>
+      <Card className="mb-3">
+        <Card.Header>
+          <Card.Title>
+            <IconDatabase size={18} className="me-1" />
+            Database snapshots
+          </Card.Title>
+        </Card.Header>
+        <Card.Body>
+          <p className="text-secondary small">
+            A snapshot copies every stored point, series, roll-up and asset definition into one compressed file,
+            kept with the other job files (this server's disk, or the job storage set under Settings). KairoX keeps
+            running and accepting data meanwhile; everything stored before the snapshot started is in it. Users,
+            passwords and API keys are not: save them with the encrypted configuration backup.
+          </p>
+          <Row className="g-2 align-items-end">
+            <Col sm={4}>
+              <Form.Label className="small">Keep the snapshot</Form.Label>
+              <Select value={keep} onChange={(e) => setKeep(Number(e.target.value))}>
+                {KEEP.map(([v, l]) => (
+                  <option key={v} value={v}>
+                    {l}
+                  </option>
+                ))}
+              </Select>
+            </Col>
+            <Col sm={8}>
+              <Button onClick={() => take.mutate()} disabled={take.isPending}>
+                Take a snapshot now
+              </Button>
+            </Col>
+          </Row>
+          {take.isError && (
+            <Alert variant="danger" className="mt-2">
+              {take.error.message}
+            </Alert>
+          )}
+          <Row className="g-2 align-items-end mt-2">
+            <Col sm={8}>
+              <Form.Label className="small" htmlFor="snapshot-file">
+                Or upload a snapshot file (<code>.kxsnap</code>), for example from another installation
+              </Form.Label>
+              <Form.Control
+                id="snapshot-file"
+                type="file"
+                accept=".kxsnap"
+                onChange={(e) => setFile((e.target as HTMLInputElement).files?.[0] ?? null)}
+              />
+            </Col>
+            <Col sm={4}>
+              <Button variant="outline-primary" onClick={() => upload.mutate()} disabled={!file || upload.isPending}>
+                <IconUpload size={16} className="me-1" />
+                {upload.isPending ? 'Uploading…' : 'Upload'}
+              </Button>
+            </Col>
+          </Row>
+          <div className="small text-secondary mt-1">
+            The file is read completely and checked before it is listed; then restore it as below.
+          </div>
+          {upload.isError && (
+            <Alert variant="danger" className="mt-2">
+              {upload.error.message}
+            </Alert>
+          )}
+        </Card.Body>
+        {servers > 1 && onLocalDisk && (
+          <Alert variant="warning" className="mx-3">
+            Snapshot files are kept on the disk of the server that took them, so they download and restore only from
+            that server (named under each file). For a cluster, set shared job storage (S3, Azure or Google Cloud
+            Storage) under Settings &gt; Background jobs &gt; Storage location; every server then reaches every file.
+          </Alert>
+        )}
+        {snaps.length > 0 && (
+          <Table responsive className="card-table table-vcenter mb-0">
+            <thead>
+              <tr>
+                <th>Taken</th>
+                <th>Status</th>
+                <th>Rows</th>
+                <th>File</th>
+                <th>Kept until</th>
+                <th />
+              </tr>
+            </thead>
+            <tbody>
+              {snaps.map((j) => {
+                const f = j.files[0]
+                const sum = j.summary as { rows?: number; snapshot_created?: number } | null
+                const rows = sum?.rows
+                const uploaded = (j.spec as unknown as { uploaded?: string }).uploaded
+                return (
+                  <tr key={j.id} className={j.id === chosen ? 'table-active' : undefined}>
+                    <td>
+                      {when(sum?.snapshot_created ?? j.started ?? j.created)}
+                      {uploaded && <div className="small text-secondary">uploaded: {uploaded}</div>}
+                    </td>
+                    <td>
+                      <Badge bg={STATUS_BG[j.status]}>{j.status}</Badge>
+                      {j.error && <div className="small text-danger">{j.error}</div>}
+                    </td>
+                    <td>{rows !== undefined ? rows.toLocaleString() : j.progress.points.toLocaleString()}</td>
+                    <td>
+                      {f && (
+                        <a href={api.jobFileUrl(j.id, f.name)} download>
+                          <IconDownload size={16} className="me-1" />
+                          {bytes(f.bytes)}
+                        </a>
+                      )}
+                      {f && servers > 1 && !j.location && j.node && (
+                        <div className="small text-secondary">
+                          on {j.node === here ? 'this server' : `server ${holder(j)}`}
+                        </div>
+                      )}
+                    </td>
+                    <td>{j.status === 'succeeded' ? when(j.expires) || 'until deleted' : ''}</td>
+                    <td className="text-end text-nowrap">
+                      {j.status === 'succeeded' && (
+                        <Button size="sm" variant="outline-danger" className="me-1" onClick={() => setChosen(j.id)}>
+                          Restore…
+                        </Button>
+                      )}
+                      <Button
+                        size="sm"
+                        variant="ghost-danger"
+                        title="Delete the snapshot"
+                        onClick={() => confirm('Delete this snapshot and its file?') && remove.mutate(j.id)}
+                      >
+                        <IconTrash size={16} />
+                      </Button>
+                    </td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </Table>
+        )}
+      </Card>
+      {chosenJob && (
+        <Card className="mb-3 border-danger">
+          <Card.Header>
+            <Card.Title>Restore the snapshot of {when(chosenJob.started ?? chosenJob.created)}</Card.Title>
+          </Card.Header>
+          <Card.Body>
+            <Form.Check
+              type="radio"
+              id="restore-merge"
+              name="restore-mode"
+              checked={mode === 'merge'}
+              onChange={() => setMode('merge')}
+              label="Merge: put back every value in the snapshot; data written since stays (recommended)"
+            />
+            <Form.Check
+              type="radio"
+              id="restore-replace"
+              name="restore-mode"
+              className="mb-3"
+              checked={mode === 'replace'}
+              onChange={() => setMode('replace')}
+              label="Replace: delete all stored data first, so it is exactly the snapshot (data written since is lost)"
+            />
+            <p className="small text-secondary">
+              Check the file first: it is read completely and nothing is written. A restore checks it again before
+              writing anything.
+            </p>
+            <Row className="g-2 align-items-center">
+              <Col sm="auto">
+                <Button variant="outline-primary" disabled={restore.isPending} onClick={() => restore.mutate(true)}>
+                  Check file
+                </Button>
+              </Col>
+              <Col sm={4}>
+                <Form.Control
+                  placeholder="Type RESTORE to confirm"
+                  value={confirmText}
+                  onChange={(e) => setConfirmText(e.target.value)}
+                />
+              </Col>
+              <Col sm="auto">
+                <Button
+                  variant="danger"
+                  disabled={confirmText !== 'RESTORE' || restore.isPending}
+                  onClick={() => restore.mutate(false)}
+                >
+                  Restore now
+                </Button>
+              </Col>
+              <Col sm="auto">
+                <Button variant="link" onClick={() => setChosen(null)}>
+                  Cancel
+                </Button>
+              </Col>
+            </Row>
+            {restore.isError && (
+              <Alert variant="danger" className="mt-2">
+                {restore.error.message}
+              </Alert>
+            )}
+          </Card.Body>
+        </Card>
+      )}
+    </>
+  )
+}
+
 const EVERY: [number, string][] = [
   [1, 'every hour'],
   [6, 'every 6 hours'],
@@ -632,7 +983,7 @@ function Schedules() {
   const list = useQuery({ queryKey: ['schedules'], queryFn: api.schedules, refetchInterval: 30_000 })
   const refresh = () => client.invalidateQueries({ queryKey: ['schedules'] })
   const [name, setName] = useState('')
-  const [kind, setKind] = useState<'export' | 'config_backup'>('config_backup')
+  const [kind, setKind] = useState<'export' | 'config_backup' | 'pack_blocks' | 'db_snapshot'>('config_backup')
   const [every, setEvery] = useState(24)
   const [metrics, setMetrics] = useState('')
   const [format, setFormat] = useState<'jsonl' | 'csv' | 'parquet'>('jsonl')
@@ -642,7 +993,11 @@ function Schedules() {
       const job: NewSchedule['job'] =
         kind === 'export'
           ? { type: 'export', metrics: parseMetrics(metrics), lookback_hours: every, format }
-          : { type: 'config_backup', passphrase: pass, include_config: true }
+          : kind === 'pack_blocks'
+            ? { type: 'pack_blocks', min_age_hours: 24 }
+            : kind === 'db_snapshot'
+              ? { type: 'db_snapshot', keep_days: 30 }
+              : { type: 'config_backup', passphrase: pass, include_config: true }
       return api.createSchedule({ name, every_hours: every, job })
     },
     onSuccess: () => {
@@ -688,7 +1043,13 @@ function Schedules() {
                   <td>
                     {s.name}
                     <div className="small text-secondary">
-                      {s.job.type === 'export' ? `Export ${s.job.metrics.join(', ')}` : 'Configuration backup'}
+                      {s.job.type === 'export'
+                        ? `Export ${s.job.metrics.join(', ')}`
+                        : s.job.type === 'pack_blocks'
+                          ? 'Compress stored history'
+                          : s.job.type === 'db_snapshot'
+                            ? 'Database snapshot'
+                            : 'Configuration backup'}
                     </div>
                   </td>
                   <td>{label(s.every_hours)}</td>
@@ -729,6 +1090,8 @@ function Schedules() {
               <Select value={kind} onChange={(e) => setKind(e.target.value as typeof kind)}>
                 <option value="config_backup">Configuration backup</option>
                 <option value="export">Export</option>
+                <option value="pack_blocks">Compress stored history</option>
+                <option value="db_snapshot">Database snapshot</option>
               </Select>
             </Col>
             <Col md={4}>
@@ -754,6 +1117,10 @@ function Schedules() {
                 </Select>
               </Col>
             </Row>
+          ) : kind === 'pack_blocks' ? (
+            <p className="small text-secondary">Each run packs the hours that ended more than a day before it.</p>
+          ) : kind === 'db_snapshot' ? (
+            <p className="small text-secondary">Each snapshot is kept for 30 days.</p>
           ) : (
             <Form.Control
               className="mb-2"
@@ -832,6 +1199,24 @@ export function BackupPage() {
     <>
       <SubPageHeader title="Backup and restore">Save or restore the configuration and security records.</SubPageHeader>
       <Backup />
+    </>
+  )
+}
+
+export function PackPage() {
+  return (
+    <>
+      <SubPageHeader title="Compress stored history">Store finished hours in compressed blocks to save disk.</SubPageHeader>
+      <PackBlocks />
+    </>
+  )
+}
+
+export function SnapshotsPage() {
+  return (
+    <>
+      <SubPageHeader title="Database snapshots">Save all stored data to a file, and put it back.</SubPageHeader>
+      <Snapshots />
     </>
   )
 }

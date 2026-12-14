@@ -17,6 +17,7 @@
 pub mod buffered;
 pub mod conformance;
 pub mod memory;
+pub mod scope;
 
 use async_trait::async_trait;
 use kairox_core::{Point, Result, Tags, Timestamp, WriteBatch};
@@ -36,6 +37,39 @@ pub struct ScanOptions {
     /// Split reads: read each series as several time slices side by side.
     /// `None` uses the backend's setting.
     pub split_reads: Option<bool>,
+}
+
+/// Answers that are not complete because the storage backend could not be
+/// read (it was down) and only the points still in the write-ahead log were
+/// returned. A caller runs a query inside [`partial::scope`] and learns
+/// whether any read was partial; stores call [`partial::mark`].
+pub mod partial {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    /// Value of the `X-KairoX-Partial` response header (and the warning code).
+    pub const STORAGE_UNAVAILABLE: &str = "storage-unavailable";
+
+    tokio::task_local! {
+        static FLAG: Arc<AtomicBool>;
+    }
+
+    /// Run `f`; the flag is true when a read inside it was partial.
+    pub async fn scope<F: std::future::Future>(f: F) -> (F::Output, bool) {
+        let flag = Arc::new(AtomicBool::new(false));
+        let out = FLAG.scope(flag.clone(), f).await;
+        (out, flag.load(Ordering::Relaxed))
+    }
+
+    /// Record that the current read returned only part of the data.
+    pub fn mark() {
+        let _ = FLAG.try_with(|f| f.store(true, Ordering::Relaxed));
+    }
+
+    /// Whether a read in the current scope was partial (false outside one).
+    pub fn marked() -> bool {
+        FLAG.try_with(|f| f.load(Ordering::Relaxed)).unwrap_or(false)
+    }
 }
 
 impl TagFilter {
@@ -233,6 +267,88 @@ pub struct Metric {
     pub help: &'static str,
     pub counter: bool,
     pub value: f64,
+}
+
+/// What packing one storage partition into compressed blocks did (or, in a
+/// dry run, would do).
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PackStats {
+    /// Closed windows written as blocks.
+    pub windows: u64,
+    /// Point rows moved into blocks.
+    pub points: u64,
+    /// Point rows that stay rows: booleans, text, mixed kinds, too many.
+    pub kept_rows: u64,
+    /// Windows skipped because a delete changed them meanwhile (packed on a later run).
+    pub skipped: u64,
+    /// Bytes of the rows packed (timestamp and encoded value, without
+    /// Cassandra's own per-row overhead).
+    pub row_bytes: u64,
+    /// Bytes of the blocks written for them.
+    pub block_bytes: u64,
+}
+
+impl PackStats {
+    pub fn add(&mut self, o: &PackStats) {
+        self.windows += o.windows;
+        self.points += o.points;
+        self.kept_rows += o.kept_rows;
+        self.skipped += o.skipped;
+        self.row_bytes += o.row_bytes;
+        self.block_bytes += o.block_bytes;
+    }
+}
+
+/// Packing closed time windows of stored points into compressed blocks
+/// (Cassandra, ADR 0019). Reads see the same points before and after.
+#[async_trait]
+pub trait BlockPacking: Send + Sync {
+    /// Start times of the storage partitions of the series that may hold
+    /// points before `before`.
+    async fn pack_parts(&self, metric: &str, tags: &Tags, before: Timestamp) -> Result<Vec<Timestamp>>;
+
+    /// Pack the windows of partition `part` that end before `before`.
+    /// `dry_run` counts without writing.
+    async fn pack_part(
+        &self,
+        metric: &str,
+        tags: &Tags,
+        part: Timestamp,
+        before: Timestamp,
+        dry_run: bool,
+    ) -> Result<PackStats>;
+}
+
+/// Rows of one table, a batch at a time.
+#[async_trait]
+pub trait RowReader: Send {
+    /// The next rows (JSON objects, one per row); `None` at the end.
+    async fn next_rows(&mut self) -> Result<Option<Vec<String>>>;
+}
+
+/// A logical, table-by-table copy of the database: what database snapshots
+/// save and restore (Cassandra: `SELECT JSON` / `INSERT ... JSON`).
+#[async_trait]
+pub trait Snapshots: Send + Sync {
+    /// The keyspace (or database) the snapshot covers.
+    fn snapshot_source(&self) -> String;
+
+    /// Tables to save, in the order to save them (points before the
+    /// indexes that find them, so a row copied always has its index).
+    async fn snapshot_tables(&self) -> Result<Vec<String>>;
+
+    /// Every row of `table`.
+    async fn table_rows(&self, table: &str) -> Result<Box<dyn RowReader>>;
+
+    /// Delete every row of `table`.
+    async fn truncate_table(&self, table: &str) -> Result<()>;
+
+    /// Write rows read by [`Snapshots::table_rows`] (overwriting rows
+    /// with the same key).
+    async fn insert_rows(&self, table: &str, rows: &[String]) -> Result<()>;
+
+    /// Called after a restore: drop caches of what is stored.
+    fn restored(&self);
 }
 
 /// Everything a KairoX node needs from a backend.

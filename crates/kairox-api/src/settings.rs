@@ -15,7 +15,10 @@
 //! node's identity, and such keys are shown locked.
 //!
 //! Changes are saved on this node in `<data_dir>/settings.json` (the data
-//! directory itself is therefore read-only here). Settings marked live are
+//! directory itself is therefore read-only here), except cluster-wide
+//! settings ([`SettingsService::set_shared`]: the security policy), which
+//! are saved in the shared security store and apply on every node; they sit
+//! above the file and this node's saved changes, below environment variables. Settings marked live are
 //! applied at once through the callbacks registered with
 //! [`SettingsService::on_change`]; the rest are reported as needing a restart.
 
@@ -46,6 +49,36 @@ pub type ActionFn = Box<dyn Fn(Value) -> futures::future::BoxFuture<'static, Val
 
 const FILE_VERSION: u32 = 1;
 
+/// Where cluster-wide settings are kept (the shared security store).
+pub trait SharedLayer: Send + Sync {
+    /// The store has been read at least once (values are meaningful).
+    fn ready(&self) -> bool;
+    /// Values saved cluster-wide, as last read: key -> value.
+    fn values(&self) -> BTreeMap<String, Value>;
+    /// Save these values cluster-wide.
+    fn save(&self, values: BTreeMap<String, Value>) -> futures::future::BoxFuture<'_, Result<(), String>>;
+}
+
+impl SharedLayer for kairox_auth::Security {
+    fn ready(&self) -> bool {
+        kairox_auth::Security::ready(self)
+    }
+    fn values(&self) -> BTreeMap<String, Value> {
+        self.shared_settings()
+    }
+    fn save(&self, values: BTreeMap<String, Value>) -> futures::future::BoxFuture<'_, Result<(), String>> {
+        Box::pin(async move { self.put_shared_settings(&values).await.map_err(|e| e.to_string()) })
+    }
+}
+
+/// The cluster-wide keys and their store.
+struct Shared {
+    keys: BTreeSet<String>,
+    layer: Arc<dyn SharedLayer>,
+    /// Values last applied, to see changes made on other nodes.
+    seen: Mutex<BTreeMap<String, Value>>,
+}
+
 /// Layers below the UI's own changes, as read at start.
 #[derive(Debug, Clone, Default)]
 pub struct Layers {
@@ -71,6 +104,8 @@ pub enum Source {
     Default,
     File,
     Ui,
+    /// Saved cluster-wide: the same on every node.
+    Cluster,
     Env,
 }
 
@@ -91,6 +126,9 @@ pub struct SettingView {
     /// Value in the config file, if any (masked for secrets).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub file_value: Option<Value>,
+    /// Applies to every server of the cluster (saved in the shared store).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub cluster_wide: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -149,6 +187,7 @@ pub struct SettingsService {
     check: Option<Check>,
     appliers: RwLock<HashMap<String, Apply>>,
     actions: RwLock<HashMap<String, Arc<ActionFn>>>,
+    shared: std::sync::OnceLock<Shared>,
 }
 
 impl SettingsService {
@@ -163,6 +202,7 @@ impl SettingsService {
             check: None,
             appliers: RwLock::new(HashMap::new()),
             actions: RwLock::new(HashMap::new()),
+            shared: std::sync::OnceLock::new(),
         };
         s.started = s.registry.settings.iter().map(|d| (d.key.clone(), s.effective(d, &overrides).0)).collect();
         *s.overrides.get_mut().unwrap_or_else(|e| e.into_inner()) = overrides;
@@ -200,9 +240,13 @@ impl SettingsService {
             Ok(c) => c,
             Err(r) => return Some(Err(r)),
         };
+        let (shared, local): (BTreeMap<_, _>, BTreeMap<_, _>) =
+            checked.into_iter().partition(|(k, _)| self.is_shared(k));
         let mut layer = self.overrides().clone();
-        layer.extend(checked);
-        let tree = merged(&self.layers.file, [&layer, &self.layers.env_values()]);
+        layer.extend(local);
+        let mut sh = self.shared_layer();
+        sh.extend(shared);
+        let tree = merged(&self.layers.file, [&layer, &sh, &self.layers.env_values()]);
         Some(Ok(f(tree).await))
     }
 
@@ -234,6 +278,9 @@ impl SettingsService {
         if let Some((_, v)) = self.layers.env.get(&d.key) {
             return (v.clone(), Source::Env);
         }
+        if let Some(v) = self.shared_value(&d.key) {
+            return (v, Source::Cluster);
+        }
         if let Some(v) = overrides.get(&d.key) {
             return (v.clone(), Source::Ui);
         }
@@ -246,6 +293,186 @@ impl SettingsService {
     fn needs_restart(&self, d: &Setting, now: &Value) -> bool {
         let live = !d.restart && self.appliers.read().unwrap_or_else(|e| e.into_inner()).contains_key(&d.key);
         !live && self.started.get(&d.key).is_some_and(|s| s != now)
+    }
+
+    /// Keep `keys` cluster-wide in `layer` (the shared security store)
+    /// instead of this node's settings file. Values already saved there
+    /// are applied at once; [`Self::refresh_shared`] applies later changes
+    /// made on other nodes.
+    pub fn set_shared(&self, keys: impl IntoIterator<Item = String>, layer: Arc<dyn SharedLayer>) {
+        let keys: BTreeSet<String> = keys.into_iter().filter(|k| self.registry.get(k).is_some()).collect();
+        let before: BTreeMap<String, Value> = keys.iter().filter_map(|k| Some((k.clone(), self.value(k)?))).collect();
+        let _ = self.shared.set(Shared { keys, layer, seen: Mutex::new(BTreeMap::new()) });
+        self.apply_shared(before);
+    }
+
+    /// Keys kept cluster-wide.
+    pub fn shared_keys(&self) -> Vec<String> {
+        self.shared.get().map(|s| s.keys.iter().cloned().collect()).unwrap_or_default()
+    }
+
+    fn is_shared(&self, key: &str) -> bool {
+        self.shared.get().is_some_and(|s| s.keys.contains(key))
+    }
+
+    fn shared_value(&self, key: &str) -> Option<Value> {
+        let s = self.shared.get()?;
+        if !s.keys.contains(key) {
+            return None;
+        }
+        s.layer.values().remove(key)
+    }
+
+    /// The cluster-wide values as a layer, for whole-config checks.
+    fn shared_layer(&self) -> BTreeMap<String, Value> {
+        match self.shared.get() {
+            Some(s) => s.layer.values().into_iter().filter(|(k, _)| s.keys.contains(k)).collect(),
+            None => BTreeMap::new(),
+        }
+    }
+
+    /// Apply cluster-wide values that changed since last seen (made on
+    /// another node). Returns the keys applied. Call after the shared
+    /// store was read again.
+    pub fn refresh_shared(&self) -> Vec<String> {
+        let Some(s) = self.shared.get() else { return vec![] };
+        let now = s.layer.values();
+        let seen = s.seen.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let overrides = self.overrides().clone();
+        // Value in force before the change: the one seen, else the local one.
+        let before: BTreeMap<String, Value> = s
+            .keys
+            .iter()
+            .filter(|k| now.get(*k) != seen.get(*k))
+            .filter_map(|k| {
+                let d = self.registry.get(k)?;
+                let old = match (self.layers.env.get(k), seen.get(k)) {
+                    (Some((_, v)), _) | (None, Some(v)) => v.clone(),
+                    (None, None) => self.local_effective(d, &overrides),
+                };
+                Some((k.clone(), old))
+            })
+            .collect();
+        self.apply_shared(before)
+    }
+
+    /// The value from env, this node's changes, the file or the default (no shared layer).
+    fn local_effective(&self, d: &Setting, overrides: &BTreeMap<String, Value>) -> Value {
+        if let Some((_, v)) = self.layers.env.get(&d.key) {
+            return v.clone();
+        }
+        overrides.get(&d.key).cloned().unwrap_or_else(|| self.below_ui(d))
+    }
+
+    /// Run the appliers of shared keys whose value in force differs from `before`.
+    fn apply_shared(&self, before: BTreeMap<String, Value>) -> Vec<String> {
+        let Some(s) = self.shared.get() else { return vec![] };
+        *s.seen.lock().unwrap_or_else(|e| e.into_inner()) =
+            s.layer.values().into_iter().filter(|(k, _)| s.keys.contains(k)).collect();
+        let appliers = self.appliers.read().unwrap_or_else(|e| e.into_inner());
+        let mut applied = vec![];
+        for (key, old) in before {
+            let Some(new) = self.value(&key) else { continue };
+            if new == old {
+                continue;
+            }
+            if let Some(apply) = appliers.get(&key) {
+                match apply(&new) {
+                    Ok(()) => applied.push(key),
+                    Err(e) => tracing::warn!(setting = %key, "could not apply the cluster-wide value: {e}"),
+                }
+            }
+        }
+        if !applied.is_empty() {
+            tracing::info!(applied = ?applied, "cluster-wide settings applied");
+        }
+        applied
+    }
+
+    /// Copy this node's own values of cluster-wide keys (saved in the UI or
+    /// set in the config file) into the shared store where it has none yet,
+    /// so an upgrade keeps them. Does nothing until the store was read.
+    pub async fn migrate_to_shared(&self) -> Result<Vec<String>, String> {
+        let Some(s) = self.shared.get() else { return Ok(vec![]) };
+        if !s.layer.ready() {
+            return Err("the shared store has not been read yet".into());
+        }
+        let have = s.layer.values();
+        let overrides = self.overrides().clone();
+        let mut push = BTreeMap::new();
+        for k in &s.keys {
+            let Some(d) = self.registry.get(k) else { continue };
+            if have.contains_key(k) || self.layers.env.contains_key(k) {
+                continue;
+            }
+            let v = overrides.get(k).cloned().or_else(|| get_path(&self.layers.file, k).cloned());
+            if let Some(v) = v.filter(|v| *v != d.default) {
+                push.insert(k.clone(), v);
+            }
+        }
+        if push.is_empty() {
+            return Ok(vec![]);
+        }
+        let keys: Vec<String> = push.keys().cloned().collect();
+        s.layer.save(push).await?;
+        self.refresh_shared();
+        tracing::info!(keys = ?keys, "this server's security policy settings are now cluster-wide");
+        Ok(keys)
+    }
+
+    /// Change settings, cluster-wide ones in the shared store: every
+    /// value is checked, then the whole config; nothing is saved unless all
+    /// pass. Live settings are applied.
+    pub async fn update_async(&self, values: BTreeMap<String, Value>) -> Result<SettingsView, Rejected> {
+        let checked = self.validate(values)?;
+        let (shared, local): (BTreeMap<_, _>, BTreeMap<_, _>) =
+            checked.into_iter().partition(|(k, _)| self.is_shared(k));
+        if shared.is_empty() {
+            return self.commit(local);
+        }
+        let s = self.shared.get().expect("shared keys need the shared layer");
+        if !s.layer.ready() {
+            return Err(Rejected::from(vec![Problem::general(
+                "Cluster-wide settings cannot be saved while the security store is unreachable; try again.",
+            )]));
+        }
+        // The whole config as it will be, checked before anything is saved.
+        if let Some(check) = &self.check {
+            let mut next = self.overrides().clone();
+            next.extend(local.clone());
+            let mut sh = self.shared_layer();
+            sh.extend(shared.clone());
+            let tree = merged(&self.layers.file, [&next, &sh, &self.layers.env_values()]);
+            let changed: BTreeSet<String> = shared.keys().chain(local.keys()).cloned().collect();
+            let problems = check(&tree, &changed);
+            if !problems.is_empty() {
+                return Err(Rejected::from(problems));
+            }
+        }
+        let before: BTreeMap<String, Value> = shared.keys().filter_map(|k| Some((k.clone(), self.value(k)?))).collect();
+        s.layer.save(shared.clone()).await.map_err(|e| Rejected::from(vec![Problem::general(e)]))?;
+        // This node's own saved value of a shared key no longer matters.
+        {
+            let mut guard = self.overrides();
+            let mut next = guard.clone();
+            next.retain(|k, _| !shared.contains_key(k));
+            if next != *guard {
+                save_overrides(&self.path, &next).map_err(|e| Rejected::from(vec![Problem::general(e)]))?;
+                *guard = next;
+            }
+        }
+        let mut applied = self.apply_shared(before);
+        let mut view = if local.is_empty() { self.view() } else { self.commit(local)? };
+        applied.append(&mut view.applied);
+        tracing::info!(changed = ?shared.keys().collect::<Vec<_>>(), "cluster-wide settings changed");
+        view.applied = applied;
+        Ok(view)
+    }
+
+    /// [`Self::reset`] for the HTTP API: cluster-wide keys are reset everywhere.
+    pub async fn reset_async(&self, keys: Vec<String>) -> Result<SettingsView, Rejected> {
+        let values = self.reset_values(keys)?;
+        self.update_async(values).await
     }
 
     /// Schema and current values; secrets masked.
@@ -269,6 +496,7 @@ impl SettingsService {
                     file_value: get_path(&self.layers.file, &d.key).cloned().map(mask),
                     value: mask(value),
                     source,
+                    cluster_wide: self.is_shared(&d.key),
                 }
             })
             .collect();
@@ -324,6 +552,11 @@ impl SettingsService {
     /// Put `keys` back to their built-in defaults (also over a value in the
     /// config file).
     pub fn reset(&self, keys: Vec<String>) -> Result<SettingsView, Rejected> {
+        let values = self.reset_values(keys)?;
+        self.update(values)
+    }
+
+    fn reset_values(&self, keys: Vec<String>) -> Result<BTreeMap<String, Value>, Rejected> {
         let mut values = BTreeMap::new();
         let mut problems = vec![];
         for key in keys {
@@ -337,7 +570,7 @@ impl SettingsService {
         if !problems.is_empty() {
             return Err(Rejected::from(problems));
         }
-        self.update(values)
+        Ok(values)
     }
 
     fn commit(&self, checked: BTreeMap<String, Value>) -> Result<SettingsView, Rejected> {
@@ -355,7 +588,7 @@ impl SettingsService {
         }
         let env = self.layers.env_values();
         if let Some(check) = &self.check {
-            let tree = merged(&self.layers.file, [&next, &env]);
+            let tree = merged(&self.layers.file, [&next, &self.shared_layer(), &env]);
             let changed: BTreeSet<String> = checked.keys().cloned().collect();
             let problems = check(&tree, &changed);
             if !problems.is_empty() {
@@ -491,7 +724,7 @@ async fn show(State(svc): State<Arc<SettingsService>>) -> Response {
 async fn change(State(svc): State<Arc<SettingsService>>, body: Bytes) -> Response {
     match serde_json::from_slice::<Change>(&body) {
         Ok(c) if c.values.is_empty() => bad_request("Nothing to change: send {\"values\": {\"key\": value}}."),
-        Ok(c) => outcome(svc.update(c.values)),
+        Ok(c) => outcome(svc.update_async(c.values).await),
         Err(e) => bad_request(format!("Invalid request: {e}")),
     }
 }
@@ -519,7 +752,7 @@ async fn action(
 async fn reset(State(svc): State<Arc<SettingsService>>, body: Bytes) -> Response {
     match serde_json::from_slice::<Reset>(&body) {
         Ok(r) if r.keys.is_empty() => bad_request("Name the settings to reset: {\"keys\": [...]}."),
-        Ok(r) => outcome(svc.reset(r.keys)),
+        Ok(r) => outcome(svc.reset_async(r.keys).await),
         Err(e) => bad_request(format!("Invalid request: {e}")),
     }
 }

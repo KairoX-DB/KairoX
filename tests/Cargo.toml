@@ -27,6 +27,10 @@ name = "tls"
 path = "api/tls.rs"
 
 [[test]]
+name = "limits"
+path = "api/limits.rs"
+
+[[test]]
 name = "operations"
 path = "api/operations.rs"
 
@@ -70,6 +74,22 @@ path = "api/assets.rs"
 name = "kafka"
 path = "api/kafka.rs"
 
+[[test]]
+name = "alerts"
+path = "api/alerts.rs"
+
+[[test]]
+name = "fuzz"
+path = "fuzz/fuzz.rs"
+
+[[test]]
+name = "signatures"
+path = "api/signatures.rs"
+
+[[test]]
+name = "sl2"
+path = "api/sl2.rs"
+
 [dependencies]
 axum.workspace = true
 http-body-util.workspace = true
@@ -89,6 +109,8 @@ kairox-core.workspace = true
 kairox-storage.workspace = true
 kairox-storage-cassandra.workspace = true
 kairox-wal.workspace = true
+kairox-ingest.workspace = true
+proptest.workspace = true
 axum-server.workspace = true
 rcgen.workspace = true
 rustls.workspace = true

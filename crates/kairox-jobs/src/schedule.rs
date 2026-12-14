@@ -1,6 +1,6 @@
-//! Scheduled jobs: an export or a configuration backup that runs again
-//! every N hours (for example a nightly backup, or a daily export of the
-//! last day's data).
+//! Scheduled jobs: an export, a configuration backup, a database snapshot
+//! or packing into compressed blocks that runs again every N hours (for example a nightly
+//! backup, or a daily export of the last day's data).
 //!
 //! Schedules are records `schedule/<id>` in the job table. The passphrase
 //! of a backup schedule, or of an encrypted export schedule, has to be kept
@@ -12,6 +12,8 @@
 
 use crate::backup::{BackupSpec, check_passphrase};
 use crate::export::{Compression, ExportSpec, Format};
+use crate::pack::PackSpec;
+use crate::snapshot::SnapshotSpec;
 use crate::{JobSpec, Jobs, SubmitError, hex, now_ms, random_bytes};
 use kairox_core::Result;
 use serde::{Deserialize, Serialize};
@@ -49,6 +51,24 @@ pub enum ScheduledJob {
         #[serde(default = "yes")]
         include_config: bool,
     },
+    /// Pack hours older than `min_age_hours` into compressed blocks.
+    PackBlocks {
+        #[serde(default = "day")]
+        min_age_hours: u32,
+    },
+    /// A database snapshot, kept `keep_days` (0: until deleted).
+    DbSnapshot {
+        #[serde(default = "thirty")]
+        keep_days: u32,
+    },
+}
+
+fn thirty() -> u32 {
+    30
+}
+
+fn day() -> u32 {
+    24
 }
 
 fn yes() -> bool {
@@ -87,6 +107,8 @@ impl ScheduledJob {
         match self {
             ScheduledJob::Export { .. } => "export",
             ScheduledJob::ConfigBackup { .. } => "config_backup",
+            ScheduledJob::PackBlocks { .. } => "pack_blocks",
+            ScheduledJob::DbSnapshot { .. } => "db_snapshot",
         }
     }
 
@@ -95,6 +117,7 @@ impl ScheduledJob {
         match self {
             ScheduledJob::Export { encrypted, .. } => *encrypted,
             ScheduledJob::ConfigBackup { .. } => true,
+            ScheduledJob::PackBlocks { .. } | ScheduledJob::DbSnapshot { .. } => false,
         }
     }
 
@@ -117,6 +140,12 @@ impl ScheduledJob {
                 passphrase: passphrase.unwrap_or_default(),
                 include_config: *include_config,
             }),
+            ScheduledJob::PackBlocks { min_age_hours } => {
+                JobSpec::PackBlocks(PackSpec { min_age_hours: *min_age_hours, ..Default::default() })
+            }
+            ScheduledJob::DbSnapshot { keep_days } => {
+                JobSpec::DbSnapshot(SnapshotSpec { keep_days: *keep_days, uploaded: None })
+            }
         }
     }
 }
@@ -172,6 +201,16 @@ impl Jobs {
             ScheduledJob::ConfigBackup { passphrase, .. } => {
                 check_passphrase(passphrase).map_err(SubmitError::Invalid)?;
                 secret = Some(std::mem::take(passphrase));
+            }
+            ScheduledJob::PackBlocks { min_age_hours } => {
+                PackSpec { min_age_hours: *min_age_hours, ..Default::default() }
+                    .validate()
+                    .map_err(SubmitError::Invalid)?;
+            }
+            ScheduledJob::DbSnapshot { keep_days } => {
+                if *keep_days > 3650 {
+                    return bad("keep_days must be 3650 or less (0 keeps every snapshot)");
+                }
             }
         }
         let first = s.first_run.unwrap_or(now + s.every_hours as i64 * HOUR);

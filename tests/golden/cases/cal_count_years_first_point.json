@@ -1,0 +1,60 @@
+{
+ "data": "yearly_data",
+ "path": "/api/v1/datapoints/query",
+ "query": {
+  "end_absolute": 1735603200000,
+  "metrics": [
+   {
+    "aggregators": [
+     {
+      "name": "count",
+      "sampling": {
+       "unit": "years",
+       "value": 1
+      }
+     }
+    ],
+    "name": "golden.yearly"
+   }
+  ],
+  "start_absolute": 1649646000000
+ },
+ "response": {
+  "queries": [
+   {
+    "results": [
+     {
+      "group_by": [
+       {
+        "name": "type",
+        "type": "number"
+       }
+      ],
+      "name": "golden.yearly",
+      "tags": {
+       "host": [
+        "y"
+       ]
+      },
+      "values": [
+       [
+        1649664001234,
+        908
+       ],
+       [
+        1672545601234,
+        1251
+       ],
+       [
+        1704070801234,
+        3411
+       ]
+      ]
+     }
+    ],
+    "sample_size": 5570
+   }
+  ]
+ },
+ "status": 200
+}

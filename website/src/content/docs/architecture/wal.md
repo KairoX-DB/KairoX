@@ -28,6 +28,23 @@ loss.
 A background flusher tails the WAL and writes to the backend in batches of up
 to 20,000 points.
 
+## Queries see unflushed points
+
+Records not yet in Cassandra stay decoded in memory (up to
+`tail_max_points`, 1,000,000 by default, about 100 bytes each). Every query
+merges them with what Cassandra returns, the log winning for the same series
+and timestamp, so a point is visible as soon as its write is acknowledged,
+also while Cassandra is behind or its write datacenter is down. Past the
+limit the oldest records leave memory first and appear once flushed
+(`kairox_wal_tail_complete` is 0 meanwhile). In a cluster only the answering
+server's own log is merged.
+
+When Cassandra cannot be read at all, a query is still answered from the
+log alone, with the response header `X-KairoX-Partial: storage-unavailable`;
+the Query explorer shows a warning that older points are missing. Partial
+answers are not kept in the query cache. With `tail_max_points = 0` such
+queries fail with 503 as before.
+
 ## When Cassandra is down
 
 1. Writes fail, and a **circuit breaker** backs off (up to 10 seconds between
@@ -52,6 +69,23 @@ Budget for the longest Cassandra outage you want to ride out:
 max_bytes ≈ points per second × bytes per point × outage seconds
 ```
 
-The WAL must be on a local disk, not NFS. It does not survive the loss of
-that disk; for that, use the optional Kafka tier (phase 3) or WAL replication
-to a peer (phase 4).
+The WAL must be on a local disk, not NFS. On its own it does not survive the
+loss of that disk; in a cluster, replication to a peer covers that (below),
+and the optional Kafka tier is the strongest answer.
+
+## Replication to a peer
+
+In a cluster each server copies its WAL to one other server (`[cluster]
+replicate_wal`, on by default) over the authenticated cluster port. The peer
+is chosen from the live servers by rendezvous hashing, so every server agrees
+which server holds whose copy. A sender tails the log like the flusher and
+sends records in order; with `replication_ack = "peer"` (default) a write is
+confirmed only when the copy is on the peer's disk too, with `"local"` after
+the local fsync. A peer that does not answer within 2 seconds stops holding
+writes up until it answers again.
+
+The peer keeps the copies in `<data dir>/wal-replicas/` and drops them as the
+origin reports what it has flushed. When the origin is declared dead (or
+comes back with an empty log), the peer writes the unflushed records into
+Cassandra through its own WAL, once, and deletes the copy. See
+[ADR 0018](https://github.com/KairoX-DB/KairoX/blob/main/docs/adr/0018-wal-peer-replication.md).

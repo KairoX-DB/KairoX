@@ -15,6 +15,9 @@ import {
   IconDatabaseExport,
   IconDatabaseImport,
   IconFileText,
+  IconFileZip,
+  IconCertificate,
+  IconGauge,
   IconKey,
   IconLock,
   IconShield,
@@ -33,7 +36,7 @@ import { AssetTreePage, BindingsPage, CompressionPage, LevelsPage, PreviewPage }
 import SectionLayout, { type SectionItem } from './components/SectionLayout.tsx'
 import { AddServerPage, JoinClusterPage } from './pages/ClusterJoin.tsx'
 import { ClusterNodes, ClusterOverview, ClusterSettings, ClusterShards, ClusterStorage, ClusterSync } from './pages/Cluster.tsx'
-import { BackupPage, ExportPage, ImportPage, JobsPage, KairosDbPage, SchedulesPage } from './pages/Jobs.tsx'
+import { BackupPage, ExportPage, ImportPage, JobsPage, KairosDbPage, PackPage, SchedulesPage, SnapshotsPage } from './pages/Jobs.tsx'
 import Monitor from './pages/Monitor.tsx'
 import NotFound from './pages/NotFound.tsx'
 import Overview from './pages/Overview.tsx'
@@ -48,6 +51,8 @@ import {
   SecurityOverview,
   UsersPage,
 } from './pages/Security.tsx'
+import CertificatesPage from './pages/SecurityCertificates.tsx'
+import LimitsPage from './pages/SecurityLimits.tsx'
 import SettingsSection, { SettingsGroup, SettingsIndex } from './pages/Settings.tsx'
 
 /** Pages that are lists and forms scroll inside the main area; the window itself never scrolls. */
@@ -58,6 +63,8 @@ const JOBS: SectionItem[] = [
   { to: 'kairosdb', label: 'Import from KairosDB', icon: IconTransferIn, adminOnly: true },
   { to: 'schedules', label: 'Schedules', icon: IconCalendarRepeat, adminOnly: true },
   { to: 'backup', label: 'Backup and restore', icon: IconShieldCheck, adminOnly: true },
+  { to: 'snapshots', label: 'Database snapshots', icon: IconDatabase, adminOnly: true },
+  { to: 'pack', label: 'Compress history', icon: IconFileZip, adminOnly: true },
 ]
 
 const ROLLUPS: SectionItem[] = [
@@ -79,6 +86,8 @@ const SECURITY: SectionItem[] = [
   { to: 'groups', label: 'Groups', icon: IconUsersGroup, adminOnly: true },
   { to: 'rules', label: 'Metric access', icon: IconLock, adminOnly: true },
   { to: 'keys', label: 'API keys', icon: IconKey, adminOnly: true },
+  { to: 'certificates', label: 'Certificates', icon: IconCertificate, adminOnly: true },
+  { to: 'limits', label: 'Limits', icon: IconGauge, adminOnly: true },
   { to: 'audit', label: 'Audit log', icon: IconFileText, adminOnly: true },
   { to: 'account', label: 'Your account', icon: IconUser },
 ]
@@ -119,6 +128,8 @@ export default function App() {
           <Route path="kairosdb" element={<KairosDbPage />} />
           <Route path="schedules" element={<SchedulesPage />} />
           <Route path="backup" element={<BackupPage />} />
+          <Route path="snapshots" element={<SnapshotsPage />} />
+          <Route path="pack" element={<PackPage />} />
         </Route>
         <Route path="cluster" element={<SectionLayout title="Cluster" base="/cluster" items={CLUSTER} />}>
           <Route index element={<ClusterOverview />} />
@@ -137,6 +148,8 @@ export default function App() {
           <Route path="groups" element={<GroupsPage />} />
           <Route path="rules" element={<RulesPage />} />
           <Route path="keys" element={<KeysPage />} />
+          <Route path="certificates" element={<CertificatesPage />} />
+          <Route path="limits" element={<LimitsPage />} />
           <Route path="audit" element={<AuditPage />} />
           <Route path="account" element={<AccountPage />} />
         </Route>

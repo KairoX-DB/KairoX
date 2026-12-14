@@ -216,6 +216,8 @@ pub async fn values(
     };
     let end = now_ms();
     let start = end - lookback * 1000;
+    // Rules with tag conditions: only the series the caller may read.
+    let store = auth::store_for(&access, &api.store);
     let mut out = Vec::new();
     // One read per (metric, tags) even if several bindings share it.
     let mut seen: HashMap<(String, Vec<(String, String)>), J> = HashMap::new();
@@ -225,7 +227,17 @@ pub async fn values(
                 "asset": a.id, "path": tree.path(&a.id), "binding": b.name, "metric": b.metric,
                 "tags": b.tags, "unit": b.unit,
             });
-            if !readable.contains(&b.metric) {
+            // With tag conditions: a binding whose series all lie outside
+            // the caller's rules is shown as forbidden too.
+            let outside = || {
+                access.as_ref().is_some_and(|a| {
+                    a.by_series() && {
+                        let f = TagFilter { tags: b.tags.iter().map(|(k, v)| (k.clone(), vec![v.clone()])).collect() };
+                        a.security.series_scope(&a.principal, &b.metric, Permission::Read).narrow(&f).is_empty()
+                    }
+                })
+            };
+            if !readable.contains(&b.metric) || outside() {
                 row["forbidden"] = json!(true);
                 out.push(row);
                 continue;
@@ -236,7 +248,7 @@ pub async fn values(
                 for (k, v) in &b.tags {
                     f.tags.insert(k.clone(), vec![v.clone()]);
                 }
-                let latest = match api.store.scan(&b.metric, start, end, &f).await {
+                let latest = match store.scan(&b.metric, start, end, &f).await {
                     // The newest point over every matching series.
                     Ok(found) => found
                         .iter()

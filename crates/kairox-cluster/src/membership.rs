@@ -30,6 +30,13 @@ pub(crate) fn now_ms() -> i64 {
 #[async_trait]
 pub trait LocalWriter: Send + Sync {
     async fn write_local(&self, batches: Vec<WriteBatch>) -> Result<usize>;
+
+    /// Points from the copy of a dead node's write-ahead log (ADR 0018).
+    /// They were already processed (compressed) on that node, so they are
+    /// stored as they are.
+    async fn write_replayed(&self, batches: Vec<WriteBatch>) -> Result<usize> {
+        self.write_local(batches).await
+    }
 }
 
 type StatsSource = Box<dyn Fn() -> NodeStats + Send + Sync>;
@@ -95,6 +102,8 @@ pub struct Cluster {
     clocks: Mutex<HashMap<String, Clock>>,
     pub counters: ClusterCounters,
     stop: watch::Sender<bool>,
+    /// Copies of other nodes' write-ahead logs, when this node keeps them.
+    replicas: OnceLock<Arc<crate::replica::ReplicaStore>>,
 }
 
 impl Cluster {
@@ -146,6 +155,7 @@ impl Cluster {
             clocks: Mutex::new(HashMap::new()),
             counters: ClusterCounters::default(),
             stop,
+            replicas: OnceLock::new(),
             cfg,
         });
         c.recompute();
@@ -176,6 +186,20 @@ impl Cluster {
     /// Figures gossiped about this node, read every round.
     pub fn set_stats_source(&self, f: impl Fn() -> NodeStats + Send + Sync + 'static) {
         let _ = self.stats_source.set(Box::new(f));
+    }
+
+    /// Keep copies of other nodes' write-ahead logs in `dir` (ADR 0018).
+    /// Call before [`Cluster::start`].
+    pub fn enable_replicas(&self, dir: &std::path::Path) -> std::result::Result<(), String> {
+        let r = crate::replica::ReplicaStore::open(dir)
+            .map_err(|e| format!("wal replicas folder {}: {e}", dir.display()))?;
+        let _ = self.replicas.set(Arc::new(r));
+        Ok(())
+    }
+
+    /// The copies of other nodes' logs this node keeps.
+    pub fn replicas(&self) -> Option<&Arc<crate::replica::ReplicaStore>> {
+        self.replicas.get()
     }
 
     /// What runs an administrator's `leave` or `role` command on this node.
@@ -250,6 +274,62 @@ impl Cluster {
         }
         let c = self.clone();
         tokio::spawn(async move { c.gossip_loop().await });
+        if self.replicas.get().is_some() {
+            let c = self.clone();
+            tokio::spawn(async move { c.replica_loop().await });
+        }
+    }
+
+    /// Replay the copies of dead nodes' logs, drop stale ones.
+    async fn replica_loop(self: Arc<Self>) {
+        let Some(store) = self.replicas.get().cloned() else { return };
+        let mut stop = self.stop.subscribe();
+        let every = Duration::from_millis(self.cfg.gossip_interval_ms.clamp(50, 1_000));
+        loop {
+            tokio::select! {
+                _ = tokio::time::sleep(every) => {}
+                _ = stop.wait_for(|s| *s) => return,
+            }
+            let Ok(writer) = self.writer() else { continue };
+            store
+                .check(
+                    &self.id,
+                    Duration::from_millis(self.cfg.dead_after_ms),
+                    |id| self.member_alive(id),
+                    |id| self.peer_of(id),
+                    writer.as_ref(),
+                )
+                .await;
+        }
+    }
+
+    /// `Some(true)` if `id` is a live member, `Some(false)` if it is known
+    /// and declared dead, `None` if this node has not heard of it.
+    pub fn member_alive(&self, id: &str) -> Option<bool> {
+        if id == self.id {
+            return Some(true);
+        }
+        let t = self.table.lock().unwrap_or_else(|e| e.into_inner());
+        t.get(id).map(|e| self.is_alive(e))
+    }
+
+    /// The node that keeps the copy of `origin`'s write-ahead log: the live
+    /// shard owner other than `origin` with the highest rendezvous score,
+    /// so every node agrees and a lost peer moves only its own origins.
+    pub fn peer_of(&self, origin: &str) -> Option<String> {
+        let routing = self.routing();
+        routing
+            .map
+            .nodes()
+            .iter()
+            .filter(|n| n.as_str() != origin && (n.as_str() == self.id || routing.rpc.contains_key(n.as_str())))
+            .max_by_key(|n| crate::shard::pair_score(origin, n))
+            .cloned()
+    }
+
+    /// This node's replication peer.
+    pub fn replication_peer(&self) -> Option<String> {
+        self.peer_of(&self.id)
     }
 
     /// Tell the others this node is going, so its shards move now rather
@@ -676,4 +756,28 @@ fn hostname() -> Option<String> {
         }
     }
     std::fs::read_to_string("/etc/hostname").ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+}
+
+/// The cluster as the destination of this node's write-ahead log copy.
+#[async_trait]
+impl kairox_storage::buffered::ReplicaSink for Cluster {
+    fn peer(&self) -> Option<String> {
+        self.replication_peer()
+    }
+
+    async fn send(&self, peer: &str, records: &[(u64, Vec<u8>)], flushed: u64) -> Result<()> {
+        let addr = self
+            .routing()
+            .rpc
+            .get(peer)
+            .cloned()
+            .ok_or_else(|| Error::Unavailable(format!("no address for {peer}")))?;
+        let req = crate::proto::ReplicateRequest {
+            from: self.id.clone(),
+            generation: self.generation,
+            flushed,
+            records: records.iter().map(|(lsn, p)| crate::proto::WalRecord { lsn: *lsn, payload: p.clone() }).collect(),
+        };
+        self.peers.replicate(&addr, req).await.map(|_| ()).map_err(Error::Unavailable)
+    }
 }

@@ -50,6 +50,13 @@ impl LocalWriter for Api {
     async fn write_local(&self, batches: Vec<kairox_core::WriteBatch>) -> kairox_core::Result<usize> {
         self.ingest_local(batches).await
     }
+
+    /// A dead node's unflushed writes: already compressed there, stored as they are.
+    async fn write_replayed(&self, batches: Vec<kairox_core::WriteBatch>) -> kairox_core::Result<usize> {
+        let points: usize = batches.iter().map(|b| b.points.len()).sum();
+        self.store.write(batches).await?;
+        Ok(points)
+    }
 }
 
 /// Load and buffer figures of this node.
@@ -67,6 +74,14 @@ pub fn node_stats(api: &Api) -> NodeStats {
         leader: api.cluster().is_some_and(|c| c.is_leader()),
         disk_used: host.disk_used,
         disk_total: host.disk_total,
+        wal_peer: api
+            .cluster()
+            .filter(|c| c.config().replicate_wal && get("kairox_wal_replication_up").is_some())
+            .and_then(|c| c.replication_peer()),
+        wal_replication_lag: get("kairox_wal_replication_lag_records").unwrap_or(0.0) as u64,
+        wal_copies_bytes: api.cluster().and_then(|c| c.replicas()).map_or(0, |r| r.bytes()),
+        cpu: host.cpu,
+        memory: if host.memory_total > 0 { host.memory_used as f64 * 100.0 / host.memory_total as f64 } else { 0.0 },
         ..NodeStats::default()
     }
 }
@@ -341,6 +356,44 @@ pub fn render(api: &Api, out: &mut String) {
         ),
     ] {
         crate::metrics::sample(out, name, help, counter, v);
+    }
+    if let Some(r) = c.replicas() {
+        let k = &r.counters;
+        for (name, help, counter, v) in [
+            ("kairox_wal_copies_bytes", "Bytes of other nodes' write-ahead log copies kept here", false, r.bytes()),
+            (
+                "kairox_wal_copies_received_bytes_total",
+                "Write-ahead log bytes other nodes copied here",
+                true,
+                k.received_bytes.load(Relaxed),
+            ),
+            (
+                "kairox_wal_copies_received_records_total",
+                "Write-ahead log records other nodes copied here",
+                true,
+                k.received_records.load(Relaxed),
+            ),
+            (
+                "kairox_wal_copies_replayed_points_total",
+                "Points written into storage from the log copies of dead nodes",
+                true,
+                k.replayed_points.load(Relaxed),
+            ),
+            (
+                "kairox_wal_copies_replays_total",
+                "Log copies of dead nodes written into storage",
+                true,
+                k.replays.load(Relaxed),
+            ),
+            (
+                "kairox_wal_copies_replay_errors_total",
+                "Failed attempts to write a log copy into storage",
+                true,
+                k.replay_errors.load(Relaxed),
+            ),
+        ] {
+            crate::metrics::sample(out, name, help, counter, v as f64);
+        }
     }
 }
 

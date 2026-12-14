@@ -36,10 +36,10 @@ level), 🚧 in progress, ⏳ planned.
 | Storage traits (`SeriesIndex`, `PointStore`, `MetaStore`) and conformance suite | 0 | ✅ |
 | In-memory backend persisted with the binary WAL (dev/demo) | 0 | ✅ |
 | Cassandra 5.0.7+ backend with tag index (roaring bitmaps), passes conformance | 1 | ✅ |
-| Compressed point blocks (Gorilla) | 1 | ⏳ |
+| Compressed point blocks (Gorilla) | 4 | ✅ |
 | Binary WAL: CRC, group commit, circuit breaker, replay, backpressure | 1 | ✅ |
-| Separate `dc_write` / `dc_read` datacenters | 3 | ⏳ |
-| Postgres backend | 4 | ⏳ |
+| Separate `dc_write` / `dc_read` datacenters | 3 | ✅ |
+| Postgres backend | V2 | ⏳ |
 
 ## Web UI
 
@@ -51,7 +51,7 @@ level), 🚧 in progress, ⏳ planned.
 | Security section: users, groups, metric access, API keys, audit log, your password | 2 | ✅ |
 | Jobs page: export, import, backup, progress, downloads | 2 | ✅ |
 | Settings page: every server setting, generated from the schema (search, help, defaults, reset, validation, restart banner, test connection) | 2 | ✅ |
-| Connectors page | 2 | ⏳ |
+| Connectors page | V2 | ⏳ |
 | Cluster pages: overview, servers, shard map | 3 | ✅ |
 
 ## Security
@@ -66,7 +66,17 @@ level), 🚧 in progress, ⏳ planned.
 | API keys limited to metric patterns | 2 | ✅ |
 | Audit log (Cassandra or file, filters and CSV download in the UI) | 2 | ✅ |
 | Node-to-node mTLS (cluster port, with a shared cluster secret) | 3 | ✅ |
-| Client-certificate login | 4 | ⏳ |
+| Client-certificate login | 4 | ✅ |
+| ACL rules with tag conditions (series-level access on every data path) | 4 | ✅ |
+| Per-user, per-group and per-API-key limits: queries at once, points per query, query time, ingest rate | 4 | ✅ |
+| Electronic signatures (21 CFR Part 11 / Annex 11), password length and session timeouts | 4 | ✅ |
+| Security policy settings (signatures, passwords, sessions, lockout, notice, key life, audit-safe changes) cluster-wide in the shared security store | 4 | ✅ |
+| Sign-in notice (system use notification), optionally with "I agree" | 4 | ✅ |
+| API key expiry, with a longest key life and a 14-day warning | 4 | ✅ |
+| Account lockout after failed sign-ins or signatures, cluster-wide; unlock on the Users page or with `kairox unlock` | 4 | ✅ |
+| Content-Security-Policy and other browser headers; Origin check on the UI's changes (CSRF) | 4 | ✅ |
+| Audit-safe changes: refuse changes the audit log cannot record (`security.audit_required`) | 4 | ✅ |
+| In-app alerts on the Monitor page | 4 | ✅ |
 
 ## Cluster
 
@@ -80,9 +90,9 @@ level), 🚧 in progress, ⏳ planned.
 | Separate read datacenter with its own consistency | 3 | ✅ |
 | Cassandra topology and scaling advice: snitch, datacenters, racks, replication, disk use per server (`/api/v1/cluster/storage`, Cluster > Storage) | 3 | ✅ |
 | Multi-server and failure tests on real servers ([report](https://bisudw.github.io/KairoX/project/test-report/)) | 3 | ✅ |
-| Query nodes reading unflushed WAL tails | 4 | ⏳ |
-| Optional Kafka / Redpanda tier (`[kafka]`: produce, consume or both; pure-Rust client; ack after the brokers, offsets committed after the store write; `kairox_kafka_*` metrics; [ADR 0015](adr/0015-kafka-tier.md)) | 3 | ✅ (no broker TLS/SASL, static partition assignment) |
-| WAL replication to a peer | 4 | ⏳ |
+| Query nodes reading unflushed WAL tails | 4 | ✅ |
+| Optional Kafka / Redpanda tier (`[kafka]`: produce, consume or both; pure-Rust client; ack after the brokers, offsets committed after the store write; `kairox_kafka_*` metrics; [ADR 0015](adr/0015-kafka-tier.md)) | 3 | ✅ (broker TLS and SASL since phase 4; static partition assignment) |
+| WAL replication to a peer | 4 | ✅ |
 
 ## Industrial historian
 
@@ -118,6 +128,6 @@ Historical Access server, Modbus TCP.
 | Encrypted configuration and security backup, with preview and restore | 2 | ✅ |
 | Scheduled exports and backups | 2 | ✅ |
 | Job files in S3 (and MinIO, Ceph, R2), Azure Blob, GCS or a mounted directory (`[jobs] storage`), with a connection test | 2 | ✅ |
-| Cassandra snapshot backup and restore from the UI | 3 | ⏳ |
+| Cassandra snapshot backup and restore from the UI | 4 | ✅ |
 | Helm chart (`deploy/helm/kairox`): `all` StatefulSet or ingest StatefulSet + query Deployment + coordinator StatefulSet, headless cluster Service, PDBs, probes, non-root read-only pods | 3 | ✅ (cluster keys forward-looking) |
 | Load generator (`tools/loadgen`) with exact stored-count check, 1 billion points/hour test ([benchmarks](benchmarks.md#load-test-1-billion-points-per-hour)) | 3 | ✅ (280k points/s for 30 min on 3 servers with one killed, all 504M points stored) |

@@ -22,6 +22,8 @@ use std::path::{Path, PathBuf};
 
 /// Settings action that tests the job storage location.
 pub const TEST_JOB_STORAGE: &str = "test_job_storage";
+/// Settings action: connect to the Kafka brokers with the values on the page.
+pub const TEST_KAFKA: &str = "test_kafka";
 
 /// Settings action that shows the HTTPS certificate in use.
 pub const SHOW_CERTIFICATE: &str = "show_certificate";
@@ -132,6 +134,8 @@ pub struct JobsSettings {
     /// `access_key_id`, `secret_access_key`, `account_name`, `account_key`.
     /// Without them the provider's environment variables are used.
     pub storage_options: std::collections::BTreeMap<String, String>,
+    /// Largest database snapshot file that may be uploaded, in GB. Default 50.
+    pub snapshot_upload_max_gb: u64,
 }
 
 impl Default for JobsSettings {
@@ -145,6 +149,7 @@ impl Default for JobsSettings {
             run_rollups: true,
             storage: None,
             storage_options: Default::default(),
+            snapshot_upload_max_gb: 50,
         }
     }
 }
@@ -219,6 +224,9 @@ pub struct WalSettings {
     pub sync: SyncMode,
     /// Cap on points/s replayed into Cassandra (0 = no cap).
     pub replay_points_per_sec: u64,
+    /// Unflushed points kept in memory so queries see them (0 = none).
+    /// Default 1,000,000.
+    pub tail_max_points: u64,
 }
 
 impl Default for WalSettings {
@@ -229,6 +237,7 @@ impl Default for WalSettings {
             segment_bytes: 64 << 20,
             sync: SyncMode::Fsync,
             replay_points_per_sec: 0,
+            tail_max_points: kairox_storage::buffered::DEFAULT_TAIL_POINTS as u64,
         }
     }
 }
@@ -252,11 +261,65 @@ pub struct SecurityConfig {
     pub audit_retention_days: u64,
     /// Size at which the file audit log (memory backend) is rotated, in MB.
     pub audit_file_mb: u64,
+    /// Shortest password accepted for new passwords. Default 12.
+    pub password_min_length: usize,
+    /// A sign-in to the web UI ends this many hours after it began. Default 12.
+    pub session_max_hours: u64,
+    /// A sign-in to the web UI ends after this many minutes without a key
+    /// press or click; 0 never. Default 0.
+    pub session_idle_minutes: u64,
+    /// Actions that need an electronic signature (ADR 0021).
+    pub signatures: SignatureSettings,
+    /// System use notification shown on the sign-in page; empty: none.
+    pub login_banner: String,
+    /// People must tick "I agree" to the notice before signing in.
+    pub login_banner_accept: bool,
+    /// Lock an account after this many failed sign-ins or signatures
+    /// within `lockout_window_minutes`; 0 never locks. Default 5.
+    pub lockout_failures: u64,
+    pub lockout_window_minutes: u64,
+    /// How long a lock lasts. Default 15 minutes.
+    pub lockout_minutes: u64,
+    /// New API keys must expire within this many days; 0: no limit.
+    pub api_key_max_days: u64,
+    /// Refuse a change when its audit event cannot be stored. Default off.
+    pub audit_required: bool,
+    /// Web addresses besides the server's own whose pages may send changes
+    /// with the session cookie (`https://historian.example.com`).
+    pub trusted_origins: Vec<String>,
+}
+
+/// Electronic signatures (21 CFR Part 11 / EU GMP Annex 11): which actions
+/// need the user's password again, a meaning and a reason. All off by default.
+#[derive(Debug, Default, Clone, Copy, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct SignatureSettings {
+    pub corrections: bool,
+    pub deletes: bool,
+    pub settings: bool,
+    pub accounts: bool,
+    pub restores: bool,
 }
 
 impl Default for SecurityConfig {
     fn default() -> Self {
-        SecurityConfig { access_mode: AccessMode::default(), audit_retention_days: 365, audit_file_mb: 64 }
+        SecurityConfig {
+            access_mode: AccessMode::default(),
+            audit_retention_days: 365,
+            audit_file_mb: 64,
+            password_min_length: 12,
+            session_max_hours: 12,
+            session_idle_minutes: 0,
+            signatures: SignatureSettings::default(),
+            login_banner: String::new(),
+            login_banner_accept: false,
+            lockout_failures: 5,
+            lockout_window_minutes: 15,
+            lockout_minutes: 15,
+            api_key_max_days: 0,
+            audit_required: false,
+            trusted_origins: vec![],
+        }
     }
 }
 impl Default for NodeConfig {
@@ -400,6 +463,10 @@ fn env_layer(reg: &Registry) -> Result<BTreeMap<String, (String, Value)>, String
         let b: Vec<String> = v.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
         put("kafka.brokers", "KAIROX_KAFKA_BROKERS", Value::from(b));
     }
+    if let Ok(v) = std::env::var("KAIROX_KAFKA_SASL_PASSWORD") {
+        // From a Kubernetes Secret, so the password stays out of config files.
+        put("kafka.sasl.password", "KAIROX_KAFKA_SASL_PASSWORD", Value::from(v));
+    }
     if let Ok(v) = std::env::var("KAIROX_KAFKA_CONSUMER_INDEX") {
         // A number, or a StatefulSet pod name such as kairox-ingest-2.
         let i = kairox_kafka::parse_index(&v).ok_or_else(|| {
@@ -527,6 +594,27 @@ pub fn check(tree: &Value, changed: &BTreeSet<String>) -> Vec<Problem> {
 
 /// Every setting of `kairox.toml`, described for the Settings page.
 /// Other crates add their own sections here (see [`kairox_core::settings`]).
+/// Security policy settings kept cluster-wide in the shared security store
+/// (with users, rules and limits), so every server applies the same policy
+/// (21 CFR Part 11, IEC 62443). The rest of the settings are per server.
+pub const CLUSTER_WIDE_SETTINGS: &[&str] = &[
+    "security.password_min_length",
+    "security.session_max_hours",
+    "security.session_idle_minutes",
+    "security.login_banner",
+    "security.login_banner_accept",
+    "security.lockout_failures",
+    "security.lockout_window_minutes",
+    "security.lockout_minutes",
+    "security.api_key_max_days",
+    "security.audit_required",
+    "security.signatures.corrections",
+    "security.signatures.deletes",
+    "security.signatures.settings",
+    "security.signatures.accounts",
+    "security.signatures.restores",
+];
+
 pub fn registry() -> Registry {
     let mut r = Registry::new();
     r.section("node", "General", "What this server does and where it keeps its files.")
@@ -747,6 +835,13 @@ pub fn registry() -> Registry {
                 .unit("points/s")
                 .help("Limit on how fast saved data is sent to Cassandra after an outage, to spare a recovering cluster. 0 means no limit."),
         )
+        .add(
+            Setting::int("wal.tail_max_points", "Unsaved points in queries", 0, 100_000_000)
+                .default(kairox_storage::buffered::DEFAULT_TAIL_POINTS as i64)
+                .advanced()
+                .unit("points")
+                .help("Points not yet in Cassandra are kept in memory (about 100 bytes each) so queries show them at once. Beyond this many, the oldest show up once Cassandra has them. 0 turns this off."),
+        )
         .add(Setting::int("wal.segment_bytes", "Segment size", 1 << 20, 1 << 30).default(64_i64 << 20).advanced().unit("bytes").help("Size of each log file."))
         .add(Setting::path("wal.dir", "Log folder").optional().advanced().default_text("<data folder>/wal").help("Where the log is kept. Must be a local disk."));
 
@@ -783,6 +878,13 @@ pub fn registry() -> Registry {
         .add(Setting::int("jobs.retention_days", "Keep finished jobs", 1, 3650).default(7).unit("days").help("Finished jobs and their files are deleted after this many days."))
         .add(Setting::bool("jobs.run_schedules", "Run scheduled jobs here").default(true).help("With several servers, turn this on for one server only."))
         .add(Setting::bool("jobs.run_rollups", "Run roll-ups here").default(true).help("With several servers, turn this on for one server only."))
+        .add(
+            Setting::int("jobs.snapshot_upload_max_gb", "Largest snapshot upload", 1, 100_000)
+                .default(50)
+                .unit("GB")
+                .advanced()
+                .help("Largest database snapshot file that may be uploaded on Jobs > Database snapshots (to restore a snapshot from another installation). Takes effect after a restart."),
+        )
         .add(Setting::path("jobs.dir", "Job files folder").optional().advanced().default_text("<data folder>/jobs").help("Where exports, uploads and backups are kept. Use a shared folder when several servers serve the web UI."));
 
     r.section(
@@ -874,6 +976,11 @@ pub fn registry() -> Registry {
         "kafka",
         "Kafka tier",
         "Optional: put a Kafka or Redpanda topic between ingest and storage, so accepted writes survive the loss of a server's disk.",
+    )
+    .action(
+        TEST_KAFKA,
+        "Test connection",
+        "Connects to the brokers with the values on this page (saved or not), including TLS and SASL, and looks for the topic. Creates and writes nothing.",
     )
     .add(
         Setting::bool("kafka.enabled", "Use Kafka")
@@ -980,9 +1087,50 @@ pub fn registry() -> Registry {
             .advanced()
             .unit("milliseconds")
             .help("How long to wait for the brokers. A write they do not confirm in time is refused with 503 so the sender retries."),
+    )
+    .add(
+        Setting::bool("kafka.tls.enabled", "Encrypt (TLS)")
+            .default(false)
+            .help("Turn on when the brokers listen with TLS (SSL or SASL_SSL listeners). Managed Kafka services need it."),
+    )
+    .add(
+        Setting::path("kafka.tls.ca_file", "TLS: CA certificate")
+            .optional()
+            .default_text("The system's trusted CAs")
+            .placeholder("/etc/kairox/tls/kafka-ca.pem")
+            .help("The certificate authority that signed the brokers' certificates (PEM). Leave empty for a managed service with a public certificate."),
+    )
+    .add(
+        Setting::path("kafka.tls.cert_file", "TLS: client certificate")
+            .optional()
+            .advanced()
+            .help("Only if the brokers ask clients for a certificate (mutual TLS)."),
+    )
+    .add(Setting::path("kafka.tls.key_file", "TLS: client key").optional().advanced().help("Private key of the client certificate (PEM)."))
+    .add(
+        Setting::choice(
+            "kafka.sasl.mechanism",
+            "Sign-in (SASL)",
+            vec![
+                Choice::new("none", "None", "The brokers do not ask for a user name and password."),
+                Choice::new("scram-sha-512", "SCRAM-SHA-512", "Password never sent as is. The usual choice for Kafka and Redpanda."),
+                Choice::new("scram-sha-256", "SCRAM-SHA-256", "Password never sent as is."),
+                Choice::new("plain", "PLAIN", "Password sent as is: use only with TLS on (Confluent Cloud and similar use this)."),
+            ],
+        )
+        .default("none")
+        .help("How KairoX signs in to the brokers."),
+    )
+    .add(Setting::text("kafka.sasl.username", "SASL user name").optional().help("The Kafka user KairoX signs in as."))
+    .add(
+        Setting::text("kafka.sasl.password", "SASL password")
+            .optional()
+            .secret()
+            .env("KAIROX_KAFKA_SASL_PASSWORD")
+            .help("Password of the Kafka user. Stored on this server only and never shown again."),
     );
 
-    r.section("security", "Security", "Who may read and write data. The admin pages always need the admin password.")
+    r.section("security", "Security", "Who may read and write data. The admin pages always need the admin password. The password, sign-in, lockout, API key and audit policy below applies to every server of the cluster.")
         .add(
             Setting::choice(
                 "security.access_mode",
@@ -1013,7 +1161,107 @@ pub fn registry() -> Registry {
                 .unit("MB")
                 .advanced()
                 .help("Memory backend only: size of audit.jsonl before it is rotated (one older file is kept)."),
+        )
+        .add(
+            Setting::int("security.password_min_length", "Shortest password", 8, 128)
+                .default(12)
+                .unit("characters")
+                .live()
+                .help("New passwords must be at least this long. Passwords already set keep working until they are changed."),
+        )
+        .add(
+            Setting::int("security.session_max_hours", "Longest sign-in", 1, 720)
+                .default(12)
+                .unit("hours")
+                .live()
+                .help("A sign-in to this web UI ends this long after it began, even while in use."),
+        )
+        .add(
+            Setting::int("security.session_idle_minutes", "Sign out when idle", 0, 1440)
+                .default(0)
+                .unit("minutes")
+                .live()
+                .help("Sign out of this web UI after this many minutes without a key press or click; 0 never does. Regulated sites (21 CFR Part 11, EU GMP Annex 11) usually choose 15 to 30."),
+        )
+        .add(
+            Setting::paragraph("security.login_banner", "Sign-in notice")
+                .optional()
+                .live()
+                .placeholder("For example: Authorized use only. Activity on this system is monitored and recorded.")
+                .help("Text shown on the sign-in page before anyone signs in, such as your company's acceptable-use or monitoring notice (IEC 62443 system use notification). Several lines are fine. Leave empty for none. API clients get it from /api/v1/auth/status."),
+        )
+        .add(
+            Setting::bool("security.login_banner_accept", "Ask to accept the notice")
+                .default(false)
+                .live()
+                .help("On: people must tick \"I agree\" under the sign-in notice before they can sign in; the sign-in is recorded with the acceptance. Only used when there is a notice."),
+        )
+        .add(
+            Setting::int("security.lockout_failures", "Lock after failed sign-ins", 0, 100)
+                .default(5)
+                .unit("attempts")
+                .live()
+                .help("Lock an account after this many wrong passwords (sign-ins, signatures or password changes) in a row within the time below. 0 never locks. Administrators unlock accounts on the Users page; the built-in admin can always sign in on the server itself (localhost)."),
+        )
+        .add(
+            Setting::int("security.lockout_window_minutes", "Count failures within", 1, 1440)
+                .default(15)
+                .unit("minutes")
+                .live()
+                .help("Failed attempts older than this are forgotten."),
+        )
+        .add(
+            Setting::int("security.lockout_minutes", "Lock for", 1, 10_080)
+                .default(15)
+                .unit("minutes")
+                .live()
+                .help("How long a locked account stays locked, unless an administrator unlocks it sooner."),
+        )
+        .add(
+            Setting::int("security.api_key_max_days", "Longest API key life", 0, 3650)
+                .default(0)
+                .unit("days")
+                .live()
+                .help("New API keys must have an expiry date within this many days; 0 allows keys that never expire. Keys that exist keep their expiry. The API keys page warns 14 days before a key expires."),
+        )
+        .add(
+            Setting::bool("security.audit_required", "Refuse changes the audit log cannot record")
+                .default(false)
+                .live()
+                .env("KAIROX_AUDIT_REQUIRED")
+                .help("On: every change (users, keys, settings, deletes, corrections, jobs, ...) is recorded before it is made, and refused with an error while the audit log cannot be written (for example while Cassandra is down). Off: changes go ahead and the failure is only logged. Turn this on for regulated sites (IEC 62443, 21 CFR Part 11). To turn it off while the audit log is down, set KAIROX_AUDIT_REQUIRED=false and restart."),
+        )
+        .add(
+            Setting::list("security.trusted_origins", "Trusted web addresses")
+                .optional()
+                .live()
+                .advanced()
+                .placeholder("https://historian.example.com")
+                .help("Changes made in the web UI must come from this server's own pages (a guard against cross-site request forgery). Behind a reverse proxy that does not pass the original Host header, add the address people type in the browser here."),
         );
+
+    r.section(
+        "signatures",
+        "Electronic signatures",
+        "For 21 CFR Part 11 and EU GMP Annex 11. These apply to every server of the cluster. A chosen action is only carried out after the person enters their password again with the meaning of their signature (approved, reviewed, performed, verified) and a reason. Signatures are kept in the audit log and cannot be changed. API keys cannot sign, so turn these on only where people make these changes.",
+    );
+    for (key, label, help) in [
+        (
+            "corrections",
+            "Sign corrected values",
+            "Correcting stored values (the originals are kept in the correction history).",
+        ),
+        ("deletes", "Sign deletions", "Deleting data points, metrics, annotations, assets and roll-up tasks."),
+        ("settings", "Sign setting changes", "Changing server settings, alert rules and compression rules."),
+        (
+            "accounts",
+            "Sign user and access changes",
+            "Creating, changing and deleting users, groups, metric access rules and API keys.",
+        ),
+        ("restores", "Sign restores", "Applying a configuration backup."),
+    ] {
+        r.add(Setting::bool(&format!("security.signatures.{key}"), label).default(false).live().help(help));
+    }
 
     let d = kairox_cluster::ClusterConfig::default();
     r.section(
@@ -1117,6 +1365,23 @@ pub fn registry() -> Registry {
             .unit("ms")
             .advanced()
             .help("How often a server tells others what it knows."),
+    )
+    .add(
+        Setting::bool("cluster.replicate_wal", "Copy unsaved writes to another server")
+            .default(true)
+            .help("Each server keeps a copy of its write-ahead log on one other server. If a server dies before its writes reach Cassandra, the other server stores them. Costs network traffic about equal to the incoming data. Recommended on."),
+    )
+    .add(
+        Setting::choice(
+            "cluster.replication_ack",
+            "Confirm writes",
+            vec![
+                Choice::new("peer", "After the copy (safest)", "A write is confirmed once it is on this server's disk and on the other server's. Adds about one network round trip."),
+                Choice::new("local", "After the local save (faster)", "A write is confirmed once it is on this server's disk; the copy follows a moment later. A server lost at that moment can lose its last writes."),
+            ],
+        )
+        .default("peer")
+        .help("When the sender is told a write worked, with the copy above on. If the other server does not answer within 2 seconds, writes are confirmed with the local save only until it does."),
     )
     .add(
         Setting::int("cluster.dead_after_ms", "Declare a server gone after", 150, 3_600_000)
@@ -1277,7 +1542,7 @@ mod tests {
         match &s.kind {
             Kind::Bool => json!(false),
             Kind::Integer { min, .. } => json!(min),
-            Kind::Text => json!("x"),
+            Kind::Text | Kind::Paragraph => json!("x"),
             Kind::Path => json!("/x"),
             Kind::Address => json!("127.0.0.1:9999"),
             Kind::Choice { options } => json!(options[0].value),

@@ -56,6 +56,78 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/alerts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Alerts. `state=active` (default) lists unresolved alerts, `history` resolved ones (newest first, at most
+         *     `limit`), `all` both. `since` keeps alerts that changed at or after that time (ms since the epoch).
+         */
+        get: operations["list_alerts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/alerts/rules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The alert rules (the built-in ones until an administrator changes them). */
+        get: operations["get_alert_rules"];
+        /** Replace every alert rule (administrators). */
+        put: operations["put_alert_rules"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/alerts/rules/reset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Go back to the built-in alert rules (administrators). */
+        post: operations["reset_alert_rules"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/alerts/{id}/acknowledge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Acknowledge an unresolved alert with a note (audited as `alert.acknowledge`). */
+        post: operations["acknowledge_alert"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/annotations": {
         parameters: {
             query?: never;
@@ -139,7 +211,8 @@ export interface paths {
         delete: operations["revoke_key"];
         options?: never;
         head?: never;
-        patch?: never;
+        /** Rename an API key or change its expiry. */
+        patch: operations["update_key"];
         trace?: never;
     };
     "/api/v1/assets": {
@@ -313,6 +386,83 @@ export interface paths {
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/certauth": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Client-certificate login: mode, trusted CA, mappings. */
+        get: operations["get_certauth"];
+        /**
+         * Change the mode and/or upload the CA (PEM) client certificates must chain
+         *     to. The HTTPS listener of every node applies it within seconds.
+         */
+        put: operations["update_certauth"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/certauth/inspect": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * What a certificate (PEM) says, whether the uploaded CA trusts it and whom
+         *     it signs in as.
+         */
+        post: operations["inspect_certificate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/certauth/mappings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Map certificates (by subject, alternative name or fingerprint) to a user
+         *     or an API key.
+         */
+        post: operations["create_cert_mapping"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/certauth/mappings/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["delete_cert_mapping"];
         options?: never;
         head?: never;
         patch?: never;
@@ -879,6 +1029,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/jobs/snapshots/upload": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Upload a database snapshot file (`.kxsnap`, e.g. from another
+         *     installation; admin). Its header is checked at once (400 if it is not a
+         *     KairoX snapshot); a `db_snapshot` job then reads it completely and,
+         *     once it passes, lists it for restore. Larger than
+         *     `jobs.snapshot_upload_max_gb`: 413.
+         */
+        post: operations["upload_snapshot"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/jobs/storage/test": {
         parameters: {
             query?: never;
@@ -946,6 +1119,81 @@ export interface paths {
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/limits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Per-user, per-group and per-API-key limits. A user's limit is its own
+         *     value, else the most generous of its groups' values; the built-in admin
+         *     is never limited.
+         */
+        get: operations["list_limits"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/limits/{kind}/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set the limits of a user, group (`kind` `group`) or API key (`api_key`,
+         *     by id). All values null removes them (204).
+         */
+        put: operations["set_limits"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/lockouts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Accounts locked now after failed sign-ins or signatures (admin only). */
+        get: operations["list_lockouts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/lockouts/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Unlock an account (also `admin`). */
+        delete: operations["unlock_account"];
         options?: never;
         head?: never;
         patch?: never;
@@ -1393,15 +1641,37 @@ export interface components {
         AccessCheck: {
             subject: components["schemas"]["CheckSubject"];
             metric: string;
+            /**
+             * @description The tags of one series (`{"site": "plant1"}`), to check that series;
+             *     left out: what the subject may do with the metric at all.
+             */
+            tags?: {
+                [key: string]: string;
+            } | null;
         };
         AccessCheckResult: {
+            /** @description Without `tags`: some or all series may be read. */
             read: boolean;
             write: boolean;
+            /**
+             * @description Reading is limited to the series meeting one of these tag conditions;
+             *     `null` when every series (or none) may be read.
+             */
+            read_tags?: {
+                [key: string]: string[];
+            }[] | null;
+            write_tags?: {
+                [key: string]: string[];
+            }[] | null;
             /** @description Why, in plain words. */
             reason: string;
         };
         /** @enum {string} */
         AccessMode: "passwordless" | "mixed" | "authenticated";
+        Acknowledge: {
+            /** @description What is being done about it (required, up to 1,000 characters). */
+            note: string;
+        };
         /**
          * @description A grant: the subject may read and/or write the metrics matching the
          *     pattern. In mixed mode a metric named by any rule is protected; in
@@ -1413,6 +1683,14 @@ export interface components {
             /** @description Exact name, `prefix.*` or a glob with `*`. */
             pattern: string;
             permission: components["schemas"]["Permission"];
+            /**
+             * @description Only series with these tag values: for every tag listed, a series
+             *     must carry one of its values (`{"site": ["plant1"]}`). Empty or left
+             *     out: every series of the matching metrics.
+             */
+            tags?: {
+                [key: string]: string[];
+            };
             /**
              * Format: int64
              * @description Milliseconds since the epoch.
@@ -1501,6 +1779,98 @@ export interface components {
             /** @description `duration_in_state`: the state to time: a number, boolean or string. */
             state: Record<string, never>;
         };
+        /** @description One alert: a rule whose condition held on one node. */
+        Alert: {
+            /** @description Start time (15 digits) and a random part: sorts oldest first. */
+            id: string;
+            rule_id: string;
+            rule_name: string;
+            reading: components["schemas"]["Reading"];
+            severity: components["schemas"]["Severity"];
+            /** @description The server it is about (`local` on a single server). */
+            node: string;
+            /** Format: double */
+            threshold: number;
+            /**
+             * Format: double
+             * @description The reading when the alert fired.
+             */
+            value: number;
+            /**
+             * Format: double
+             * @description The newest reading (saved at most once a minute).
+             */
+            last_value: number;
+            state: components["schemas"]["AlertState"];
+            /**
+             * Format: int64
+             * @description When it fired, ms since the epoch.
+             */
+            started: number;
+            /**
+             * Format: int64
+             * @description Last change, ms since the epoch (for `?since=`).
+             */
+            updated: number;
+            /** Format: int64 */
+            resolved?: number | null;
+            acknowledged_by?: string | null;
+            /** Format: int64 */
+            acknowledged_at?: number | null;
+            ack_note?: string | null;
+            /** @description Plain-English summary, e.g. "Disk on kairox-1 is 93% full (limit 85%)". */
+            message: string;
+            /** @description Every state change, oldest first. */
+            events?: components["schemas"]["AlertEvent"][];
+        };
+        /** @description One change of an alert's state. */
+        AlertEvent: {
+            /**
+             * Format: int64
+             * @description Milliseconds since the epoch.
+             */
+            time: number;
+            state: components["schemas"]["AlertState"];
+            /** @description Who acknowledged (`user:<name>`, `admin`); empty for the server. */
+            by?: string;
+            note?: string;
+        };
+        /** @description Alerts, newest first, with the counts of unresolved ones. */
+        AlertList: {
+            alerts: components["schemas"]["Alert"][];
+            /** @description Unresolved and not acknowledged. */
+            firing: number;
+            acknowledged: number;
+            /** @description Parts that could not be read (the database is down). */
+            warnings: string[];
+        };
+        /** @description A threshold rule. */
+        AlertRule: {
+            /** @description Letters, digits, `-` and `_`; unique. */
+            id: string;
+            name: string;
+            reading: components["schemas"]["Reading"];
+            /**
+             * Format: double
+             * @description Fires when the reading is above this (ignored for `storage_down` and `node_down`).
+             */
+            threshold?: number;
+            /**
+             * Format: int64
+             * @description How long the condition must hold before the alert fires.
+             */
+            for_secs?: number;
+            severity: components["schemas"]["Severity"];
+            enabled?: boolean;
+        };
+        /** @description The alert rules in force. */
+        AlertRules: {
+            rules: components["schemas"]["AlertRule"][];
+            /** @description True while the built-in rules are used. */
+            builtin: boolean;
+        };
+        /** @enum {string} */
+        AlertState: "firing" | "acknowledged" | "resolved";
         Annotation: {
             /** @description Needed to delete it. */
             id: string;
@@ -1557,6 +1927,11 @@ export interface components {
              * @description Milliseconds since the epoch.
              */
             created: number;
+            /**
+             * Format: int64
+             * @description When the key stops working (milliseconds since the epoch); absent: never.
+             */
+            expires?: number | null;
         };
         Asset: {
             id: string;
@@ -1671,6 +2046,8 @@ export interface components {
         };
         /** @description One audit event. */
         AuditEvent: {
+            /** @description Set when the event was first written as `pending` (audit-safe changes). */
+            id?: string | null;
             /**
              * Format: int64
              * @description Milliseconds since the epoch.
@@ -1685,12 +2062,13 @@ export interface components {
             detail: string;
             /** @description Client IP address. */
             source: string;
+            signature?: components["schemas"]["Signature"] | null;
         };
         AuditList: {
             events: components["schemas"]["AuditEvent"][];
         };
         /** @enum {string} */
-        AuditOutcome: "ok" | "denied" | "failed";
+        AuditOutcome: "ok" | "denied" | "failed" | "pending";
         AuthStatus: {
             access_mode: components["schemas"]["AccessMode"];
             /** @description True until the admin password is set. */
@@ -1698,6 +2076,11 @@ export interface components {
             /** @description False while the security records cannot be read. */
             ready: boolean;
             principal: components["schemas"]["Principal"];
+            policy: components["schemas"]["SecurityPolicy"];
+            /** @description System use notification to show before sign-in (`security.login_banner`); empty: none. */
+            login_banner: string;
+            /** @description The person must accept the notice (`accept_banner` on login). */
+            login_banner_must_accept: boolean;
         };
         /** @description A named link from an asset to the series that measure it. */
         Binding: {
@@ -1737,6 +2120,85 @@ export interface components {
             /** @description A storage helper runs next to its Cassandra, so that Cassandra can join the storage cluster. */
             storage_helper?: boolean;
         };
+        /** @description Fields left out stay as they are; `ca_pem: ""` removes the CA. */
+        CertAuthUpdate: {
+            mode?: components["schemas"]["CertMode"] | null;
+            /** @description PEM text of one or more CA certificates. */
+            ca_pem?: string | null;
+        };
+        CertAuthView: {
+            mode: components["schemas"]["CertMode"];
+            /** @description A mode other than off and a CA: the HTTPS listener asks for certificates. */
+            active: boolean;
+            /** @description This listener serves HTTPS (certificates need it). */
+            https: boolean;
+            /** @description The uploaded CA certificates. */
+            ca: components["schemas"]["CertInfo"][];
+            /** Format: int64 */
+            updated: number;
+            mappings: components["schemas"]["CertMapping"][];
+        };
+        /**
+         * @description `subject`: the full distinguished name (`CN=line1, O=Plant`) or, without
+         *     `=`, the common name. `san`: a DNS name, e-mail, URI or IP address.
+         *     `fingerprint`: SHA-256 of the certificate in hex.
+         * @enum {string}
+         */
+        CertField: "subject" | "san" | "fingerprint";
+        CertInfo: {
+            subject: string;
+            common_name: string;
+            sans: string[];
+            issuer: string;
+            /** @description Hex SHA-256 of the certificate. */
+            fingerprint: string;
+            /**
+             * Format: int64
+             * @description Milliseconds since the epoch.
+             */
+            not_after: number;
+            is_ca: boolean;
+        };
+        CertInspect: {
+            /** @description PEM text of a client certificate (and optionally its chain). */
+            pem: string;
+        };
+        CertInspectResult: {
+            certificate: components["schemas"]["CertInfo"];
+            /** @description The uploaded CA vouches for it now. */
+            trusted: boolean;
+            trust_error?: string | null;
+            mapping?: components["schemas"]["CertMapping"] | null;
+            /** @description `user:<name>` or `api_key:<id>`, or null. */
+            signs_in_as?: string | null;
+        };
+        CertMapping: {
+            id: string;
+            field: components["schemas"]["CertField"];
+            value: string;
+            target: components["schemas"]["CertTarget"];
+            /** @description `user:<name>` or `api_key:<id>`. */
+            target_label?: string | null;
+            /** Format: int64 */
+            created: number;
+        };
+        /**
+         * @description `off`: no certificates asked for. `optional`: a mapped certificate signs
+         *     the client in; passwords and API keys keep working. `required`: every API
+         *     request needs a trusted certificate (except from the server itself).
+         * @enum {string}
+         */
+        CertMode: "off" | "optional" | "required";
+        /**
+         * @description Who a certificate signs in as: `{"kind": "user", "name": "op"}` or
+         *     `{"kind": "api_key", "name": "<key id>"}`.
+         */
+        CertTarget: {
+            kind: components["schemas"]["CertTargetKind"];
+            name: string;
+        };
+        /** @enum {string} */
+        CertTargetKind: "user" | "api_key";
         /** @enum {string} */
         CheckKind: "user" | "api_key" | "anonymous";
         /** @description Whose access to test: a user, an API key (by id) or anonymous clients. */
@@ -2087,6 +2549,11 @@ export interface components {
             location?: string | null;
             error?: string | null;
             /**
+             * @description The cluster node that ran the job. Without job storage (`location`
+             *     null) its files are on that node's disk only.
+             */
+            node?: string | null;
+            /**
              * @description Export: metrics, points, missing names. Import: points, metrics,
              *     rejected, errors. Backup: records, config_included.
              */
@@ -2148,6 +2615,24 @@ export interface components {
         KeyRule: {
             pattern: string;
             permission: components["schemas"]["Permission"];
+            /**
+             * @description Only series with these tag values: for every tag listed, a series
+             *     must carry one of its values (`{"site": ["plant1"]}`). Empty or left
+             *     out: every series of the matching metrics.
+             */
+            tags?: {
+                [key: string]: string[];
+            };
+        };
+        /** @description Change a key: members left out stay as they are. */
+        KeyUpdate: {
+            name?: string | null;
+            /**
+             * Format: int64
+             * @description New expiry (milliseconds since the epoch); `null` removes it (not
+             *     allowed when a longest key life is set).
+             */
+            expires?: number | null;
         };
         KeyspaceReplication: {
             name: string;
@@ -2167,9 +2652,88 @@ export interface components {
                 [key: string]: string;
             };
         };
+        LimitList: {
+            limits: components["schemas"]["LimitRecord"][];
+        };
+        LimitRecord: {
+            target: components["schemas"]["LimitTarget"];
+            /** Format: int32 */
+            max_concurrent_queries?: number | null;
+            /** Format: int64 */
+            max_points_per_query?: number | null;
+            /** Format: int32 */
+            max_query_seconds?: number | null;
+            /** Format: int64 */
+            ingest_points_per_second?: number | null;
+            /**
+             * Format: int64
+             * @description Milliseconds since the epoch.
+             */
+            updated: number;
+        };
+        /**
+         * @description `{"kind": "user", "name": "op"}`, `{"kind": "group", ...}` or
+         *     `{"kind": "api_key", "name": "<key id>"}`.
+         */
+        LimitTarget: {
+            kind: components["schemas"]["LimitTargetKind"];
+            name: string;
+        };
+        /** @enum {string} */
+        LimitTargetKind: "user" | "group" | "api_key";
+        /** @description Caps on one caller, per node. Null or missing: unlimited. */
+        LimitValues: {
+            /**
+             * Format: int32
+             * @description Queries (query, tags query, delete) running at once; one more gets 429.
+             */
+            max_concurrent_queries?: number | null;
+            /**
+             * Format: int64
+             * @description Points one query may read; past it the query stops with 413.
+             */
+            max_points_per_query?: number | null;
+            /**
+             * Format: int32
+             * @description Seconds one query may run; past it the query stops with 504.
+             */
+            max_query_seconds?: number | null;
+            /**
+             * Format: int64
+             * @description Points written per second; past it writes get 429 with Retry-After.
+             */
+            ingest_points_per_second?: number | null;
+        };
+        /** @description An account locked after failed sign-ins or signatures. */
+        Lockout: {
+            /** @description The account name (`admin` for the built-in administrator). */
+            user: string;
+            /** @description Failed attempts in the current window (milliseconds since the epoch). */
+            failures: number[];
+            /**
+             * Format: int64
+             * @description Locked until then (milliseconds since the epoch).
+             */
+            locked_until: number;
+            /**
+             * Format: int64
+             * @description When the lock began.
+             */
+            locked_at: number;
+            /** @description Client address of the attempt that locked the account. */
+            source: string;
+        };
+        LockoutList: {
+            lockouts: components["schemas"]["Lockout"][];
+        };
         Login: {
             username: string;
             password: string;
+            /**
+             * @description The person accepted the system use notice; required when
+             *     `login_banner_must_accept` is true.
+             */
+            accept_banner?: boolean | null;
         };
         /** @description One node as this node sees it. */
         Member: {
@@ -2314,6 +2878,11 @@ export interface components {
                 [key: string]: string;
             } | null;
         };
+        NewCertMapping: {
+            field: components["schemas"]["CertField"];
+            value: string;
+            target: components["schemas"]["CertTarget"];
+        };
         NewGroup: {
             name: string;
             description?: string | null;
@@ -2407,6 +2976,41 @@ export interface components {
             dry_run?: boolean | null;
             /** @enum {string} */
             type: "compress";
+        } | {
+            /** @description Metric names or `*` patterns; default: every metric. */
+            metrics?: string[] | null;
+            /**
+             * Format: int32
+             * @description Only hours that ended at least this many hours ago (1 to 8760, default 24).
+             */
+            min_age_hours?: number | null;
+            /** @description Count and measure, write nothing. */
+            dry_run?: boolean | null;
+            /** @enum {string} */
+            type: "pack_blocks";
+        } | {
+            /**
+             * Format: int32
+             * @description Days to keep it; 0 keeps it until deleted. Default 30.
+             */
+            keep_days?: number | null;
+            /**
+             * @description Read only: the file name of an uploaded snapshot
+             *     (`POST /api/v1/jobs/snapshots/upload`).
+             */
+            uploaded?: string | null;
+            /** @enum {string} */
+            type: "db_snapshot";
+        } | {
+            /** @description Id of the `db_snapshot` job. */
+            snapshot: string;
+            mode?: components["schemas"]["RestoreMode"] | null;
+            /** @description Only check the file. */
+            dry_run?: boolean | null;
+            /** @description `RESTORE`, unless `dry_run`. */
+            confirm?: string | null;
+            /** @enum {string} */
+            type: "db_restore";
         };
         NewKey: {
             name: string;
@@ -2421,11 +3025,26 @@ export interface components {
              *     write); replaces `permission` and `metrics`.
              */
             rules?: components["schemas"]["KeyRule"][] | null;
+            /**
+             * Format: int64
+             * @description When the key stops working (milliseconds since the epoch, in the
+             *     future). Leave out for a key that never expires; required within
+             *     `security.api_key_max_days` when that is set.
+             */
+            expires?: number | null;
         };
         NewRule: {
             subject: components["schemas"]["Subject"];
             pattern: string;
             permission: components["schemas"]["Permission"];
+            /**
+             * @description Only series with these tag values: for every tag listed, a series
+             *     must carry one of its values (`{"site": ["plant1"]}`). Empty or left
+             *     out: every series of the matching metrics.
+             */
+            tags?: {
+                [key: string]: string[];
+            };
         };
         NewSchedule: {
             name: string;
@@ -2443,7 +3062,9 @@ export interface components {
         };
         NewUser: {
             name: string;
-            /** @description At least 12 characters. */
+            /** @description The person's full name (for electronic signatures). */
+            full_name?: string | null;
+            /** @description At least `password_min_length` characters (default 12). */
             password: string;
             admin?: boolean | null;
             groups?: string[] | null;
@@ -2490,6 +3111,28 @@ export interface components {
             disk_used?: number;
             /** Format: int64 */
             disk_total?: number;
+            /** @description The node holding the copy of this node's write-ahead log (ADR 0018). */
+            wal_peer?: string | null;
+            /**
+             * Format: int64
+             * @description Log records not yet copied to `wal_peer`.
+             */
+            wal_replication_lag?: number;
+            /**
+             * Format: int64
+             * @description Bytes of other nodes' log copies kept on this node.
+             */
+            wal_copies_bytes?: number;
+            /**
+             * Format: double
+             * @description Host CPU use, percent (for alerts).
+             */
+            cpu?: number;
+            /**
+             * Format: double
+             * @description Host memory use, percent (for alerts).
+             */
+            memory?: number;
         };
         PasswordChange: {
             current: string;
@@ -2507,6 +3150,8 @@ export interface components {
             name: string;
             admin: boolean;
             groups: string[];
+            /** @description Full name, or the user name when none is recorded. */
+            full_name: string;
             /** @enum {string} */
             kind: "user";
         } | {
@@ -2514,6 +3159,11 @@ export interface components {
             permission: components["schemas"]["Permission"];
             metrics: string[];
             rules: components["schemas"]["KeyRule"][];
+            /**
+             * Format: int64
+             * @description When the key stops working (milliseconds since the epoch); null: never.
+             */
+            expires?: number | null;
             /** @enum {string} */
             kind: "api_key";
         };
@@ -2570,11 +3220,18 @@ export interface components {
         QueryResponse: {
             queries: components["schemas"]["MetricResult"][];
         };
+        /**
+         * @description What a rule watches.
+         * @enum {string}
+         */
+        Reading: "disk_percent" | "memory_percent" | "cpu_percent" | "wal_backlog" | "storage_down" | "node_down";
         RelativeTime: {
             /** Format: int64 */
             value: number;
             unit: components["schemas"]["TimeUnit"];
         };
+        /** @enum {string} */
+        RestoreMode: "merge" | "replace";
         RestoreReport: {
             /** Format: int64 */
             created: number;
@@ -2651,6 +3308,9 @@ export interface components {
         RuleList: {
             rules: components["schemas"]["AclRule"][];
         };
+        RulesChange: {
+            rules: components["schemas"]["AlertRule"][];
+        };
         Schedule: {
             id: string;
             name: string;
@@ -2702,12 +3362,62 @@ export interface components {
             include_config?: boolean | null;
             /** @enum {string} */
             type: "config_backup";
+        } | {
+            /** Format: int32 */
+            min_age_hours?: number | null;
+            /** @enum {string} */
+            type: "pack_blocks";
+        } | {
+            /** Format: int32 */
+            keep_days?: number | null;
+            /** @enum {string} */
+            type: "db_snapshot";
         };
         ScoreThreshold: {
             /** Format: double */
             value: number;
             /** @description `superior` (default): counts when the value is above; `inferior`: at or above. */
             boundary?: string | null;
+        };
+        /** @description Sign-in and signature rules of this server. */
+        SecurityPolicy: {
+            password_min_length: number;
+            /**
+             * Format: int64
+             * @description A session ends this long after sign-in.
+             */
+            session_max_hours: number;
+            /**
+             * Format: int64
+             * @description A session ends after this many minutes without a key press or click (0: never).
+             */
+            session_idle_minutes: number;
+            /** @description Actions that need an electronic signature: `corrections`, `deletes`, `settings`, `accounts`, `restores`. */
+            signatures_required: string[];
+            /** @description Meanings a signature may have. */
+            signature_meanings: string[];
+            /**
+             * Format: int64
+             * @description An account is locked after this many failed sign-ins or signatures (0: never).
+             */
+            lockout_failures: number;
+            /**
+             * Format: int64
+             * @description ... within this many minutes.
+             */
+            lockout_window_minutes: number;
+            /**
+             * Format: int64
+             * @description How long a lock lasts.
+             */
+            lockout_minutes: number;
+            /**
+             * Format: int64
+             * @description New API keys must expire within this many days (0: no limit).
+             */
+            api_key_max_days: number;
+            /** @description Changes are refused while the audit log cannot record them. */
+            audit_required: boolean;
         };
         SeriesResult: {
             name: string;
@@ -2778,6 +3488,8 @@ export interface components {
             /** @description Changed since start; needs a restart. */
             pending_restart: boolean;
             file_value?: components["schemas"]["Value"] | null;
+            /** @description Applies to every server of the cluster (kept in the shared security store). */
+            cluster_wide?: boolean;
         };
         /** @description A group of settings (one sub-page of the Settings page). */
         SettingSection: {
@@ -2788,9 +3500,9 @@ export interface components {
             actions: components["schemas"]["SettingAction"][];
         };
         /** @enum {string} */
-        SettingSource: "default" | "file" | "ui" | "env";
+        SettingSource: "default" | "file" | "ui" | "cluster" | "env";
         /** @enum {string} */
-        SettingType: "bool" | "integer" | "text" | "path" | "address" | "choice" | "list" | "map" | "options";
+        SettingType: "bool" | "integer" | "text" | "paragraph" | "path" | "address" | "choice" | "list" | "map" | "options";
         /**
          * @description New values by key; null unsets an optional setting.
          * @example {
@@ -2836,6 +3548,41 @@ export interface components {
             /** @description The one-time token from the server log. */
             token: string;
             password: string;
+        };
+        /** @enum {string} */
+        Severity: "warning" | "critical";
+        /** @description A recorded electronic signature. It cannot be changed: `seal` is the SHA-256 of the other fields. */
+        Signature: {
+            /** @description `admin` or `user:<name>`. */
+            signer: string;
+            user: string;
+            full_name: string;
+            /**
+             * Format: int64
+             * @description Milliseconds since the epoch.
+             */
+            time: number;
+            meaning: string;
+            reason: string;
+            /** @description `corrections`, `deletes`, `settings`, `accounts` or `restores`. */
+            action: string;
+            /** @description SHA-256 (hex) of the method, path and request body signed. */
+            change_sha256: string;
+            seal: string;
+            /** @description The seal matches the fields (added when listed). */
+            intact?: boolean | null;
+        };
+        /**
+         * @description Electronic signature block sent with an action (ADR 0021): as a `signature` member of the JSON body, or as
+         *     the `X-KairoX-Signature` header (JSON or base64url of JSON) for requests without a JSON body.
+         */
+        SignatureBlock: {
+            /** @description Your own password, entered again. */
+            password: string;
+            /** @description `Approved`, `Reviewed`, `Performed` or `Verified`. */
+            meaning: string;
+            /** @description Why (1 to 500 characters). */
+            reason: string;
         };
         StartResult: {
             node_id: string;
@@ -2896,6 +3643,9 @@ export interface components {
         SubjectKind: "user" | "group";
         /** @enum {string} */
         TimeUnit: "milliseconds" | "seconds" | "minutes" | "hours" | "days" | "weeks" | "months" | "years";
+        UpdatedKey: {
+            key: components["schemas"]["ApiKey"];
+        };
         /** @description A local user (never the password hash). */
         User: {
             /** @description 1 to 64 of `a-z 0-9 . _ -`. */
@@ -2905,6 +3655,8 @@ export interface components {
             groups: string[];
             /** @description A disabled user cannot sign in. */
             disabled: boolean;
+            /** @description The person's full name, recorded with their electronic signatures. */
+            full_name?: string | null;
             /**
              * Format: int64
              * @description Milliseconds since the epoch.
@@ -2919,6 +3671,7 @@ export interface components {
          *     user's sessions.
          */
         UserUpdate: {
+            full_name?: string | null;
             password?: string | null;
             admin?: boolean | null;
             groups?: string[] | null;
@@ -3041,6 +3794,184 @@ export interface operations {
                 content?: never;
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Errors"];
+                };
+            };
+        };
+    };
+    list_alerts: {
+        parameters: {
+            query?: {
+                /** @description active (default), history or all */
+                state?: string;
+                /** @description Most resolved alerts to return (default 200, at most 1000) */
+                limit?: number;
+                /** @description Only alerts changed at or after this time, ms since the epoch */
+                since?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AlertList"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Errors"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Errors"];
+                };
+            };
+        };
+    };
+    get_alert_rules: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AlertRules"];
+                };
+            };
+        };
+    };
+    put_alert_rules: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RulesChange"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AlertRules"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Errors"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Errors"];
+                };
+            };
+        };
+    };
+    reset_alert_rules: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AlertRules"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Errors"];
+                };
+            };
+        };
+    };
+    acknowledge_alert: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Alert id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Acknowledge"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Alert"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Errors"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Errors"];
+                };
+            };
+            /** @description Already acknowledged or resolved */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -3227,6 +4158,48 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Errors"];
+                };
+            };
+        };
+    };
+    update_key: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Key id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["KeyUpdate"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpdatedKey"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Errors"];
+                };
             };
             404: {
                 headers: {
@@ -3657,6 +4630,146 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AuthStatus"];
+                };
+            };
+        };
+    };
+    get_certauth: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CertAuthView"];
+                };
+            };
+        };
+    };
+    update_certauth: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CertAuthUpdate"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CertAuthView"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Errors"];
+                };
+            };
+        };
+    };
+    inspect_certificate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CertInspect"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CertInspectResult"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Errors"];
+                };
+            };
+        };
+    };
+    create_cert_mapping: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewCertMapping"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CertMapping"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Errors"];
+                };
+            };
+        };
+    };
+    delete_cert_mapping: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Errors"];
                 };
             };
         };
@@ -4330,6 +5443,15 @@ export interface operations {
                     "application/json": components["schemas"]["Errors"];
                 };
             };
+            /** @description Over the caller's ingest rate limit; retry after Retry-After seconds */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Errors"];
+                };
+            };
             /** @description WAL full or storage down: retry */
             503: {
                 headers: {
@@ -4480,8 +5602,35 @@ export interface operations {
                     "application/json": components["schemas"]["Errors"];
                 };
             };
+            /** @description Reads more points than the caller's limit */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Errors"];
+                };
+            };
+            /** @description The caller already runs as many queries as its limit allows */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Errors"];
+                };
+            };
             /** @description Every query slot is busy, or storage is down: retry */
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Errors"];
+                };
+            };
+            /** @description Ran longer than the caller's query time limit */
+            504: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -4832,6 +5981,58 @@ export interface operations {
             };
         };
     };
+    upload_snapshot: {
+        parameters: {
+            query?: {
+                /** @description Shown on the snapshot */
+                file_name?: string;
+                /** @description Days to keep it; default 30, 0 until deleted */
+                keep_days?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/octet-stream": number[];
+            };
+        };
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Job"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Errors"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Errors"];
+                };
+            };
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Errors"];
+                };
+            };
+        };
+    };
     test_job_storage: {
         parameters: {
             query?: never;
@@ -4971,6 +6172,122 @@ export interface operations {
                 content: {
                     "application/octet-stream": number[];
                 };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Errors"];
+                };
+            };
+        };
+    };
+    list_limits: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LimitList"];
+                };
+            };
+        };
+    };
+    set_limits: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description user, group or api_key */
+                kind: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LimitValues"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LimitRecord"];
+                };
+            };
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Errors"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Errors"];
+                };
+            };
+        };
+    };
+    list_lockouts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LockoutList"];
+                };
+            };
+        };
+    };
+    unlock_account: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Account name */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Unlocked */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             404: {
                 headers: {

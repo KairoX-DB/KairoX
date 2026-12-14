@@ -41,6 +41,9 @@ pub struct Author<'a> {
     pub by: &'a str,
     pub reason: &'a str,
     pub at: Timestamp,
+    /// The electronic signature the correction was made with (ADR 0021),
+    /// kept with the correction.
+    pub signature: Option<&'a J>,
 }
 
 fn exact(tags: &Tags) -> TagFilter {
@@ -99,7 +102,11 @@ pub async fn apply(store: &dyn Storage, batch: WriteBatch, who: &Author<'_>) -> 
             Some(e) => e["after"].clone(),
             None => point_json(before.get(&p.ts)),
         };
-        list.push(json!({"at": who.at, "by": who.by, "reason": who.reason, "before": before_json, "after": point_json(Some(p))}));
+        let mut entry = json!({"at": who.at, "by": who.by, "reason": who.reason, "before": before_json, "after": point_json(Some(p))});
+        if let Some(sig) = who.signature {
+            entry["signature"] = sig.clone();
+        }
+        list.push(entry);
     }
     let n = batch.points.len();
     let hist_points =
@@ -183,12 +190,12 @@ mod tests {
         }])
         .await
         .unwrap();
-        let who = Author { by: "admin", reason: "sensor swap", at: 1000 };
+        let who = Author { by: "admin", reason: "sensor swap", at: 1000, signature: None };
         let n = apply(&s, batch(vec![Point::new(10, Value::Double(42.0)), Point::new(30, Value::Long(7))]), &who)
             .await
             .unwrap();
         assert_eq!(n, 2);
-        let who2 = Author { by: "api_key:k", reason: "typo", at: 2000 };
+        let who2 = Author { by: "api_key:k", reason: "typo", at: 2000, signature: None };
         apply(&s, batch(vec![Point::new(10, Value::Double(43.0))]), &who2).await.unwrap();
 
         // Queries see the corrected values.
@@ -215,7 +222,7 @@ mod tests {
     async fn same_timestamp_twice_in_one_request() {
         let s = MemoryStore::new();
         s.write(vec![batch(vec![Point::new(10, Value::Long(1))])]).await.unwrap();
-        let who = Author { by: "a", reason: "", at: 1 };
+        let who = Author { by: "a", reason: "", at: 1, signature: None };
         apply(&s, batch(vec![Point::new(10, Value::Long(2)), Point::new(10, Value::Long(3))]), &who).await.unwrap();
         let h = history(&s, "level", &TagFilter::all(), 0, 100).await.unwrap();
         let list = &h[0].1[0].1;
@@ -227,6 +234,6 @@ mod tests {
     async fn reserved_names_are_refused() {
         let s = MemoryStore::new();
         let b = WriteBatch { name: HISTORY.into(), tags: tags(), points: vec![Point::new(1, Value::Long(1))] };
-        assert!(apply(&s, b, &Author { by: "a", reason: "", at: 1 }).await.is_err());
+        assert!(apply(&s, b, &Author { by: "a", reason: "", at: 1, signature: None }).await.is_err());
     }
 }

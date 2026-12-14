@@ -4,6 +4,7 @@ use crate::proto::cluster_client::ClusterClient;
 use crate::proto::cluster_server::{Cluster as ClusterApi, ClusterServer};
 use crate::proto::{
     CommandReply, CommandRequest, ForwardReply, ForwardRequest, GossipReply, GossipRequest, MemberState,
+    ReplicateReply, ReplicateRequest,
 };
 use crate::{Cluster, ClusterConfig, ClusterTls};
 use kairox_core::WriteBatch;
@@ -104,6 +105,15 @@ impl Peers {
     }
 }
 
+impl Peers {
+    /// Store a copy of WAL records on `addr` (ADR 0018); returns the highest LSN it holds.
+    pub async fn replicate(&self, addr: &str, req: ReplicateRequest) -> Result<u64, String> {
+        let mut c = self.client(addr)?;
+        let r = c.replicate(self.request(req)).await.map_err(|s| status_text(&s))?;
+        Ok(r.into_inner().held_lsn)
+    }
+}
+
 fn status_text(s: &Status) -> String {
     format!("{:?}: {}", s.code(), s.message())
 }
@@ -165,6 +175,19 @@ impl ClusterApi for Service {
             Ok(n) => Ok(Response::new(ForwardReply { points: n as u64 })),
             Err(kairox_core::Error::Unavailable(m)) => Err(Status::unavailable(m)),
             Err(e) => Err(Status::internal(e.to_string())),
+        }
+    }
+
+    async fn replicate(&self, req: Request<ReplicateRequest>) -> Result<Response<ReplicateReply>, Status> {
+        self.check(&req)?;
+        let r = req.into_inner();
+        let Some(store) = self.cluster.replicas() else {
+            return Err(Status::failed_precondition("this node keeps no write-ahead log copies"));
+        };
+        let records = r.records.into_iter().map(|w| (w.lsn, w.payload)).collect();
+        match store.receive(&r.from, r.generation, r.flushed, records).await {
+            Ok(held) => Ok(Response::new(ReplicateReply { held_lsn: held })),
+            Err(e) => Err(Status::unavailable(e.to_string())),
         }
     }
 }

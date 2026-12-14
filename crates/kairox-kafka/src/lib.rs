@@ -24,6 +24,7 @@
 //! consumer node is down.
 
 mod metrics;
+pub mod security;
 
 use async_trait::async_trait;
 use kairox_core::{Error, Result, Tags, Timestamp, WriteBatch};
@@ -32,6 +33,7 @@ pub use metrics::KafkaMetrics;
 use rskafka::client::partition::{OffsetAt, PartitionClient, UnknownTopicHandling};
 use rskafka::client::{Client, ClientBuilder};
 use rskafka::record::Record;
+pub use security::{KafkaSasl, KafkaTls, SaslMechanism};
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::PathBuf;
@@ -131,6 +133,10 @@ pub struct KafkaConfig {
     /// How long a produce or metadata request may take before the write
     /// fails with 503. Default 10,000 ms.
     pub request_timeout_ms: u64,
+    /// `[kafka.tls]`: encrypt the connection to the brokers.
+    pub tls: KafkaTls,
+    /// `[kafka.sasl]`: sign in to the brokers.
+    pub sasl: KafkaSasl,
 }
 
 impl Default for KafkaConfig {
@@ -151,6 +157,8 @@ impl Default for KafkaConfig {
             fetch_max_bytes: 8 << 20,
             fetch_max_wait_ms: 500,
             request_timeout_ms: 10_000,
+            tls: KafkaTls::default(),
+            sasl: KafkaSasl::default(),
         }
     }
 }
@@ -173,6 +181,8 @@ impl KafkaConfig {
         } else if self.consumer_index >= self.consumer_count {
             p.push(("kafka.consumer_index", "Must be less than the number of consumers.".into()));
         }
+        p.extend(self.tls.problems());
+        p.extend(self.sasl.problems());
         p
     }
 
@@ -275,6 +285,12 @@ pub struct Kafka {
 /// How often the partition list of the topic is read again.
 const TOPIC_REFRESH: Duration = Duration::from_secs(30);
 
+/// The record timestamp (without chrono's `clock` feature).
+fn now_utc() -> rskafka::chrono::DateTime<rskafka::chrono::Utc> {
+    let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64);
+    rskafka::chrono::DateTime::from_timestamp_millis(ms).unwrap_or_default()
+}
+
 fn unavailable(what: &str, e: impl std::fmt::Display) -> Error {
     Error::Unavailable(format!("kafka {what}: {e}"))
 }
@@ -317,10 +333,16 @@ impl Kafka {
             base: 3.0,
             deadline: Some(self.cfg.timeout()),
         };
-        let b = ClientBuilder::new(self.cfg.brokers.clone())
+        let mut b = ClientBuilder::new(self.cfg.brokers.clone())
             .client_id("kairox")
             .backoff_config(backoff)
             .max_message_size(self.cfg.fetch_max_bytes.saturating_mul(2).max(16 << 20));
+        if self.cfg.tls.enabled {
+            b = b.tls_config(self.cfg.tls.client_config()?);
+        }
+        if let Some(sasl) = self.cfg.sasl.rskafka() {
+            b = b.sasl_config(sasl);
+        }
         let client = Arc::new(self.timed("connect", b.build()).await?);
         tracing::info!(brokers = ?self.cfg.brokers, "kafka connected");
         self.metrics.connected.store(1, Relaxed);
@@ -428,7 +450,7 @@ impl Kafka {
                     key: None,
                     value: Some(value),
                     headers: [(FORMAT_HEADER.to_string(), FORMAT_WAL.to_vec())].into(),
-                    timestamp: rskafka::chrono::Utc::now(),
+                    timestamp: now_utc(),
                 };
                 self.timed("produce", pc.produce(vec![rec], compression)).await?;
                 records += 1;
@@ -903,4 +925,66 @@ mod tests {
         assert!(started.elapsed() < Duration::from_secs(5));
         assert_eq!(k.metrics().produce_errors.load(Relaxed), 1);
     }
+}
+
+/// Result of [`test_connection`], for the Settings page.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct ConnectionTest {
+    pub ok: bool,
+    /// "Connected ..." or what went wrong.
+    pub message: String,
+    pub millis: u64,
+}
+
+/// Connect to the brokers with `cfg` (TLS and SASL included) and look for
+/// the topic, without creating it or producing anything.
+pub async fn test_connection(cfg: &KafkaConfig) -> ConnectionTest {
+    let started = Instant::now();
+    let done = |ok, message: String| ConnectionTest { ok, message, millis: started.elapsed().as_millis() as u64 };
+    if cfg.brokers.is_empty() {
+        return done(false, "Enter at least one broker (host:port) first.".into());
+    }
+    let problems: Vec<String> = cfg.tls.problems().into_iter().chain(cfg.sasl.problems()).map(|(_, m)| m).collect();
+    if !problems.is_empty() {
+        return done(false, problems.join(" "));
+    }
+    let k = Kafka::new(KafkaConfig { enabled: true, ..cfg.clone() });
+    let client = match k.client().await {
+        Ok(c) => c,
+        Err(e) => return done(false, hint(&e.to_string(), cfg)),
+    };
+    match k.timed("list topics", client.list_topics()).await {
+        Ok(topics) => {
+            let how = match (cfg.tls.enabled, cfg.sasl.mechanism) {
+                (false, SaslMechanism::None) => "without TLS or SASL".to_string(),
+                (true, SaslMechanism::None) => "over TLS".to_string(),
+                (tls, m) => {
+                    format!("{} as {} ({})", if tls { "over TLS" } else { "without TLS" }, cfg.sasl.username, m.label())
+                }
+            };
+            let topic = match topics.iter().find(|t| t.name == cfg.topic) {
+                Some(t) => format!("topic {} has {} partitions", cfg.topic, t.partitions.len()),
+                None if cfg.create_topic => format!("topic {} does not exist yet; KairoX will create it", cfg.topic),
+                None => format!("topic {} does not exist and Create the topic is off", cfg.topic),
+            };
+            let ok = cfg.create_topic || topics.iter().any(|t| t.name == cfg.topic);
+            done(ok, format!("Connected {how}; {} topics visible; {topic}.", topics.len()))
+        }
+        Err(e) => done(false, hint(&e.to_string(), cfg)),
+    }
+}
+
+/// A likely cause next to a connection error.
+fn hint(e: &str, cfg: &KafkaConfig) -> String {
+    let l = e.to_lowercase();
+    let why = if l.contains("certificate") || l.contains("tls") || l.contains("handshake") {
+        " Check the TLS settings: the CA file must hold the CA that signed the brokers' certificates."
+    } else if l.contains("sasl") || l.contains("authentication") {
+        " Check the SASL mechanism, user name and password."
+    } else if !cfg.tls.enabled && (l.contains("eof") || l.contains("reset") || l.contains("closed")) {
+        " The brokers may expect TLS: turn on TLS."
+    } else {
+        ""
+    };
+    format!("{e}.{why}")
 }

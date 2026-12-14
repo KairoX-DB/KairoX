@@ -24,31 +24,39 @@ use utoipa::{OpenApi, ToSchema};
         write, query, query_tags, delete_points, delete_metric, metric_names, tag_names, tag_values, version,
         meta_service_keys, meta_keys, meta_get, meta_put, meta_delete, features, feature,
         health_check, health_status, stats, crate::cluster::get, crate::cluster::storage, crate::join::start, crate::join::issue_key, crate::join::get_key, crate::join::find, crate::join::add, crate::join::joining, crate::join::wait, crate::join::stop_waiting, crate::join::hello, crate::join::accept, crate::join::remove_member, crate::join::change_role, crate::storage_join::control, crate::storage_join::set_copies, metrics, auth_status, auth_setup, auth_login, auth_logout, auth_password,
-        list_keys, create_key, revoke_key, list_jobs, submit_job, import_job, get_job, cancel_job, delete_job,
+        list_keys, create_key, update_key, revoke_key, list_lockouts, unlock_account, list_jobs, submit_job, import_job, upload_snapshot, get_job, cancel_job, delete_job,
         job_file, test_job_storage, list_schedules, create_schedule, delete_schedule, run_schedule, config_restore,
         list_rollups, create_rollup, get_rollup, update_rollup, delete_rollup, rollup_status, run_rollup,
         list_queries, kill_query, correct, correction_history, create_annotation, query_annotations,
         delete_annotation, list_users, create_user, get_user, update_user, delete_user, list_groups,
         create_group, update_group, delete_group, list_rules, create_rule, delete_rule, check_access, audit_log,
+        get_certauth, update_certauth, create_cert_mapping, delete_cert_mapping, inspect_certificate,
+        list_limits, set_limits,
         get_settings, update_settings, reset_settings, settings_action, asset_levels, list_assets, create_asset,
         get_asset, update_asset, delete_asset, asset_values, compression_rules, put_compression_rule,
-        delete_compression_rule, compression_stats, compression_preview
+        delete_compression_rule, compression_stats, compression_preview, list_alerts, acknowledge_alert,
+        get_alert_rules, put_alert_rules, reset_alert_rules
     ),
     components(schemas(
         Metric, DataPoint, Quality, QueryRequest, MetricQuery, RelativeTime, TimeUnit, GroupBy, Aggregator,
         QueryResponse, MetricResult, SeriesResult, Errors, Results, Version, AuthStatus, AccessMode, Principal,
-        ScoreThreshold, Permission, KeyRule, ApiKey, NewKey, CreatedKey, KeyList, Setup, Login, PasswordChange, NewJob, ExportFormat,
-        ExportCompression, ImportFormat, JobStatus, JobProgress, JobFile, Job, JobList, StorageTest, RestoreRequest, RestoreReport,
+        ScoreThreshold, Permission, KeyRule, ApiKey, NewKey, KeyUpdate, UpdatedKey, CreatedKey, KeyList, Lockout, LockoutList, Setup, Login, PasswordChange, NewJob, ExportFormat,
+        ExportCompression, ImportFormat, RestoreMode, JobStatus, JobProgress, JobFile, Job, JobList, StorageTest, RestoreRequest, RestoreReport,
         ScheduledJob, NewSchedule, Schedule, ScheduleList, RollupTask, Rollup, RollupCreated, RollupStatus,
         RollupRunStatus, Correction, Corrected, CorrectionQuery, CorrectionHistory, NewAnnotation, Annotation,
         AnnotationQuery, AnnotationList, User, NewUser, UserUpdate, UserList, Group, NewGroup, GroupUpdate, GroupList, Subject,
         AclRule, NewRule, RuleList, CheckSubject, AccessCheck, AccessCheckResult, AuditOutcome, AuditEvent, AuditList,
+        CertMode, CertField, CertTarget, CertInfo, CertMapping, NewCertMapping, CertAuthView, CertAuthUpdate,
+        CertInspect, CertInspectResult, LimitTargetKind, LimitTarget, LimitValues, LimitRecord, LimitList,
         SettingSection, SettingAction, SettingChoice, SettingType, SettingSource, SettingEntry, SettingsView, SettingsChange, SettingsReset,
         SettingsErrors, crate::cluster::ClusterView, crate::cluster::StorageView, crate::cluster::Advice, kairox_storage::StorageTopology, kairox_storage::StorageNode, kairox_storage::KeyspaceReplication, crate::cluster::ClusterCounters, kairox_cluster::Member, crate::join::JoinKey, crate::join::Candidate, crate::join::FindBody, crate::join::FindResult, crate::join::AddBody, crate::join::AddResult, crate::join::WaitBody, crate::join::JoiningView, crate::join::HelloBody, crate::join::StartResult, crate::join::RoleBody, crate::join::MemberChange, crate::storage_join::StorageControl, crate::storage_join::CopiesBody, crate::storage_join::CopiesResult,
         kairox_cluster::NodeStats, kairox_cluster::NodeRole,
         AssetLevel, AssetLevelList, Binding, AssetInput, Asset, AssetList, AssetChild, AssetDetail,
         AssetDeleted, LatestValue, AssetValue, AssetValues, CompressionMode, CompressionRule, CompressionRules,
-        CompressionMetricStats, CompressionStats, CompressionPreview, CompressionSample, CompressionPreviewResult
+        CompressionMetricStats, CompressionStats, CompressionPreview, CompressionSample, CompressionPreviewResult,
+        crate::alerts::Alert, crate::alerts::AlertEvent, crate::alerts::AlertState, crate::alerts::AlertRule,
+        crate::alerts::Reading, crate::alerts::Severity, crate::alerts::Acknowledge, crate::alerts::RulesChange,
+        AlertList, AlertRules, SignatureBlock, Signature, SecurityPolicy
     )),
     modifiers(&Security),
     tags(
@@ -60,7 +68,8 @@ use utoipa::{OpenApi, ToSchema};
         (name = "settings", description = "Server settings, viewable and editable by the admin"),
         (name = "cluster", description = "Cluster members, shard owners and routing counters"),
         (name = "assets", description = "ISA-95 asset hierarchy and the series bound to each asset"),
-        (name = "compression", description = "Deadband and swinging-door compression of incoming values")
+        (name = "compression", description = "Deadband and swinging-door compression of incoming values"),
+        (name = "alerts", description = "In-app alerts on server readings (disk, memory, CPU, WAL backlog, database, cluster members)")
     )
 )]
 pub struct ApiDoc;
@@ -326,6 +335,8 @@ pub enum Principal {
         name: String,
         admin: bool,
         groups: Vec<String>,
+        /// Full name, or the user name when none is recorded.
+        full_name: String,
     },
     /// `rules`: what the key may do on which metrics. `permission` and
     /// `metrics` summarise them for older clients.
@@ -334,6 +345,9 @@ pub enum Principal {
         permission: Permission,
         metrics: Vec<String>,
         rules: Vec<KeyRule>,
+        /// When the key stops working (milliseconds since the epoch); null: never.
+        #[serde(default)]
+        expires: Option<i64>,
     },
 }
 
@@ -343,6 +357,11 @@ pub enum Principal {
 pub struct KeyRule {
     pub pattern: String,
     pub permission: Permission,
+    /// Only series with these tag values: for every tag listed, a series
+    /// must carry one of its values (`{"site": ["plant1"]}`). Empty or left
+    /// out: every series of the matching metrics.
+    #[serde(default)]
+    pub tags: std::collections::BTreeMap<String, Vec<String>>,
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -353,6 +372,11 @@ pub struct AuthStatus {
     /// False while the security records cannot be read.
     pub ready: bool,
     pub principal: Principal,
+    pub policy: SecurityPolicy,
+    /// System use notification to show before sign-in (`security.login_banner`); empty: none.
+    pub login_banner: String,
+    /// The person must accept the notice (`accept_banner` on login).
+    pub login_banner_must_accept: bool,
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -368,6 +392,9 @@ pub struct ApiKey {
     pub rules: Vec<KeyRule>,
     /// Milliseconds since the epoch.
     pub created: i64,
+    /// When the key stops working (milliseconds since the epoch); absent: never.
+    #[serde(default)]
+    pub expires: Option<i64>,
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -390,6 +417,47 @@ pub struct NewKey {
     /// write); replaces `permission` and `metrics`.
     #[serde(default)]
     pub rules: Option<Vec<KeyRule>>,
+    /// When the key stops working (milliseconds since the epoch, in the
+    /// future). Leave out for a key that never expires; required within
+    /// `security.api_key_max_days` when that is set.
+    #[serde(default)]
+    pub expires: Option<i64>,
+}
+
+/// Change a key: members left out stay as they are.
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct KeyUpdate {
+    #[serde(default)]
+    pub name: Option<String>,
+    /// New expiry (milliseconds since the epoch); `null` removes it (not
+    /// allowed when a longest key life is set).
+    #[serde(default)]
+    pub expires: Option<i64>,
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct UpdatedKey {
+    pub key: ApiKey,
+}
+
+/// An account locked after failed sign-ins or signatures.
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct Lockout {
+    /// The account name (`admin` for the built-in administrator).
+    pub user: String,
+    /// Failed attempts in the current window (milliseconds since the epoch).
+    pub failures: Vec<i64>,
+    /// Locked until then (milliseconds since the epoch).
+    pub locked_until: i64,
+    /// When the lock began.
+    pub locked_at: i64,
+    /// Client address of the attempt that locked the account.
+    pub source: String,
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct LockoutList {
+    pub lockouts: Vec<Lockout>,
 }
 
 /// A local user (never the password hash).
@@ -402,6 +470,9 @@ pub struct User {
     pub groups: Vec<String>,
     /// A disabled user cannot sign in.
     pub disabled: bool,
+    /// The person's full name, recorded with their electronic signatures.
+    #[serde(default)]
+    pub full_name: Option<String>,
     /// Milliseconds since the epoch.
     pub created: i64,
 }
@@ -409,7 +480,10 @@ pub struct User {
 #[derive(Serialize, Deserialize, ToSchema)]
 pub struct NewUser {
     pub name: String,
-    /// At least 12 characters.
+    /// The person's full name (for electronic signatures).
+    #[serde(default)]
+    pub full_name: Option<String>,
+    /// At least `password_min_length` characters (default 12).
     pub password: String,
     #[serde(default)]
     pub admin: Option<bool>,
@@ -421,6 +495,7 @@ pub struct NewUser {
 /// user's sessions.
 #[derive(Serialize, Deserialize, ToSchema)]
 pub struct UserUpdate {
+    pub full_name: Option<String>,
     pub password: Option<String>,
     pub admin: Option<bool>,
     pub groups: Option<Vec<String>>,
@@ -484,6 +559,11 @@ pub struct AclRule {
     /// Exact name, `prefix.*` or a glob with `*`.
     pub pattern: String,
     pub permission: Permission,
+    /// Only series with these tag values: for every tag listed, a series
+    /// must carry one of its values (`{"site": ["plant1"]}`). Empty or left
+    /// out: every series of the matching metrics.
+    #[serde(default)]
+    pub tags: std::collections::BTreeMap<String, Vec<String>>,
     /// Milliseconds since the epoch.
     pub created: i64,
 }
@@ -493,6 +573,11 @@ pub struct NewRule {
     pub subject: Subject,
     pub pattern: String,
     pub permission: Permission,
+    /// Only series with these tag values: for every tag listed, a series
+    /// must carry one of its values (`{"site": ["plant1"]}`). Empty or left
+    /// out: every series of the matching metrics.
+    #[serde(default)]
+    pub tags: std::collections::BTreeMap<String, Vec<String>>,
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -521,14 +606,175 @@ pub enum CheckKind {
 pub struct AccessCheck {
     pub subject: CheckSubject,
     pub metric: String,
+    /// The tags of one series (`{"site": "plant1"}`), to check that series;
+    /// left out: what the subject may do with the metric at all.
+    #[serde(default)]
+    pub tags: Option<std::collections::BTreeMap<String, String>>,
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
 pub struct AccessCheckResult {
+    /// Without `tags`: some or all series may be read.
     pub read: bool,
     pub write: bool,
+    /// Reading is limited to the series meeting one of these tag conditions;
+    /// `null` when every series (or none) may be read.
+    pub read_tags: Option<Vec<std::collections::BTreeMap<String, Vec<String>>>>,
+    pub write_tags: Option<Vec<std::collections::BTreeMap<String, Vec<String>>>>,
     /// Why, in plain words.
     pub reason: String,
+}
+
+/// `off`: no certificates asked for. `optional`: a mapped certificate signs
+/// the client in; passwords and API keys keep working. `required`: every API
+/// request needs a trusted certificate (except from the server itself).
+#[derive(Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum CertMode {
+    Off,
+    Optional,
+    Required,
+}
+
+/// `subject`: the full distinguished name (`CN=line1, O=Plant`) or, without
+/// `=`, the common name. `san`: a DNS name, e-mail, URI or IP address.
+/// `fingerprint`: SHA-256 of the certificate in hex.
+#[derive(Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum CertField {
+    Subject,
+    San,
+    Fingerprint,
+}
+
+/// Who a certificate signs in as: `{"kind": "user", "name": "op"}` or
+/// `{"kind": "api_key", "name": "<key id>"}`.
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct CertTarget {
+    pub kind: CertTargetKind,
+    pub name: String,
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum CertTargetKind {
+    User,
+    ApiKey,
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct CertInfo {
+    pub subject: String,
+    pub common_name: String,
+    pub sans: Vec<String>,
+    pub issuer: String,
+    /// Hex SHA-256 of the certificate.
+    pub fingerprint: String,
+    /// Milliseconds since the epoch.
+    pub not_after: i64,
+    pub is_ca: bool,
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct CertMapping {
+    pub id: String,
+    pub field: CertField,
+    pub value: String,
+    pub target: CertTarget,
+    /// `user:<name>` or `api_key:<id>`.
+    #[serde(default)]
+    pub target_label: Option<String>,
+    pub created: i64,
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct NewCertMapping {
+    pub field: CertField,
+    pub value: String,
+    pub target: CertTarget,
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct CertAuthView {
+    pub mode: CertMode,
+    /// A mode other than off and a CA: the HTTPS listener asks for certificates.
+    pub active: bool,
+    /// This listener serves HTTPS (certificates need it).
+    pub https: bool,
+    /// The uploaded CA certificates.
+    pub ca: Vec<CertInfo>,
+    pub updated: i64,
+    pub mappings: Vec<CertMapping>,
+}
+
+/// Fields left out stay as they are; `ca_pem: ""` removes the CA.
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct CertAuthUpdate {
+    pub mode: Option<CertMode>,
+    /// PEM text of one or more CA certificates.
+    pub ca_pem: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct CertInspect {
+    /// PEM text of a client certificate (and optionally its chain).
+    pub pem: String,
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct CertInspectResult {
+    pub certificate: CertInfo,
+    /// The uploaded CA vouches for it now.
+    pub trusted: bool,
+    pub trust_error: Option<String>,
+    pub mapping: Option<CertMapping>,
+    /// `user:<name>` or `api_key:<id>`, or null.
+    pub signs_in_as: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum LimitTargetKind {
+    User,
+    Group,
+    ApiKey,
+}
+
+/// `{"kind": "user", "name": "op"}`, `{"kind": "group", ...}` or
+/// `{"kind": "api_key", "name": "<key id>"}`.
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct LimitTarget {
+    pub kind: LimitTargetKind,
+    pub name: String,
+}
+
+/// Caps on one caller, per node. Null or missing: unlimited.
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct LimitValues {
+    /// Queries (query, tags query, delete) running at once; one more gets 429.
+    pub max_concurrent_queries: Option<u32>,
+    /// Points one query may read; past it the query stops with 413.
+    pub max_points_per_query: Option<u64>,
+    /// Seconds one query may run; past it the query stops with 504.
+    pub max_query_seconds: Option<u32>,
+    /// Points written per second; past it writes get 429 with Retry-After.
+    pub ingest_points_per_second: Option<u64>,
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct LimitRecord {
+    pub target: LimitTarget,
+    pub max_concurrent_queries: Option<u32>,
+    pub max_points_per_query: Option<u64>,
+    pub max_query_seconds: Option<u32>,
+    pub ingest_points_per_second: Option<u64>,
+    /// Milliseconds since the epoch.
+    pub updated: i64,
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct LimitList {
+    pub limits: Vec<LimitRecord>,
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -539,11 +785,18 @@ pub enum AuditOutcome {
     Denied,
     /// Allowed but failed (bad input, storage error).
     Failed,
+    /// Recorded before a change ran (`security.audit_required`) and not yet
+    /// replaced by its result: the change was let through, but its result
+    /// could not be recorded.
+    Pending,
 }
 
 /// One audit event.
 #[derive(Serialize, Deserialize, ToSchema)]
 pub struct AuditEvent {
+    /// Set when the event was first written as `pending` (audit-safe changes).
+    #[serde(default)]
+    pub id: Option<String>,
     /// Milliseconds since the epoch.
     pub time: i64,
     /// `admin`, `user:<name>`, `api_key:<id>` or `anonymous`.
@@ -555,6 +808,66 @@ pub struct AuditEvent {
     pub detail: String,
     /// Client IP address.
     pub source: String,
+    /// The electronic signature the action was signed with (ADR 0021).
+    #[serde(default)]
+    pub signature: Option<Signature>,
+}
+
+/// Electronic signature block sent with an action (ADR 0021): as a `signature` member of the JSON body, or as
+/// the `X-KairoX-Signature` header (JSON or base64url of JSON) for requests without a JSON body.
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct SignatureBlock {
+    /// Your own password, entered again.
+    pub password: String,
+    /// `Approved`, `Reviewed`, `Performed` or `Verified`.
+    pub meaning: String,
+    /// Why (1 to 500 characters).
+    pub reason: String,
+}
+
+/// A recorded electronic signature. It cannot be changed: `seal` is the SHA-256 of the other fields.
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct Signature {
+    /// `admin` or `user:<name>`.
+    pub signer: String,
+    pub user: String,
+    pub full_name: String,
+    /// Milliseconds since the epoch.
+    pub time: i64,
+    pub meaning: String,
+    pub reason: String,
+    /// `corrections`, `deletes`, `settings`, `accounts` or `restores`.
+    pub action: String,
+    /// SHA-256 (hex) of the method, path and request body signed.
+    pub change_sha256: String,
+    pub seal: String,
+    /// The seal matches the fields (added when listed).
+    #[serde(default)]
+    pub intact: Option<bool>,
+}
+
+/// Sign-in and signature rules of this server.
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct SecurityPolicy {
+    pub password_min_length: usize,
+    /// A session ends this long after sign-in.
+    pub session_max_hours: u64,
+    /// A session ends after this many minutes without a key press or click (0: never).
+    pub session_idle_minutes: u64,
+    /// Actions that need an electronic signature: `corrections`, `deletes`, `settings`, `accounts`, `restores`.
+    pub signatures_required: Vec<String>,
+    /// Meanings a signature may have.
+    pub signature_meanings: Vec<String>,
+    /// An account is locked after this many failed sign-ins or signatures (0: never).
+    pub lockout_failures: u64,
+    /// ... within this many minutes.
+    pub lockout_window_minutes: u64,
+    /// How long a lock lasts.
+    pub lockout_minutes: u64,
+    /// New API keys must expire within this many days (0: no limit).
+    pub api_key_max_days: u64,
+    /// Changes are refused while the audit log cannot record them.
+    pub audit_required: bool,
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -580,6 +893,10 @@ pub struct Setup {
 pub struct Login {
     pub username: String,
     pub password: String,
+    /// The person accepted the system use notice; required when
+    /// `login_banner_must_accept` is true.
+    #[serde(default)]
+    pub accept_banner: Option<bool>,
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -686,6 +1003,46 @@ pub enum NewJob {
         /// Count what would go, delete nothing.
         dry_run: Option<bool>,
     },
+    /// Pack closed hours of stored points into compressed (Gorilla) blocks
+    /// (admin, Cassandra backend). Queries return the same points; the
+    /// summary reports the bytes before and after. Safe to stop any time.
+    PackBlocks {
+        /// Metric names or `*` patterns; default: every metric.
+        metrics: Option<Vec<String>>,
+        /// Only hours that ended at least this many hours ago (1 to 8760, default 24).
+        min_age_hours: Option<u32>,
+        /// Count and measure, write nothing.
+        dry_run: Option<bool>,
+    },
+    /// Copy every table of the data keyspace into one file (admin,
+    /// Cassandra backend), kept with the other job files. Security records
+    /// are saved by `config_backup`.
+    DbSnapshot {
+        /// Days to keep it; 0 keeps it until deleted. Default 30.
+        keep_days: Option<u32>,
+        /// Read only: the file name of an uploaded snapshot
+        /// (`POST /api/v1/jobs/snapshots/upload`).
+        uploaded: Option<String>,
+    },
+    /// Write a snapshot back (admin). The file is checked completely first.
+    DbRestore {
+        /// Id of the `db_snapshot` job.
+        snapshot: String,
+        /// `merge` (default): overwrite rows with the same key, keep newer
+        /// data. `replace`: empty the tables first.
+        mode: Option<RestoreMode>,
+        /// Only check the file.
+        dry_run: Option<bool>,
+        /// `RESTORE`, unless `dry_run`.
+        confirm: Option<String>,
+    },
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum RestoreMode {
+    Merge,
+    Replace,
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -734,6 +1091,9 @@ pub struct Job {
     /// or null when they are on the node's disk.
     pub location: Option<String>,
     pub error: Option<String>,
+    /// The cluster node that ran the job. Without job storage (`location`
+    /// null) its files are on that node's disk only.
+    pub node: Option<String>,
     /// Export: metrics, points, missing names. Import: points, metrics,
     /// rejected, errors. Backup: records, config_included.
     #[schema(value_type = Object)]
@@ -780,6 +1140,10 @@ pub enum ScheduledJob {
         passphrase: Option<String>,
         include_config: Option<bool>,
     },
+    /// Pack hours older than `min_age_hours` (default 24) into compressed blocks.
+    PackBlocks { min_age_hours: Option<u32> },
+    /// A database snapshot, kept `keep_days` (default 30, 0: until deleted).
+    DbSnapshot { keep_days: Option<u32> },
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -892,6 +1256,7 @@ pub struct RestoreReport {
     responses(
         (status = 204, description = "Written to the write-ahead log"),
         (status = 400, description = "Invalid body", body = Errors),
+        (status = 429, description = "Over the caller's ingest rate limit; retry after Retry-After seconds", body = Errors),
         (status = 503, description = "WAL full or storage down: retry", body = Errors)
     ),
     security((), ("bearer" = []), ("basic" = [])))]
@@ -903,6 +1268,9 @@ fn write() {}
         (status = 200, body = QueryResponse),
         (status = 400, description = "Invalid query", body = Errors),
         (status = 409, description = "Cancelled with DELETE /api/v1/queries/{id}", body = Errors),
+        (status = 413, description = "Reads more points than the caller's limit", body = Errors),
+        (status = 429, description = "The caller already runs as many queries as its limit allows", body = Errors),
+        (status = 504, description = "Ran longer than the caller's query time limit", body = Errors),
         (status = 503, description = "Every query slot is busy, or storage is down: retry", body = Errors)
     ),
     security((), ("bearer" = []), ("basic" = [])))]
@@ -1202,6 +1570,24 @@ fn list_keys() {}
     responses((status = 201, body = CreatedKey), (status = 400, body = Errors)), security(("basic" = [])))]
 fn create_key() {}
 
+/// Rename an API key or change its expiry.
+#[utoipa::path(patch, path = "/api/v1/apikeys/{id}", tag = "security", request_body = KeyUpdate,
+    params(("id" = String, Path, description = "Key id")),
+    responses((status = 200, body = UpdatedKey), (status = 400, body = Errors), (status = 404, body = Errors)),
+    security(("basic" = [])))]
+fn update_key() {}
+
+/// Accounts locked now after failed sign-ins or signatures (admin only).
+#[utoipa::path(get, path = "/api/v1/lockouts", tag = "security", responses((status = 200, body = LockoutList)),
+    security(("basic" = [])))]
+fn list_lockouts() {}
+
+/// Unlock an account (also `admin`).
+#[utoipa::path(delete, path = "/api/v1/lockouts/{name}", tag = "security",
+    params(("name" = String, Path, description = "Account name")),
+    responses((status = 204, description = "Unlocked"), (status = 404, body = Errors)), security(("basic" = [])))]
+fn unlock_account() {}
+
 /// Revoke an API key.
 #[utoipa::path(delete, path = "/api/v1/apikeys/{id}", tag = "security",
     params(("id" = String, Path, description = "Key id")),
@@ -1276,6 +1662,48 @@ fn delete_rule() {}
     responses((status = 200, body = AccessCheckResult), (status = 404, body = Errors)), security(("basic" = [])))]
 fn check_access() {}
 
+/// Per-user, per-group and per-API-key limits. A user's limit is its own
+/// value, else the most generous of its groups' values; the built-in admin
+/// is never limited.
+#[utoipa::path(get, path = "/api/v1/limits", tag = "security", responses((status = 200, body = LimitList)),
+    security(("basic" = [])))]
+fn list_limits() {}
+
+/// Set the limits of a user, group (`kind` `group`) or API key (`api_key`,
+/// by id). All values null removes them (204).
+#[utoipa::path(put, path = "/api/v1/limits/{kind}/{name}", tag = "security", request_body = LimitValues,
+    params(("kind" = String, Path, description = "user, group or api_key"), ("name" = String, Path)),
+    responses((status = 200, body = LimitRecord), (status = 204), (status = 400, body = Errors), (status = 404, body = Errors)),
+    security(("basic" = [])))]
+fn set_limits() {}
+
+/// Client-certificate login: mode, trusted CA, mappings.
+#[utoipa::path(get, path = "/api/v1/certauth", tag = "security", responses((status = 200, body = CertAuthView)),
+    security(("basic" = [])))]
+fn get_certauth() {}
+
+/// Change the mode and/or upload the CA (PEM) client certificates must chain
+/// to. The HTTPS listener of every node applies it within seconds.
+#[utoipa::path(put, path = "/api/v1/certauth", tag = "security", request_body = CertAuthUpdate,
+    responses((status = 200, body = CertAuthView), (status = 400, body = Errors)), security(("basic" = [])))]
+fn update_certauth() {}
+
+/// Map certificates (by subject, alternative name or fingerprint) to a user
+/// or an API key.
+#[utoipa::path(post, path = "/api/v1/certauth/mappings", tag = "security", request_body = NewCertMapping,
+    responses((status = 201, body = CertMapping), (status = 400, body = Errors)), security(("basic" = [])))]
+fn create_cert_mapping() {}
+
+#[utoipa::path(delete, path = "/api/v1/certauth/mappings/{id}", tag = "security", params(("id" = String, Path)),
+    responses((status = 204, description = "Deleted"), (status = 404, body = Errors)), security(("basic" = [])))]
+fn delete_cert_mapping() {}
+
+/// What a certificate (PEM) says, whether the uploaded CA trusts it and whom
+/// it signs in as.
+#[utoipa::path(post, path = "/api/v1/certauth/inspect", tag = "security", request_body = CertInspect,
+    responses((status = 200, body = CertInspectResult), (status = 400, body = Errors)), security(("basic" = [])))]
+fn inspect_certificate() {}
+
 /// Audit events, newest first (administrators only). Defaults: the last 7
 /// days, 500 events (at most 5000).
 #[utoipa::path(get, path = "/api/v1/audit", tag = "security",
@@ -1316,6 +1744,21 @@ fn submit_job() {}
     responses((status = 202, body = Job), (status = 400, body = Errors), (status = 403, body = Errors)),
     security(("bearer" = []), ("basic" = [])))]
 fn import_job() {}
+
+/// Upload a database snapshot file (`.kxsnap`, e.g. from another
+/// installation; admin). Its header is checked at once (400 if it is not a
+/// KairoX snapshot); a `db_snapshot` job then reads it completely and,
+/// once it passes, lists it for restore. Larger than
+/// `jobs.snapshot_upload_max_gb`: 413.
+#[utoipa::path(post, path = "/api/v1/jobs/snapshots/upload", tag = "jobs",
+    params(
+        ("file_name" = Option<String>, Query, description = "Shown on the snapshot"),
+        ("keep_days" = Option<u32>, Query, description = "Days to keep it; default 30, 0 until deleted")
+    ),
+    request_body(content = Vec<u8>, content_type = "application/octet-stream"),
+    responses((status = 202, body = Job), (status = 400, body = Errors), (status = 403, body = Errors), (status = 413, body = Errors)),
+    security(("bearer" = []), ("basic" = [])))]
+fn upload_snapshot() {}
 
 /// One job.
 #[utoipa::path(get, path = "/api/v1/jobs/{id}", tag = "jobs", params(("id" = String, Path)),
@@ -1449,6 +1892,8 @@ pub enum SettingType {
     Bool,
     Integer,
     Text,
+    /// Several lines of text (a notice).
+    Paragraph,
     Path,
     Address,
     Choice,
@@ -1463,6 +1908,8 @@ pub enum SettingSource {
     Default,
     File,
     Ui,
+    /// Saved cluster-wide (the security policy): the same on every server.
+    Cluster,
     Env,
 }
 
@@ -1512,6 +1959,9 @@ pub struct SettingEntry {
     pub pending_restart: bool,
     /// Value in the config file, if any (null for secrets).
     pub file_value: Option<J>,
+    /// Applies to every server of the cluster (kept in the shared security store).
+    #[serde(default)]
+    pub cluster_wide: bool,
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -1852,3 +2302,61 @@ fn compression_stats() {}
     responses((status = 200, body = CompressionPreviewResult), (status = 400, body = Errors)),
     security((), ("bearer" = []), ("basic" = [])))]
 fn compression_preview() {}
+
+// ---- alerts ----------------------------------------------------------------
+
+/// Alerts, newest first, with the counts of unresolved ones.
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct AlertList {
+    pub alerts: Vec<crate::alerts::Alert>,
+    /// Unresolved and not acknowledged.
+    pub firing: usize,
+    pub acknowledged: usize,
+    /// Parts that could not be read (the database is down).
+    pub warnings: Vec<String>,
+}
+
+/// The alert rules in force.
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct AlertRules {
+    pub rules: Vec<crate::alerts::AlertRule>,
+    /// True while the built-in rules are used.
+    pub builtin: bool,
+}
+
+/// Alerts. `state=active` (default) lists unresolved alerts, `history` resolved ones (newest first, at most
+/// `limit`), `all` both. `since` keeps alerts that changed at or after that time (ms since the epoch).
+#[utoipa::path(get, path = "/api/v1/alerts", tag = "alerts",
+    params(
+        ("state" = Option<String>, Query, description = "active (default), history or all"),
+        ("limit" = Option<usize>, Query, description = "Most resolved alerts to return (default 200, at most 1000)"),
+        ("since" = Option<i64>, Query, description = "Only alerts changed at or after this time, ms since the epoch")
+    ),
+    responses((status = 200, body = AlertList), (status = 400, body = Errors), (status = 401, body = Errors)),
+    security(("bearer" = []), ("basic" = [])))]
+fn list_alerts() {}
+
+/// Acknowledge an unresolved alert with a note (audited as `alert.acknowledge`).
+#[utoipa::path(post, path = "/api/v1/alerts/{id}/acknowledge", tag = "alerts",
+    params(("id" = String, Path, description = "Alert id")),
+    request_body = crate::alerts::Acknowledge,
+    responses((status = 200, body = crate::alerts::Alert), (status = 400, body = Errors), (status = 404, body = Errors),
+        (status = 409, description = "Already acknowledged or resolved", body = Errors)),
+    security(("bearer" = []), ("basic" = [])))]
+fn acknowledge_alert() {}
+
+/// The alert rules (the built-in ones until an administrator changes them).
+#[utoipa::path(get, path = "/api/v1/alerts/rules", tag = "alerts",
+    responses((status = 200, body = AlertRules)), security(("bearer" = []), ("basic" = [])))]
+fn get_alert_rules() {}
+
+/// Replace every alert rule (administrators).
+#[utoipa::path(put, path = "/api/v1/alerts/rules", tag = "alerts", request_body = crate::alerts::RulesChange,
+    responses((status = 200, body = AlertRules), (status = 400, body = Errors), (status = 403, body = Errors)),
+    security(("basic" = [])))]
+fn put_alert_rules() {}
+
+/// Go back to the built-in alert rules (administrators).
+#[utoipa::path(post, path = "/api/v1/alerts/rules/reset", tag = "alerts",
+    responses((status = 200, body = AlertRules), (status = 403, body = Errors)), security(("basic" = [])))]
+fn reset_alert_rules() {}

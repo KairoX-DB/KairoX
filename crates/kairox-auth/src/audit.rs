@@ -27,6 +27,10 @@ pub enum Outcome {
     Denied,
     /// Allowed, but failed (bad input, storage error).
     Failed,
+    /// Recorded before a change ran (`security.audit_required`); replaced
+    /// by the result once it is known. An event still `pending` means the
+    /// change was let through but its result could not be recorded.
+    Pending,
 }
 
 impl Outcome {
@@ -35,6 +39,7 @@ impl Outcome {
             Outcome::Ok => "ok",
             Outcome::Denied => "denied",
             Outcome::Failed => "failed",
+            Outcome::Pending => "pending",
         }
     }
 
@@ -43,6 +48,7 @@ impl Outcome {
             "ok" => Some(Outcome::Ok),
             "denied" => Some(Outcome::Denied),
             "failed" => Some(Outcome::Failed),
+            "pending" => Some(Outcome::Pending),
             _ => None,
         }
     }
@@ -59,6 +65,11 @@ impl Outcome {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AuditEvent {
+    /// Identifies the event when it is written twice: first as
+    /// [`Outcome::Pending`] before a change, then with its result, which
+    /// replaces the first (`security.audit_required`). Usually empty.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub id: String,
     /// Milliseconds since the epoch.
     pub time: i64,
     /// `admin`, `user:<name>`, `api_key:<id>` or `anonymous`.
@@ -75,6 +86,9 @@ pub struct AuditEvent {
     /// Client IP address, may be empty.
     #[serde(default)]
     pub source: String,
+    /// The electronic signature the action was signed with, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signature: Option<crate::esign::Signature>,
 }
 
 /// Which events to list, newest first.
@@ -103,6 +117,8 @@ impl AuditQuery {
 
 #[async_trait]
 pub trait AuditStore: Send + Sync {
+    /// Store an event. An event whose `id` (with its `time`) was stored
+    /// before replaces that one.
     async fn append(&self, e: &AuditEvent) -> Result<()>;
     /// Matching events, newest first, at most `q.limit`.
     async fn query(&self, q: &AuditQuery) -> Result<Vec<AuditEvent>>;
@@ -130,6 +146,12 @@ impl Default for MemoryAuditStore {
 impl AuditStore for MemoryAuditStore {
     async fn append(&self, e: &AuditEvent) -> Result<()> {
         let mut v = self.events.lock().await;
+        if !e.id.is_empty()
+            && let Some(old) = v.iter_mut().rev().find(|x| x.id == e.id && x.time == e.time)
+        {
+            *old = e.clone();
+            return Ok(());
+        }
         if v.len() >= self.max {
             v.pop_front();
         }
@@ -143,6 +165,25 @@ impl AuditStore for MemoryAuditStore {
         newest_first(&mut out, q.limit);
         Ok(out)
     }
+}
+
+/// Keep only the last of the events written with the same id and time
+/// (a pending event and its result), in file order.
+fn last_of_each(v: Vec<AuditEvent>) -> Vec<AuditEvent> {
+    if v.iter().all(|e| e.id.is_empty()) {
+        return v;
+    }
+    let mut last = std::collections::HashMap::new();
+    for (i, e) in v.iter().enumerate() {
+        if !e.id.is_empty() {
+            last.insert((e.id.clone(), e.time), i);
+        }
+    }
+    v.into_iter()
+        .enumerate()
+        .filter(|(i, e)| e.id.is_empty() || last.get(&(e.id.clone(), e.time)) == Some(i))
+        .map(|(_, e)| e)
+        .collect()
 }
 
 fn newest_first(v: &mut Vec<AuditEvent>, limit: usize) {
@@ -178,7 +219,8 @@ impl FileAuditStore {
             let line = line?;
             // A torn last line after a crash is skipped.
             if let Ok(e) = serde_json::from_str::<AuditEvent>(&line)
-                && q.matches(&e)
+                && q.from <= e.time
+                && e.time <= q.to
             {
                 out.push(e);
             }
@@ -217,6 +259,7 @@ impl AuditStore for FileAuditStore {
         let mut out = Vec::new();
         Self::read(&self.rotated(), q, &mut out)?;
         Self::read(&self.path, q, &mut out)?;
+        let mut out: Vec<AuditEvent> = last_of_each(out).into_iter().filter(|e| q.matches(e)).collect();
         newest_first(&mut out, q.limit);
         Ok(out)
     }
@@ -228,6 +271,7 @@ mod tests {
 
     fn ev(time: i64, actor: &str, action: &str) -> AuditEvent {
         AuditEvent {
+            id: String::new(),
             time,
             actor: actor.into(),
             action: action.into(),
@@ -235,6 +279,7 @@ mod tests {
             outcome: Outcome::Ok,
             detail: String::new(),
             source: String::new(),
+            signature: None,
         }
     }
 
@@ -270,5 +315,28 @@ mod tests {
         assert_eq!(got.iter().map(|e| e.time).collect::<Vec<_>>(), vec![4, 3, 2]);
         assert_eq!(Outcome::from_status(403), Outcome::Denied);
         assert_eq!(Outcome::from_status(204), Outcome::Ok);
+    }
+
+    #[tokio::test]
+    async fn pending_events_are_replaced_by_their_result() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = FileAuditStore::new(dir.path().join("audit.jsonl"), 1 << 20);
+        let mem = MemoryAuditStore::new(10);
+        for s in [&file as &dyn AuditStore, &mem] {
+            let mut e = ev(5, "admin", "user.create");
+            e.id = "n1-1".into();
+            e.outcome = Outcome::Pending;
+            s.append(&e).await.unwrap();
+            s.append(&ev(6, "admin", "group.create")).await.unwrap();
+            assert_eq!(s.query(&all()).await.unwrap()[1].outcome, Outcome::Pending);
+            e.outcome = Outcome::Ok;
+            s.append(&e).await.unwrap();
+            let got = s.query(&all()).await.unwrap();
+            assert_eq!(got.len(), 2, "{got:?}");
+            assert_eq!((got[1].action.as_str(), got[1].outcome), ("user.create", Outcome::Ok));
+            let q = AuditQuery { outcome: Some(Outcome::Pending), ..all() };
+            assert!(s.query(&q).await.unwrap().is_empty(), "the pending record is gone");
+        }
+        assert_eq!(Outcome::parse("pending"), Some(Outcome::Pending));
     }
 }

@@ -33,6 +33,30 @@ curl -u admin:"$ADMIN_PASSWORD" -X POST localhost:8080/api/v1/apikeys \
   -d '{"name":"line1-collector","permission":"write","metrics":["plant1.line1.*"]}'
 ```
 
+## Expiry
+
+A key can stop working on a date: choose **Expires on** when creating it,
+or click **Change** next to its expiry on the API keys page. The page warns
+14 days before a key expires and lists expired keys. An expired key is
+refused with `401` and a message that names the key and the date; the
+refusal is in the audit log (`auth.failed`). A client can read its own
+key's expiry from `GET /api/v1/auth/status` (`principal.expires`).
+
+Settings > Security > *Longest API key life* (`security.api_key_max_days`,
+0 = no limit) makes every new key expire within that many days. Keys that
+exist keep their expiry.
+
+```sh
+# Expires at the given time (milliseconds since the epoch)
+curl -u admin:"$ADMIN_PASSWORD" -X POST localhost:8080/api/v1/apikeys \
+  -H 'Content-Type: application/json' \
+  -d '{"name":"meter-gateway","permission":"write","expires":1798761600000}'
+
+# Change the expiry (null: never) or the name
+curl -u admin:"$ADMIN_PASSWORD" -X PATCH localhost:8080/api/v1/apikeys/<id> \
+  -H 'Content-Type: application/json' -d '{"expires":1830297600000}'
+```
+
 ## Use a key
 
 ```sh

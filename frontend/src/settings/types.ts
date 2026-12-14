@@ -3,8 +3,8 @@
 // regenerated (`npm run gen:api`); then these can become aliases of
 // components['schemas']['SettingsView'] and friends.
 
-export type SettingType = 'bool' | 'integer' | 'text' | 'path' | 'address' | 'choice' | 'list' | 'map' | 'options'
-export type SettingSource = 'default' | 'file' | 'ui' | 'env'
+export type SettingType = 'bool' | 'integer' | 'text' | 'paragraph' | 'path' | 'address' | 'choice' | 'list' | 'map' | 'options'
+export type SettingSource = 'default' | 'file' | 'ui' | 'cluster' | 'env'
 
 export interface SettingSection {
   id: string
@@ -65,6 +65,8 @@ export interface SettingEntry {
   is_set: boolean
   pending_restart: boolean
   file_value?: unknown
+  /** Applies to every server of the cluster (kept in the shared security store). */
+  cluster_wide?: boolean
 }
 
 export interface SettingsView {

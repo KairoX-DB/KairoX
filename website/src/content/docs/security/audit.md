@@ -9,7 +9,8 @@ KairoX records an audit event for:
   deleted metrics and data points, jobs, schedules, roll-ups, stopped
   queries and configuration restores;
 - every sign-in and failed sign-in, the first-start setup and password
-  changes;
+  changes, account locks after failed sign-ins (`account.lock`, actor
+  `system`) and unlocks (`account.unlock`);
 - refused requests (bad credentials or not allowed), at most once a minute
   for the same caller, path and client address, so a misconfigured
   collector cannot flood the log.
@@ -25,9 +26,24 @@ those.
 | `actor` | `admin`, `user:jane.doe`, `api_key:6d554bc617e4`, `anonymous` |
 | `action` | `auth.login`, `user.create`, `acl.delete`, `metric.delete`, `access.denied` |
 | `target` | The user, group, rule, key, metric or path |
-| `outcome` | `ok`, `denied` or `failed` |
+| `outcome` | `ok`, `denied`, `failed`, or `pending` (see below) |
 | `detail` | `group operators may read and write 'plant1.*'` |
 | `source` | Client IP address |
+| `signature` | The [electronic signature](../signatures/) of a signed action, if any |
+
+## When the audit log cannot be written
+
+By default a change goes ahead when its audit event cannot be stored (for
+example while Cassandra is down); the failure is written to the server log
+as an error. With Settings > Security > *Refuse changes the audit log cannot
+record* (`security.audit_required`) on, KairoX first records each change as
+`pending`, refuses it with `503` (nothing is changed) when that record
+cannot be stored, and replaces the pending record with the result once the
+change has run. An event that stays `pending` ("Result not recorded" on the
+Audit page) means the change was let through but its result could not be
+written afterwards. Sign-ins, sign-out, queries and data writes are not
+refused, so people can still sign in and the plant keeps its history. Turn
+this on for regulated sites (IEC 62443-4-2 CR 2.10, 21 CFR Part 11).
 
 ## Where it is kept
 

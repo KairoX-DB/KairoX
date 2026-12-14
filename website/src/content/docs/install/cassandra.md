@@ -49,8 +49,11 @@ keyspaces with `NetworkTopologyStrategy` before starting KairoX. Replicate
 ## Schema in brief
 
 Points are stored one per row in rows covering three weeks of a series,
-with a tag index built on roaring bitmaps for fast series lookup. Compressed
-point blocks (Gorilla encoding) are planned. See [Storage](../../architecture/storage/).
+with a tag index built on roaring bitmaps for fast series lookup. Finished
+hours can be packed into compressed blocks (Gorilla encoding) by the
+Compress history job, about ten times smaller on disk. See
+[Storage](../../architecture/storage/). With `create_schema = false`, also
+create the `point_blocks` table before upgrading.
 
 KairoX does not read an existing KairosDB keyspace; an import tool is
 planned for phase 2.

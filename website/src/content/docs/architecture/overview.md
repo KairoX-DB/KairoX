@@ -49,9 +49,9 @@ leader election uses a Cassandra lightweight-transaction lease.
 3. Points are read from the read datacenter.
 4. Group by, then the aggregator chain, then `limit` and `order`.
 
-Points still in a WAL are not visible yet: normally for milliseconds, longer
-while Cassandra is down. Merging unflushed tails from ingest nodes comes with
-the compressed block format.
+Points still in the answering node's WAL are merged into its results
+(ADR 0018). Packed history is read from compressed blocks merged with rows
+(ADR 0019).
 
 ## Crates
 

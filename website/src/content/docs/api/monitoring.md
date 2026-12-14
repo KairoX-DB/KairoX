@@ -30,6 +30,44 @@ history starts again when the node restarts. `range` is `15m`, `1h`, `6h`, `24h`
 
 `disk_*` is the disk that holds the data directory. It needs read access, like the data API.
 
+## Alerts in the app (KairoX extension)
+
+The **Monitor** page shows alerts on the readings above: disk, memory and
+CPU use, the WAL backlog, whether Cassandra accepts writes, and, in a
+cluster, servers that are no longer heard from. The menu shows a red count
+while any alert fires and a grey one while all are acknowledged. Alerts are
+shown in the app only; there is no email or webhook.
+
+Built-in rules (an administrator can change them on the Monitor page):
+
+| Rule | Fires when | For | Severity |
+|---|---|---|---|
+| Disk almost full | data disk above 85% | 1 min | warning |
+| Disk full | data disk above 95% | at once | critical |
+| Memory almost used up | memory above 90% | 5 min | warning |
+| CPU busy | CPU above 90% | 10 min | warning |
+| Data waiting to be stored | more than 1,000,000 WAL records | 2 min | warning |
+| Database unreachable | Cassandra does not accept writes | 30 s | critical |
+| Server down | a cluster member is not heard from | 30 s | critical |
+
+An alert is **firing** until someone **acknowledges** it with a note (this
+is recorded in the audit log as `alert.acknowledge`), and **resolved** when
+the reading is back under the limit. Resolved alerts are kept for 90 days
+(at most 1,000). In a cluster only the server holding the coordinator lease
+checks the rules, using every member's readings, so each alert appears once.
+
+```sh
+curl -u admin:"$PW" localhost:8080/api/v1/alerts                  # unresolved, with counts
+curl -u admin:"$PW" "localhost:8080/api/v1/alerts?state=history&limit=50"
+curl -u admin:"$PW" -X POST localhost:8080/api/v1/alerts/$ID/acknowledge \
+  -H 'content-type: application/json' -d '{"note": "disk being extended"}'
+curl -u admin:"$PW" localhost:8080/api/v1/alerts/rules            # PUT {rules: [...]} to change
+```
+
+Every alert carries `updated` and the list of its state changes
+(`events`), and `GET /api/v1/alerts?state=all&since=<ms>` returns what
+changed after a time, so an external tool can poll for new transitions.
+
 ## Prometheus metrics
 
 `GET /metrics` returns the Prometheus text format. It needs read access:

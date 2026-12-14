@@ -4,6 +4,7 @@
 // stay hand-written: they are stricter than the spec, which also has to
 // accept KairosDB's loose formats.
 import type { components } from './schema'
+import { signedFetch, uiHeaders } from './esign.ts'
 
 type Schemas = components['schemas']
 
@@ -73,6 +74,12 @@ export interface QueryResult {
 
 export interface QueryResponse {
   queries: { sample_size: number; results: QueryResult[] }[]
+  /**
+   * Set by the client from the `X-KairoX-Partial` header: the answer is not
+   * complete ("storage-unavailable": storage was down, only points still in
+   * the write-ahead log are in it).
+   */
+  partial?: string
 }
 
 export type AccessMode = Schemas['AccessMode']
@@ -90,7 +97,19 @@ export type NewRule = Schemas['NewRule']
 export type CheckSubject = Schemas['CheckSubject']
 export type AccessCheckResult = Schemas['AccessCheckResult']
 export type AuditEvent = Schemas['AuditEvent']
+export type CertMode = Schemas['CertMode']
+export type CertField = Schemas['CertField']
+export type CertAuthView = Schemas['CertAuthView']
+export type CertMapping = Schemas['CertMapping']
+export type NewCertMapping = Schemas['NewCertMapping']
+export type CertInspectResult = Schemas['CertInspectResult']
+export type LimitValues = Schemas['LimitValues']
+export type LimitRecord = Schemas['LimitRecord']
+export type LimitTargetKind = Schemas['LimitTargetKind']
 export type AuditOutcome = Schemas['AuditOutcome']
+export type Signature = Schemas['Signature']
+export type SecurityPolicy = Schemas['SecurityPolicy']
+export type Lockout = Schemas['Lockout']
 export interface AuditFilter {
   from?: number
   to?: number
@@ -148,6 +167,11 @@ export type CompressionStats = Schemas['CompressionStats']
 export type CompressionPreview = Schemas['CompressionPreview']
 export type CompressionPreviewResult = Schemas['CompressionPreviewResult']
 export type NewAnnotation = Schemas['NewAnnotation']
+export type Alert = Schemas['Alert']
+export type AlertRule = Schemas['AlertRule']
+export type AlertList = Schemas['AlertList']
+export type AlertRules = Schemas['AlertRules']
+export type AlertReading = Schemas['Reading']
 
 /** GET /api/v1/stats: host resources and load history (see crates/kairox-api/src/stats.rs). */
 export interface StatsSample {
@@ -190,10 +214,13 @@ export class ApiError extends Error {
 export const UI_HEADERS = { 'X-Requested-With': 'KairoX-UI' }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(path, {
+  return (await requestWithHeaders<T>(path, init)).body
+}
+
+async function requestWithHeaders<T>(path: string, init?: RequestInit): Promise<{ body: T; headers: Headers }> {
+  const res = await signedFetch(path, {
     ...init,
-    credentials: 'same-origin',
-    headers: { 'Content-Type': 'application/json', ...UI_HEADERS, ...init?.headers },
+    headers: { 'Content-Type': 'application/json', ...(init?.headers as Record<string, string> | undefined) },
   })
   if (!res.ok) {
     let errors: string[] = []
@@ -204,8 +231,8 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     }
     throw new ApiError(res.status, errors)
   }
-  if (res.status === 204) return undefined as T
-  return (await res.json()) as T
+  if (res.status === 204) return { body: undefined as T, headers: res.headers }
+  return { body: (await res.json()) as T, headers: res.headers }
 }
 
 const post = (body: unknown): RequestInit => ({ method: 'POST', body: JSON.stringify(body) })
@@ -238,7 +265,7 @@ export const api = {
   stopWaiting: () => request<JoiningView>('/api/v1/cluster/joining', { method: 'DELETE' }),
   /** The server's Prometheus counters and gauges, by name (labels dropped). */
   serverMetrics: async () => {
-    const res = await fetch('/metrics', { credentials: 'same-origin', headers: UI_HEADERS })
+    const res = await fetch('/metrics', { credentials: 'same-origin', headers: uiHeaders() })
     if (!res.ok) throw new ApiError(res.status, [])
     const out: Record<string, number> = {}
     for (const line of (await res.text()).split('\n')) {
@@ -249,7 +276,11 @@ export const api = {
     return out
   },
   metricNames: () => request<{ results: string[] }>('/api/v1/metricnames').then((r) => r.results),
-  query: (q: QueryRequest) => request<QueryResponse>('/api/v1/datapoints/query', post(q)),
+  query: (q: QueryRequest) =>
+    requestWithHeaders<QueryResponse>('/api/v1/datapoints/query', post(q)).then(({ body, headers }) => {
+      const partial = headers.get('X-KairoX-Partial')
+      return partial ? { ...body, partial } : body
+    }),
   /** Tag keys and values of the series matching a query. */
   queryTags: (q: QueryRequest) =>
     request<QueryResponse>('/api/v1/datapoints/query/tags', post(q)).then((r) => {
@@ -264,7 +295,9 @@ export const api = {
 
   authStatus: () => request<AuthStatus>('/api/v1/auth/status'),
   setup: (token: string, password: string) => request<void>('/api/v1/auth/setup', post({ token, password })),
-  login: (password: string, username = 'admin') => request<void>('/api/v1/auth/login', post({ username, password })),
+  /** `acceptBanner`: the person ticked "I agree" under the sign-in notice. */
+  login: (password: string, username = 'admin', acceptBanner = false) =>
+    request<void>('/api/v1/auth/login', post({ username, password, accept_banner: acceptBanner })),
   logout: () => request<void>('/api/v1/auth/logout', post({})),
   changePassword: (current: string, next: string) =>
     request<void>('/api/v1/auth/password', post({ current, new: next })),
@@ -274,8 +307,15 @@ export const api = {
   createApiKey: (name: string, permission: Permission, metrics: string[] = []) =>
     request<{ key: ApiKey; secret: string }>('/api/v1/apikeys', post({ name, permission, metrics })),
   /** A key with several rules: `metric1` read, `metric2` write. */
-  createApiKeyRules: (name: string, rules: KeyRule[]) =>
-    request<{ key: ApiKey; secret: string }>('/api/v1/apikeys', post({ name, rules })),
+  createApiKeyRules: (name: string, rules: KeyRule[], expires?: number | null) =>
+    request<{ key: ApiKey; secret: string }>('/api/v1/apikeys', post({ name, rules, expires: expires ?? undefined })),
+  /** Rename a key or change its expiry (`null` removes it). */
+  updateApiKey: (id: string, u: { name?: string; expires?: number | null }) =>
+    request<{ key: ApiKey }>(`/api/v1/apikeys/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(u) }),
+  /** Accounts locked after failed sign-ins. */
+  lockouts: () => request<{ lockouts: Lockout[] }>('/api/v1/lockouts').then((r) => r.lockouts),
+  unlockAccount: (name: string) =>
+    request<void>(`/api/v1/lockouts/${encodeURIComponent(name)}`, { method: 'DELETE' }),
 
   users: () => request<{ users: User[] }>('/api/v1/users').then((r) => r.users),
   createUser: (u: NewUser) => request<User>('/api/v1/users', post(u)),
@@ -290,13 +330,27 @@ export const api = {
   rules: () => request<{ rules: AclRule[] }>('/api/v1/acl').then((r) => r.rules),
   createRule: (r: NewRule) => request<AclRule>('/api/v1/acl', post(r)),
   deleteRule: (id: string) => request<void>(`/api/v1/acl/${encodeURIComponent(id)}`, { method: 'DELETE' }),
-  checkAccess: (subject: CheckSubject, metric: string) =>
-    request<AccessCheckResult>('/api/v1/acl/check', post({ subject, metric })),
+  /** `tags`: one series of the metric; leave out to check the metric. */
+  checkAccess: (subject: CheckSubject, metric: string, tags?: Record<string, string>) =>
+    request<AccessCheckResult>('/api/v1/acl/check', post({ subject, metric, tags })),
   audit: (f: AuditFilter) => {
     const q = new URLSearchParams()
     for (const [k, v] of Object.entries(f)) if (v !== undefined && v !== '') q.set(k, String(v))
     return request<{ events: AuditEvent[] }>(`/api/v1/audit?${q}`).then((r) => r.events)
   },
+  certAuth: () => request<CertAuthView>('/api/v1/certauth'),
+  updateCertAuth: (u: { mode?: CertMode; ca_pem?: string }) =>
+    request<CertAuthView>('/api/v1/certauth', { method: 'PUT', body: JSON.stringify(u) }),
+  createCertMapping: (m: NewCertMapping) => request<CertMapping>('/api/v1/certauth/mappings', post(m)),
+  deleteCertMapping: (id: string) =>
+    request<void>(`/api/v1/certauth/mappings/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  limits: () => request<{ limits: LimitRecord[] }>('/api/v1/limits').then((r) => r.limits),
+  setLimits: (kind: LimitTargetKind, name: string, v: LimitValues) =>
+    request<LimitRecord | undefined>(`/api/v1/limits/${kind}/${encodeURIComponent(name)}`, {
+      method: 'PUT',
+      body: JSON.stringify(v),
+    }),
+  inspectCertificate: (pem: string) => request<CertInspectResult>('/api/v1/certauth/inspect', post({ pem })),
   revokeApiKey: (id: string) => request<void>(`/api/v1/apikeys/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 
   jobs: () => request<{ jobs: Job[] }>('/api/v1/jobs').then((r) => r.jobs),
@@ -316,6 +370,12 @@ export const api = {
         // The passphrase goes in a header, never in the URL (URLs end up in logs).
         headers: { 'Content-Type': 'application/octet-stream', ...(passphrase ? { 'X-Passphrase': passphrase } : {}) },
       },
+    ),
+  /** A database snapshot file from another installation; checked, then listed for restore. */
+  uploadSnapshot: (file: File, keepDays: number) =>
+    request<Job>(
+      `/api/v1/jobs/snapshots/upload?${new URLSearchParams({ file_name: file.name, keep_days: String(keepDays) })}`,
+      { method: 'POST', body: file, headers: { 'Content-Type': 'application/octet-stream' } },
     ),
   cancelJob: (id: string) => request<void>(`/api/v1/jobs/${encodeURIComponent(id)}/cancel`, post({})),
   deleteJob: (id: string) => request<void>(`/api/v1/jobs/${encodeURIComponent(id)}`, { method: 'DELETE' }),
@@ -366,6 +426,14 @@ export const api = {
   deleteCompressionRule: (metric: string) =>
     request<void>(`/api/v1/compression/rules/${encodeURIComponent(metric)}`, { method: 'DELETE' }),
   compressionStats: () => request<CompressionStats>('/api/v1/compression/stats'),
+  alerts: (state: 'active' | 'history' | 'all' = 'active', limit = 200) =>
+    request<AlertList>(`/api/v1/alerts?state=${state}&limit=${limit}`),
+  acknowledgeAlert: (id: string, note: string) =>
+    request<Alert>(`/api/v1/alerts/${encodeURIComponent(id)}/acknowledge`, post({ note })),
+  alertRules: () => request<AlertRules>('/api/v1/alerts/rules'),
+  putAlertRules: (rules: AlertRule[]) =>
+    request<AlertRules>('/api/v1/alerts/rules', { method: 'PUT', body: JSON.stringify({ rules }) }),
+  resetAlertRules: () => request<AlertRules>('/api/v1/alerts/rules/reset', post({})),
   compressionPreview: (p: CompressionPreview) =>
     request<CompressionPreviewResult>('/api/v1/compression/preview', post(p)),
 }

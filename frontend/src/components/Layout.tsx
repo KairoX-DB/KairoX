@@ -19,6 +19,7 @@ import { useAuth } from '../auth.tsx'
 import { useTheme } from '../theme.ts'
 import { LoginScreen, SetupScreen } from './AuthForms.tsx'
 import Logo from './Logo.tsx'
+import SignatureDialog from './SignatureDialog.tsx'
 
 const NAV = [
   { to: '/', label: 'Overview', icon: IconLayoutDashboard, end: true },
@@ -40,6 +41,16 @@ export default function Layout() {
   const location = useLocation()
   const client = useQueryClient()
   const navigate = useNavigate()
+  // Unresolved alerts, for the badge on Monitor.
+  const signedIn = !auth.loading && !!auth.status && !auth.needsLogin && !auth.status.setup_required
+  const alerts = useQuery({
+    queryKey: ['alerts', 'active'],
+    queryFn: () => api.alerts('active'),
+    refetchInterval: 30_000,
+    enabled: signedIn,
+  })
+  const firing = alerts.data?.firing ?? 0
+  const acked = alerts.data?.acknowledged ?? 0
   // Signing out lands on the sign-in page, with nothing of the old session
   // left in the cache; signing in again goes to the overview.
   const logout = useMutation({
@@ -71,6 +82,15 @@ export default function Layout() {
             <NavLink key={to} to={to} end={end} className="kx-nav">
               <Icon size={18} stroke={1.9} aria-hidden="true" />
               {label}
+              {to === '/monitor' && firing + acked > 0 && (
+                <span
+                  className={`kx-nav-badge${firing > 0 ? '' : ' quiet'}`}
+                  title={`${firing} firing, ${acked} acknowledged`}
+                  aria-label={`${firing} alerts firing, ${acked} acknowledged`}
+                >
+                  {firing > 0 ? firing : acked}
+                </span>
+              )}
             </NavLink>
           ))}
         </div>
@@ -107,6 +127,7 @@ export default function Layout() {
       <main className="kx-main">
         <Outlet />
       </main>
+      <SignatureDialog />
     </div>
   )
 }

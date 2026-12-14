@@ -116,12 +116,16 @@ function StorageLine() {
 
 /** Sign in as admin or a local user. Every page needs a sign-in, so this stands in for the page asked for until then. */
 export function LoginScreen() {
-  const { refresh } = useAuth()
+  const { refresh, status } = useAuth()
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
   const [show, setShow] = useState(false)
+  const [agreed, setAgreed] = useState(false)
+  // The system use notice (Settings, Security, Sign-in notice).
+  const banner = status?.login_banner ?? ''
+  const mustAccept = !!banner && !!status?.login_banner_must_accept
   const login = useMutation({
-    mutationFn: () => api.login(password, username.trim()),
+    mutationFn: () => api.login(password, username.trim(), mustAccept && agreed),
     // The page asked for shows once the session is known (see Layout).
     onSuccess: () => refresh(),
   })
@@ -140,6 +144,11 @@ export function LoginScreen() {
           </h2>
           <p className="m-0 text-secondary">Sign in to your KairoX server</p>
         </div>
+        {banner && (
+          <div className="kx-auth-banner" role="note" aria-label="System use notice">
+            {banner}
+          </div>
+        )}
         <Field id="kx-user" label="Username" icon={<IconUser size={18} />}>
           <input
             id="kx-user"
@@ -168,14 +177,28 @@ export function LoginScreen() {
             {show ? 'Hide' : 'Show'}
           </button>
         </Field>
+        {mustAccept && (
+          <label className="kx-auth-agree">
+            <input type="checkbox" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} required />
+            <span>I have read and agree to the notice above</span>
+          </label>
+        )}
         {login.isError && (
           <div className="kx-auth-error" role="alert">
-            {login.error.message.includes('401') || login.error.message.toLowerCase().includes('invalid')
-              ? 'Wrong username or password.'
-              : login.error.message}
+            {login.error.message.toLowerCase().includes('locked')
+              ? 'This account is locked after too many failed sign-ins. ' +
+                (login.error.message.match(/try again in \d+ minutes?/)?.[0]?.replace(/^t/, 'T') ?? 'Try again later') +
+                ', or ask an administrator to unlock it.'
+              : login.error.message.includes('401') || login.error.message.toLowerCase().includes('invalid')
+                ? 'Wrong username or password.'
+                : login.error.message}
           </div>
         )}
-        <button type="submit" className="kx-primary kx-auth-submit" disabled={login.isPending}>
+        <button
+          type="submit"
+          className="kx-primary kx-auth-submit"
+          disabled={login.isPending || (mustAccept && !agreed)}
+        >
           {login.isPending ? 'Signing in…' : 'Sign in'}
           <IconArrowRight size={18} stroke={2.4} />
         </button>

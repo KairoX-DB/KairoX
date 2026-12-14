@@ -15,15 +15,20 @@ kairox-storage.workspace = true
 kairox-wal.workspace = true
 # Pure-Rust Kafka protocol client: no librdkafka or C toolchain. Snappy and
 # gzip are pure Rust too.
-rskafka = { version = "0.6.0", default-features = false, features = ["compression-snappy", "compression-gzip"] }
+rskafka = { version = "0.6.0", default-features = false, features = ["compression-snappy", "compression-gzip", "transport-tls"] }
+# TLS to the brokers (ADR 0020): aws-lc-rs like the other listeners and clients.
+rustls.workspace = true
+rustls-native-certs.workspace = true
 serde.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 twox-hash.workspace = true
 
 [dev-dependencies]
+rcgen.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
+toml = "0.9"
 
 [lints]
 workspace = true

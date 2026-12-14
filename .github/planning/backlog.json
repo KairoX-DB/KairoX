@@ -17,22 +17,25 @@
     { "name": "area:compat", "color": "e99695", "description": "KairosDB 1.3 compatibility" },
     { "name": "type:feature", "color": "a2eeef", "description": "New capability" },
     { "name": "type:bug", "color": "d73a4a", "description": "Something is broken" },
-    { "name": "type:docs", "color": "0075ca", "description": "Documentation" }
+    { "name": "type:docs", "color": "0075ca", "description": "Documentation" },
+    { "name": "track:durability", "color": "fbca04", "description": "Phase 4 track A: durability" },
+    { "name": "track:security", "color": "d93f0b", "description": "Phase 4 track B: security" },
+    { "name": "track:compliance", "color": "0e8a16", "description": "Phase 4 track C: compliance" }
   ],
   "milestones": [
     { "title": "Phase 0: Foundations", "description": "Workspace with storage traits, golden-test harness against KairosDB 1.3, benchmarks, Linux CI. Gate: golden harness green on the prototype's features." },
     { "title": "Phase 1: Compatible core", "description": "REST ingest, binary WAL, Cassandra backend, tag index, 15 aggregators, query explorer UI, TLS, admin password and API keys. Gate: an existing KairosDB client and dashboard work unchanged." },
-    { "title": "Phase 2: Full parity", "description": "All 23 aggregators, all groupers, rollups, metadata/admin APIs, import, users/groups/ACL/audit, settings UI, connector interface, historian features. Gate: all KairosDB 1.3 golden tests pass." },
+    { "title": "Phase 2: Full parity", "description": "All 21 aggregators, all groupers, rollups, metadata/admin APIs, import, users/groups/ACL/audit, settings UI, connector interface, historian features. Gate: all KairosDB 1.3 golden tests pass." },
     { "title": "Phase 3: Scale-out", "description": "Node roles, 4,096-shard routing, gossip and discovery, dc_write/dc_read split, cluster UI, Kafka tier, mTLS, 1B points/hour load test, ISA-95, compression. Gate: 280k points/s with one node down." },
-    { "title": "Phase 4: Hardening", "description": "WAL peer replication, ACL tag conditions, client certs, query limits, Postgres backend, e-signatures, IEC 62443 SL2 readiness." },
-    { "title": "Connectors", "description": "Separately released connectors over the gRPC plugin interface." }
+    { "title": "Phase 4: Hardening", "description": "Three tracks. A durability: WAL peer replication, WAL tail reads, Gorilla point blocks, Cassandra snapshot backup from the UI. B security: ACL tag conditions, client-certificate login, per-user and per-key limits, Kafka TLS/SASL. C compliance: e-signatures, validation package, IEC 62443 SL2 review, in-app alerts, golden bucketing check. Gate: security review and compliance checklist; 280k points/s on 16 GB servers." },
+    { "title": "Connectors", "description": "Separately released connectors over the gRPC plugin interface." },
+    { "title": "V2", "description": "After 1.0: Postgres backend, webhook alert connector, full nodetool coverage in the UI, Connectors page." }
   ],
   "issues": [
     { "m": 0, "title": "Golden-test harness against KairosDB 1.3 in Docker", "labels": ["area:compat", "type:feature"], "body": "Record responses from a real KairosDB 1.3 (on Cassandra, in Docker) and compare KairoX output in CI. Layout in tests/golden/README.md." },
     { "m": 0, "title": "Ingest and query benchmarks with baseline numbers", "labels": ["area:ops", "type:feature"], "body": "Extend benches/ (criterion) with end-to-end write and query benchmarks; record a baseline in docs." },
     { "m": 0, "title": "Add LICENSE file (Apache-2.0)", "labels": ["type:docs"], "body": "Cargo manifests declare Apache-2.0; add the license text." },
     { "m": 0, "title": "Serve the built UI from the Rust server", "labels": ["area:ui", "area:ops"], "body": "Serve frontend/dist (dev) and /usr/share/kairox/ui (prod) with tower-http ServeDir and SPA fallback." },
-
     { "m": 1, "title": "Binary WAL: segments, CRC, group commit, replay", "labels": ["area:storage", "type:feature"], "body": "64 MB segments, CRC per record, fsync about every 10 ms, ack after WAL write, capped-rate replay, disk budget with 503 backpressure, circuit breaker for Cassandra." },
     { "m": 1, "title": "Cassandra 5.0.7+ backend with block schema", "labels": ["area:storage", "type:feature"], "body": "Implement SeriesIndex, PointStore and MetaStore on scylla driver: series, tag_index, points (Gorilla blocks + count/min/max/sum), metric_names. Must pass kairox_storage::conformance." },
     { "m": 1, "title": "Tag index with roaring bitmaps", "labels": ["area:storage", "area:query", "type:feature"], "body": "Resolve tag filters to series sets via tag_index and roaring bitmaps." },
@@ -50,7 +53,6 @@
     { "m": 1, "title": "Query slots and optional separate UI/admin listener", "labels": ["area:ops", "type:feature"], "body": "Limit concurrent queries so heavy queries never hold up writes; [http] admin_listen serves the UI and admin endpoints on their own port." },
     { "m": 1, "title": "Data quality code stored with every value", "labels": ["area:historian", "area:storage", "type:feature"], "body": "OPC UA status code severities in the block format." },
     { "m": 1, "title": "Clock drift warning", "labels": ["area:historian", "area:ops", "type:feature"], "body": "" },
-
     { "m": 2, "title": "Remaining 8 aggregators (all 23)", "labels": ["area:query", "area:compat", "type:feature"], "body": "" },
     { "m": 2, "title": "Group by time, value and bin", "labels": ["area:query", "area:compat", "type:feature"], "body": "" },
     { "m": 2, "title": "Rollups: API, scheduler and UI pages", "labels": ["area:query", "area:ui", "type:feature"], "body": "" },
@@ -67,7 +69,6 @@
     { "m": 2, "title": "Annotations", "labels": ["area:historian", "area:ui", "type:feature"], "body": "" },
     { "m": 2, "title": "Historian aggregates: twa, interpolate, at_time, duration_in_state", "labels": ["area:historian", "area:query", "type:feature"], "body": "Aligned with OPC UA Part 13." },
     { "m": 2, "title": "String, boolean and state values", "labels": ["area:historian", "area:storage", "type:feature"], "body": "" },
-
     { "m": 3, "title": "Node roles: ingest, query, coordinator", "labels": ["area:cluster", "type:feature"], "body": "" },
     { "m": 3, "title": "4,096-shard routing with rendezvous hashing and gRPC forwarding", "labels": ["area:cluster", "type:feature"], "body": "" },
     { "m": 3, "title": "Gossip membership and auto-discovery (seeds, DNS, Kubernetes, mDNS)", "labels": ["area:cluster", "type:feature"], "body": "chitchat; Cassandra registry fallback." },
@@ -79,20 +80,28 @@
     { "m": 3, "title": "ISA-95 asset hierarchy", "labels": ["area:historian", "area:ui", "type:feature"], "body": "" },
     { "m": 3, "title": "Deadband and swinging-door compression", "labels": ["area:historian", "area:ingest", "type:feature"], "body": "" },
     { "m": 3, "title": "Helm chart", "labels": ["area:ops", "type:feature"], "body": "" },
-
-    { "m": 4, "title": "WAL replication to a peer node", "labels": ["area:storage", "area:cluster", "type:feature"], "body": "" },
-    { "m": 4, "title": "Tag conditions in ACL rules", "labels": ["area:security", "type:feature"], "body": "" },
-    { "m": 4, "title": "Client-certificate login", "labels": ["area:security", "type:feature"], "body": "" },
-    { "m": 4, "title": "Per-user query limits", "labels": ["area:query", "area:security", "type:feature"], "body": "" },
-    { "m": 4, "title": "Postgres backend", "labels": ["area:storage", "type:feature"], "body": "Must pass kairox_storage::conformance." },
-    { "m": 4, "title": "Electronic signatures and validation package", "labels": ["area:security", "area:historian", "type:feature"], "body": "21 CFR Part 11 / EU GMP Annex 11." },
-    { "m": 4, "title": "IEC 62443 SL2 readiness review", "labels": ["area:security", "type:docs"], "body": "" },
-
+    { "m": 4, "title": "WAL replication to a peer node", "labels": ["track:durability", "area:ingest", "type:feature"], "body": "Each ingest node copies its WAL to one peer before acking (configurable), so a dead disk loses no points without Kafka. Peer replays on node loss." },
+    { "m": 4, "title": "Query nodes reading unflushed WAL tails", "labels": ["track:durability", "area:query", "type:feature"], "body": "Queries include points accepted but not yet stored in Cassandra, so reads are consistent with acked writes." },
+    { "m": 4, "title": "Compressed point blocks (Gorilla)", "labels": ["track:durability", "area:storage", "type:feature"], "body": "Pack closed time windows into Gorilla-encoded blocks in Cassandra; reads merge blocks and recent rows. Background job migrates stored data, with a dry run. Must pass kairox_storage::conformance." },
+    { "m": 4, "title": "Cassandra snapshot backup and restore from the UI", "labels": ["track:durability", "area:ops", "type:feature"], "body": "Snapshot, copy to job storage (S3, Azure, GCS, directory), list and restore from the Jobs page; works on every server in the cluster." },
+    { "m": 4, "title": "Tag conditions in ACL rules", "labels": ["track:security", "area:security", "type:feature"], "body": "Access rules can require tag values (e.g. site=plant1); enforced on query, write and delete; shown in the test-access check." },
+    { "m": 4, "title": "Client-certificate login", "labels": ["track:security", "area:security", "type:feature"], "body": "Users and API keys can authenticate with a TLS client certificate mapped to an account." },
+    { "m": 4, "title": "Per-user and per-API-key query and ingest limits", "labels": ["track:security", "area:security", "type:feature"], "body": "Limits on concurrent queries, points per query, query time and ingest rate per user, group or key, editable in the UI; 429 with Retry-After." },
+    { "m": 4, "title": "TLS and SASL for the Kafka tier", "labels": ["track:security", "area:cluster", "type:feature"], "body": "Broker TLS (with optional client cert) and SASL PLAIN/SCRAM in [kafka], with a connection test in Settings." },
+    { "m": 4, "title": "Electronic signatures", "labels": ["track:compliance", "area:security", "type:feature"], "body": "21 CFR Part 11 / EU GMP Annex 11: signed corrections, deletes and setting changes with re-authentication, meaning and reason, stored in the audit log." },
+    { "m": 4, "title": "Validation package", "labels": ["track:compliance", "area:security", "type:feature"], "body": "Requirements traceability matrix, IQ/OQ test scripts and generated test evidence for each release." },
+    { "m": 4, "title": "IEC 62443 SL2 readiness review", "labels": ["track:compliance", "area:security", "type:feature"], "body": "Threat model, SL2 requirement mapping, fuzzing of ingest and query parsers, CodeQL and cargo-deny findings fixed, hardening guide." },
+    { "m": 4, "title": "In-app alerts on the Monitor page", "labels": ["track:compliance", "area:ui", "type:feature"], "body": "Threshold alerts from monitor readings shown in the UI with acknowledge and history. No email; webhooks are a V2 connector." },
+    { "m": 4, "title": "KairosDB bucketing verified by golden tests", "labels": ["track:compliance", "area:compat", "type:feature"], "body": "Golden cases for range alignment, calendar months/years and time_zone recorded from KairosDB 1.3." },
     { "m": 5, "title": "OPC UA client connector", "labels": ["area:connectors", "type:feature"], "body": "async-opcua" },
     { "m": 5, "title": "MQTT and Sparkplug B connector", "labels": ["area:connectors", "type:feature"], "body": "rumqttc, prost" },
     { "m": 5, "title": "OTLP metrics connector", "labels": ["area:connectors", "type:feature"], "body": "" },
     { "m": 5, "title": "Edge store-and-forward agent", "labels": ["area:connectors", "type:feature"], "body": "" },
     { "m": 5, "title": "OPC UA Historical Access server", "labels": ["area:connectors", "type:feature"], "body": "" },
-    { "m": 5, "title": "Modbus TCP connector", "labels": ["area:connectors", "type:feature"], "body": "tokio-modbus" }
+    { "m": 5, "title": "Modbus TCP connector", "labels": ["area:connectors", "type:feature"], "body": "tokio-modbus" },
+    { "m": 6, "title": "Postgres backend", "labels": ["area:storage", "type:feature"], "body": "Must pass kairox_storage::conformance." },
+    { "m": 6, "title": "Webhook alert connector", "labels": ["area:ops", "type:feature"], "body": "Alert notifications to webhooks as a connector. Alert emails are dropped." },
+    { "m": 6, "title": "Full nodetool coverage in the UI", "labels": ["area:ui", "type:feature"], "body": "Cassandra tools page." },
+    { "m": 6, "title": "Connectors page in the UI", "labels": ["area:ui", "type:feature"], "body": "Depends on the connector packaging decision (plugins as Docker containers)." }
   ]
 }

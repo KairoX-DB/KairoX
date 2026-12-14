@@ -181,7 +181,11 @@ ok "Cassandra ${cass_ver:-$CASSANDRA_IMAGE}"
 # ----------------------------------------------------------------- files ----
 step "Installing to $APP_DIR"
 mkdir -p "$APP_DIR" "$CONFIG_DIR" "$DATA_DIR/kairox" "$DATA_DIR/cassandra"
-chown "$KAIROX_UID:$KAIROX_UID" "$DATA_DIR/kairox"
+# The data folders hold the security records, the write-ahead log and the
+# database: no access for others (IQ check iq:data-dir). Also fixes folders
+# an older installer made 0755, on upgrade.
+chown "$KAIROX_UID:$KAIROX_UID" "$DATA_DIR" "$DATA_DIR/kairox"
+chmod 0750 "$DATA_DIR" "$DATA_DIR/kairox" "$DATA_DIR/cassandra"
 
 # Cassandra's settings are files in $CONFIG_DIR/cassandra, copied from its
 # image the first time. Alone, it listens only on 127.0.0.1; joining a cluster

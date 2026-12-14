@@ -28,7 +28,7 @@ recorded in [adr/](adr/).
 
 | Decision | ADR |
 |---|---|
-| Cassandra 5.0.7+ first, behind storage traits; Postgres later | [0002](adr/0002-cassandra-first-storage-abstraction.md) |
+| Cassandra 5.0.7+ first, behind storage traits; Postgres in V2 | [0002](adr/0002-cassandra-first-storage-abstraction.md) |
 | No Graphite ingest | [0003](adr/0003-drop-graphite.md) |
 | OPC UA, MQTT, etc. as separate gRPC connectors | [0004](adr/0004-connectors-over-grpc.md) |
 | UI: npm, React, Vite, Tabler | [0005](adr/0005-frontend-react-vite-tabler.md) |
@@ -114,27 +114,62 @@ Node roles, 4,096-shard routing, gossip and discovery, dc_write/dc_read split, c
 - [x] Set up a cluster guide with screenshots
 - [x] Optional Kafka / Redpanda tier
 - [x] Node-to-node mTLS
-- [ ] Load test at 1 billion points per hour (tool and single-node run in docs/benchmarks.md; the 280k gate needs the multi-server run)
+- [x] Load test at 1 billion points per hour (280,000 points/s for 30 min on 3 servers with one killed; [benchmarks.md](benchmarks.md))
 - [x] ISA-95 asset hierarchy
 - [x] Deadband and swinging-door compression
 - [x] Helm chart
 
 ### Phase 4: Hardening
 
-WAL peer replication, ACL tag conditions, client certs, query limits, Postgres backend, e-signatures, IEC 62443 SL2 readiness.
+Durability without Kafka, finer access control, compliance evidence, and the
+items earlier phases left open. Gate: security review and compliance
+checklist pass, and the 280k points/s gate is repeated on 16 GB servers.
 
-- [ ] WAL replication to a peer node
-- [ ] Tag conditions in ACL rules
-- [ ] Client-certificate login
-- [x] Automatic self-signed HTTPS certificate (one switch, renewed by KairoX, fingerprint in the UI)
-- [ ] Per-user query limits
+Multi-server tests (December 2026): P1, P3, P4, P5, P7, P9 passed; fixes
+for P2 and P6 made (re-test pending), with field fixes for partial query
+answers while Cassandra is down, cluster-wide security policy, snapshot
+upload, data folder mode 0750 and naming the server that holds job files.
+
+Built in three independent tracks:
+
+**Track A: Durability**
+
+- [x] WAL replication to a peer node
+- [x] Query nodes reading unflushed WAL tails
+- [x] Compressed point blocks (Gorilla), with migration of existing data (left over from phase 1)
+- [x] Cassandra snapshot backup and restore from the UI (left over from phase 3)
+
+**Track B: Security**
+
+- [x] Tag conditions in ACL rules
+- [x] Client-certificate login
+- [x] Per-user and per-API-key query and ingest limits
+- [x] TLS and SASL for the Kafka tier
+- [x] Automatic self-signed HTTPS certificate (one switch, renewed by KairoX, fingerprint in the UI; from main)
+
+**Track C: Compliance**
+
+- [x] Electronic signatures (21 CFR Part 11 / EU GMP Annex 11)
+- [x] Validation package: test evidence and requirement traceability
+- [x] IEC 62443 SL2 readiness review: threat model, fuzzing, CodeQL findings fixed (CodeQL review still open)
+- [x] IEC 62443 gaps G1-G4, G7: sign-in notice, API key expiry, account lockout, browser headers and Origin check, audit-safe changes (ADR 0022)
+- [x] In-app alerts on the Monitor page (no email or webhook)
+- [x] KairosDB bucketing verified by golden tests (left over from phase 1)
+
+### V2 (after 1.0)
+
+Moved out of phase 4 on 2026-12-13.
+
 - [ ] Postgres backend
-- [ ] Electronic signatures and validation package
-- [ ] IEC 62443 SL2 readiness review
+- [ ] Webhook alerts, as an alert connector (alert emails are dropped)
+- [ ] Full Cassandra `nodetool` coverage in the UI
+- [ ] Connectors page in the UI
 
 ### Connectors
 
-Separately released connectors over the gRPC plugin interface.
+Separately released connectors over the gRPC plugin interface. Not in phase
+4; how connectors are packaged (possibly as plugins in their own Docker
+containers) is still to be decided.
 
 - [ ] OPC UA client connector
 - [ ] MQTT and Sparkplug B connector

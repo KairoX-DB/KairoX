@@ -2,12 +2,13 @@
 //!
 //! ```text
 //! kairox [--config /etc/kairox/kairox.toml]
+//! kairox unlock <user name> [--config ...]   # end an account lockout
 //! ```
 //! Environment: `KAIROX_CONFIG`, `KAIROX_LISTEN`, `KAIROX_ADMIN_LISTEN`,
 //! `KAIROX_CONNECTORS_LISTEN` (enables the connector gRPC listener),
 //! `KAIROX_DATA_DIR`, `KAIROX_CASSANDRA` (comma-separated contact points;
 //! selects the Cassandra backend), `KAIROX_ACCESS_MODE`, `KAIROX_UI_DIR`,
-//! `KAIROX_CASSANDRA_PASSWORD`, `KAIROX_KAFKA_BROKERS`, `KAIROX_KAFKA_CONSUMER_INDEX`,
+//! `KAIROX_CASSANDRA_PASSWORD`, `KAIROX_KAFKA_BROKERS`, `KAIROX_KAFKA_CONSUMER_INDEX`, `KAIROX_KAFKA_SASL_PASSWORD`,
 //! `RUST_LOG`.
 //!
 //! Signals: SIGTERM / Ctrl-C shut down gracefully; SIGHUP reloads TLS
@@ -34,6 +35,9 @@ impl SecretStore for CassandraSecrets {
     async fn list(&self) -> kairox_core::Result<Vec<(String, String)>> {
         self.0.kv_list().await
     }
+    async fn get(&self, key: &str) -> kairox_core::Result<Option<String>> {
+        self.0.kv_get(key).await
+    }
     async fn put(&self, key: &str, value: &str) -> kairox_core::Result<()> {
         self.0.kv_put(key, value).await
     }
@@ -58,13 +62,16 @@ impl AuditStore for CassandraAudit {
         let n = self.seq.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let row = kairox_storage_cassandra::AuditRow {
             time: e.time,
-            id: format!("{}-{n}", std::process::id()),
+            // An event written twice (pending, then its result) keeps its
+            // id, so the result replaces the pending row.
+            id: if e.id.is_empty() { format!("{}-{n}", std::process::id()) } else { e.id.clone() },
             actor: e.actor.clone(),
             action: e.action.clone(),
             target: e.target.clone(),
             outcome: e.outcome.as_str().into(),
             detail: e.detail.clone(),
             source: e.source.clone(),
+            signature: e.signature.as_ref().and_then(|s| serde_json::to_string(s).ok()).unwrap_or_default(),
         };
         self.db.audit_append(&row, self.ttl_secs).await
     }
@@ -77,6 +84,7 @@ impl AuditStore for CassandraAudit {
         while day >= first && last - day < AUDIT_MAX_DAYS && out.len() < q.limit {
             for r in self.db.audit_rows(day, q.from, q.to).await? {
                 let e = AuditEvent {
+                    id: String::new(),
                     time: r.time,
                     actor: r.actor,
                     action: r.action,
@@ -84,6 +92,7 @@ impl AuditStore for CassandraAudit {
                     outcome: Outcome::parse(&r.outcome).unwrap_or(Outcome::Failed),
                     detail: r.detail,
                     source: r.source,
+                    signature: (!r.signature.is_empty()).then(|| serde_json::from_str(&r.signature).ok()).flatten(),
                 };
                 if q.matches(&e) {
                     out.push(e);
@@ -174,8 +183,12 @@ impl SecretStore for CassandraJobs {
     }
 }
 
-fn tls_config(files: &TlsFiles, alpn: &[&[u8]]) -> Result<Arc<kairox_api::tls::ServerConfig>, String> {
-    kairox_api::tls::server_config(&files.cert_file, &files.key_file, alpn)
+/// The HTTPS config: the certificate files, and the CA client certificates
+/// must chain to when client-certificate login is on (Security page).
+fn http_tls_config(files: &TlsFiles, security: &Security) -> Result<Arc<kairox_api::tls::ServerConfig>, String> {
+    let c = security.cert_auth();
+    let cas = if c.active() { c.ca_ders() } else { vec![] };
+    kairox_api::tls::server_config_with_clients(&files.cert_file, &files.key_file, HTTP_ALPN, &cas)
 }
 
 /// Where the HTTPS certificate comes from.
@@ -265,8 +278,16 @@ async fn main() -> ExitCode {
     }
     let mut args = std::env::args().skip(1);
     let mut config_path: Option<PathBuf> = None;
+    let mut unlock_user: Option<String> = None;
     while let Some(a) = args.next() {
         match a.as_str() {
+            "unlock" => match args.next() {
+                Some(n) => unlock_user = Some(n),
+                None => {
+                    eprintln!("usage: kairox unlock <user name> [--config <path>]");
+                    return ExitCode::from(2);
+                }
+            },
             "--config" | "-c" => config_path = args.next().map(PathBuf::from),
             "--version" | "-V" => {
                 println!("kairox {}", env!("CARGO_PKG_VERSION"));
@@ -274,6 +295,7 @@ async fn main() -> ExitCode {
             }
             "--help" | "-h" => {
                 println!("usage: kairox [--config <path>]  (default {})", config::DEFAULT_CONFIG_PATH);
+                println!("       kairox unlock <user name> [--config <path>]  end an account lockout (also 'admin')");
                 println!("       kairox helper   (the storage helper; runs next to Cassandra, see kairox-helper)");
                 return ExitCode::SUCCESS;
             }
@@ -291,6 +313,9 @@ async fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    if let Some(user) = unlock_user {
+        return unlock_cli(&cfg, &user).await;
+    }
     tracing::info!(config = ?path, role = ?cfg.node.role, access_mode = ?cfg.security.access_mode, "starting kairox");
     if cfg.cluster.enabled {
         if let Err(e) = cfg.cluster.check() {
@@ -303,6 +328,7 @@ async fn main() -> ExitCode {
         }
     }
     kairox_api::tls::install_default_provider();
+    restrict_data_dir(&cfg.node.data_dir);
 
     let mut secrets: Arc<dyn SecretStore> = Arc::new(FileStore::new(cfg.node.data_dir.join("security.json")));
     let mut job_records: Arc<dyn SecretStore> = Arc::new(FileStore::new(cfg.node.data_dir.join("jobs.json")));
@@ -312,6 +338,8 @@ async fn main() -> ExitCode {
     let backend: kairox_api::AppState;
     // The write-ahead log, drained into Cassandra on a clean stop.
     let mut wal_store = None;
+    // The Cassandra store itself, for jobs that work below the WAL.
+    let mut cassandra_store: Option<Arc<CassandraStore>> = None;
     let store: kairox_api::AppState = match cfg.storage.backend {
         Backend::Memory => match MemoryStore::open(&cfg.node.data_dir) {
             Ok(s) => {
@@ -337,6 +365,7 @@ async fn main() -> ExitCode {
             }
             let cassandra = Arc::new(CassandraStore::new(ccfg));
             backend = cassandra.clone();
+            cassandra_store = Some(cassandra.clone());
             secrets = Arc::new(CassandraSecrets(cassandra.clone()));
             job_records = Arc::new(CassandraJobs(cassandra.clone()));
             let ttl = cfg.security.audit_retention_days.saturating_mul(86_400).min(i32::MAX as u64) as i32;
@@ -355,6 +384,7 @@ async fn main() -> ExitCode {
             };
             let mut bcfg = BufferConfig::new(wal);
             bcfg.replay_points_per_sec = cfg.wal.replay_points_per_sec;
+            bcfg.tail_max_points = cfg.wal.tail_max_points.min(usize::MAX as u64) as usize;
             match BufferedStore::open(cassandra, bcfg) {
                 Ok(s) => {
                     let s = Arc::new(s);
@@ -378,6 +408,7 @@ async fn main() -> ExitCode {
     jcfg.points_per_sec = cfg.jobs.points_per_sec;
     jcfg.retention = Duration::from_secs(cfg.jobs.retention_days * 24 * 3600);
     jcfg.run_schedules = cfg.jobs.run_schedules;
+    jcfg.snapshot_upload_max = cfg.jobs.snapshot_upload_max_gb.saturating_mul(1 << 30);
     jcfg.storage = cfg
         .jobs
         .storage
@@ -394,12 +425,16 @@ async fn main() -> ExitCode {
     if let (Backend::Cassandra, Some(c)) = (cfg.storage.backend, cfg.storage.cassandra.clone()) {
         jobs.set_kairosdb(Arc::new(KairosDbOnCassandra(c)));
     }
+    if let Some(c) = &cassandra_store {
+        jobs.set_packer(c.clone());
+        jobs.set_snapshots(c.clone());
+    }
 
     let http_source = cert_source(cfg.http.tls.as_ref(), cfg.http.self_signed_tls, &cfg);
     let http_tls = match http_source.as_ref().map(|s| {
         let (files, _) = s.files()?;
         log_certificate("https", &files);
-        tls_config(&files, HTTP_ALPN)
+        http_tls_config(&files, &security)
     }) {
         None => None,
         Some(Ok(t)) => Some(t),
@@ -444,6 +479,25 @@ async fn main() -> ExitCode {
             }
         };
         kairox_api::cluster::attach(&api, c.clone());
+        // Keep copies of the others' write-ahead logs, and copy this
+        // node's to one of them (ADR 0018).
+        if let Some(w) = &wal_store {
+            let dir = cfg.node.data_dir.join("wal-replicas");
+            if let Err(e) = c.enable_replicas(&dir) {
+                tracing::error!("{e}");
+                return ExitCode::FAILURE;
+            }
+            if cfg.cluster.replicate_wal {
+                let rcfg = kairox_storage::buffered::ReplicationConfig {
+                    ack: cfg.cluster.replication_ack,
+                    ..Default::default()
+                };
+                tracing::info!(ack = ?rcfg.ack, "wal replication on");
+                w.start_replication(c.clone(), rcfg);
+            } else {
+                tracing::warn!("wal replication is off: writes not yet in Cassandra are lost if this server's disk is");
+            }
+        }
         // Only coordinator and all nodes compete for the lease; on the
         // others roll-ups and schedules never run.
         if cfg.node.role.coordinates() {
@@ -453,6 +507,7 @@ async fn main() -> ExitCode {
                 async move { s.try_lease("coordinator", &holder, ttl).await }
             });
         }
+        jobs.set_node(c.id());
         tracing::info!(node_id = c.id(), role = ?cfg.node.role, rpc = c.rpc_addr(), "cluster: joining {}", cfg.cluster.cluster_id);
         cluster = Some(c);
     }
@@ -468,8 +523,15 @@ async fn main() -> ExitCode {
         kairox_api::rollups::spawn_scheduler(rollup_store, leader.clone());
     }
     wire_live_settings(&api, &settings, auto_cert_dir(&cfg));
-    api.set_settings(Arc::new(settings));
+    wire_security_settings(&security, &settings, &cfg.security);
+    let settings = Arc::new(settings);
+    share_security_policy(&settings, &security);
+    api.set_settings(settings);
     kairox_api::stats::spawn_sampler(api.clone(), cfg.node.data_dir.clone());
+    // Alert rules are evaluated on one node: the coordinator lease holder.
+    if coordinates {
+        kairox_api::alerts::spawn(api.clone(), leader.clone());
+    }
     kairox_api::compression::spawn(api.clone());
     if let Some(dir) = &cfg.http.ui_dir {
         tracing::info!(ui_dir = %dir.display(), "serving the web ui");
@@ -494,7 +556,10 @@ async fn main() -> ExitCode {
 
     let rustls = http_tls.map(axum_server::tls_rustls::RustlsConfig::from_config);
     if let (Some(r), Some(src)) = (&rustls, http_source.clone()) {
-        spawn_cert_reload(src, r.clone());
+        spawn_cert_reload(src.clone(), r.clone(), security.clone());
+        spawn_client_ca_watch(src, r.clone(), security.clone());
+    } else if security.cert_auth().active() {
+        tracing::warn!("client-certificate login is on but HTTPS is off: certificates need HTTPS");
     }
     let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
     let mut servers = tokio::task::JoinSet::new();
@@ -612,6 +677,76 @@ async fn main() -> ExitCode {
     if ok { ExitCode::SUCCESS } else { ExitCode::FAILURE }
 }
 
+/// `kairox unlock <name>`: clear an account lockout in the security store
+/// this server uses (Cassandra, or the data directory), and audit it. The
+/// recovery path when every administrator is locked out; other nodes see
+/// it within 30 seconds.
+async fn unlock_cli(cfg: &Config, user: &str) -> ExitCode {
+    let (secrets, audit): (Arc<dyn SecretStore>, Arc<dyn AuditStore>) = match cfg.storage.backend {
+        Backend::Memory => (
+            Arc::new(FileStore::new(cfg.node.data_dir.join("security.json"))),
+            Arc::new(FileAuditStore::new(
+                cfg.node.data_dir.join("audit.jsonl"),
+                cfg.security.audit_file_mb.max(1) << 20,
+            )),
+        ),
+        Backend::Cassandra => {
+            let Some(ccfg) = cfg.storage.cassandra.clone() else {
+                eprintln!("storage.backend = \"cassandra\" needs a [storage.cassandra] section");
+                return ExitCode::FAILURE;
+            };
+            let db = Arc::new(CassandraStore::new(ccfg));
+            let ttl = cfg.security.audit_retention_days.saturating_mul(86_400).min(i32::MAX as u64) as i32;
+            (
+                Arc::new(CassandraSecrets(db.clone())),
+                Arc::new(CassandraAudit { db, ttl_secs: ttl, seq: Default::default() }),
+            )
+        }
+    };
+    let key = format!("lockout/{user}");
+    let was = match secrets.get(&key).await {
+        Ok(v) => v,
+        Err(e) => {
+            eprintln!("cannot read the security store: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let now =
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0);
+    let locked = was
+        .as_deref()
+        .and_then(|v| serde_json::from_str::<kairox_auth::Lockout>(v).ok())
+        .is_some_and(|l| l.locked(now));
+    if let Err(e) = secrets.delete(&key).await {
+        eprintln!("cannot change the security store: {e}");
+        return ExitCode::FAILURE;
+    }
+    let host = std::env::var("HOSTNAME").unwrap_or_default();
+    let ev = AuditEvent {
+        id: String::new(),
+        time: now,
+        actor: "system".into(),
+        action: "account.unlock".into(),
+        target: user.to_string(),
+        outcome: Outcome::Ok,
+        detail: format!(
+            "with the kairox unlock command{}",
+            if host.is_empty() { String::new() } else { format!(" on {host}") }
+        ),
+        source: String::new(),
+        signature: None,
+    };
+    if let Err(e) = audit.append(&ev).await {
+        eprintln!("warning: the unlock could not be recorded in the audit log: {e}");
+    }
+    if locked {
+        println!("'{user}' is unlocked; every server sees it within 30 seconds");
+    } else {
+        println!("'{user}' was not locked; its failed sign-ins are forgotten");
+    }
+    ExitCode::SUCCESS
+}
+
 /// Start this program again in this process, with the same arguments, so a
 /// supervisor (systemd, Docker, a script) sees the same process. Only
 /// returns when that fails; the caller then exits and the supervisor restarts it.
@@ -634,6 +769,9 @@ fn restart_process() {
 fn with_kafka(cfg: &Config, store: kairox_api::AppState, backend: kairox_api::AppState) -> kairox_api::AppState {
     let k = &cfg.kafka;
     tracing::info!(brokers = ?k.brokers, topic = %k.topic, mode = ?k.mode, consumer = k.consumer_index, consumers = k.consumer_count, "kafka tier on");
+    if k.sasl.mechanism == kairox_kafka::SaslMechanism::Plain && !k.tls.enabled {
+        tracing::warn!("kafka: SASL PLAIN without TLS sends the password unencrypted; turn on [kafka.tls]");
+    }
     let kafka = kairox_kafka::Kafka::new(k.clone());
     let mut s = kairox_kafka::KafkaStore::new(store, kafka.clone());
     if k.mode.consumes() {
@@ -659,6 +797,13 @@ fn wire_live_settings(api: &Arc<kairox_api::Api>, settings: &kairox_api::setting
     settings.on_change("http.max_clock_drift_secs", move |v| {
         a.set_max_clock_drift(secs(v)?);
         Ok(())
+    });
+    settings.on_action(config::TEST_KAFKA, |tree| async move {
+        let section = kairox_core::settings::get_path(&tree, "kafka").cloned().unwrap_or_default();
+        match serde_json::from_value::<kairox_kafka::KafkaConfig>(section) {
+            Ok(cfg) => serde_json::to_value(kairox_kafka::test_connection(&cfg).await).unwrap_or_default(),
+            Err(e) => serde_json::json!({"ok": false, "message": format!("The Kafka settings are not valid: {e}")}),
+        }
     });
     settings.on_action(config::TEST_JOB_STORAGE, |tree| async move {
         let location = kairox_core::settings::get_path(&tree, "jobs.storage").and_then(|v| v.as_str()).unwrap_or("");
@@ -690,6 +835,164 @@ fn wire_live_settings(api: &Arc<kairox_api::Api>, settings: &kairox_api::setting
         a.set_max_concurrent_queries(n);
         Ok(())
     });
+}
+
+/// Password policy, sign-in limits and electronic signatures: applied now
+/// and whenever they change on the Settings page.
+/// The data folder holds the security records, the write-ahead log and job
+/// files: create it with no access for others (mode 0750), and take that
+/// access away from a folder an older installer created 0755 (IQ check
+/// iq:data-dir).
+fn restrict_data_dir(dir: &std::path::Path) {
+    if let Err(e) = std::fs::create_dir_all(dir) {
+        tracing::warn!(data_dir = %dir.display(), "cannot create the data folder: {e}");
+        return;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let Ok(meta) = std::fs::metadata(dir) else { return };
+        let mode = meta.permissions().mode() & 0o7777;
+        if mode & 0o007 != 0 {
+            match std::fs::set_permissions(dir, std::fs::Permissions::from_mode(mode & !0o007)) {
+                Ok(()) => tracing::info!(
+                    data_dir = %dir.display(),
+                    "data folder access for others removed (mode {:o} -> {:o})",
+                    mode,
+                    mode & !0o007
+                ),
+                Err(e) => tracing::warn!(
+                    data_dir = %dir.display(),
+                    "the data folder is open to others (mode {mode:o}) and cannot be changed: {e}"
+                ),
+            }
+        }
+    }
+}
+
+/// Keep the security policy settings cluster-wide in the shared security
+/// store: apply what is saved there now, copy this server's own values
+/// there on the first start after an upgrade, and apply changes made on
+/// other servers within seconds of the store being read again.
+fn share_security_policy(settings: &Arc<kairox_api::settings::SettingsService>, security: &Arc<Security>) {
+    settings.set_shared(config::CLUSTER_WIDE_SETTINGS.iter().map(|k| k.to_string()), security.clone());
+    let (settings, security) = (settings.clone(), security.clone());
+    tokio::spawn(async move {
+        let mut migrated = false;
+        loop {
+            security.reload_if_stale().await;
+            if !migrated {
+                match settings.migrate_to_shared().await {
+                    Ok(_) => migrated = true,
+                    Err(e) => tracing::debug!("security policy not yet shared: {e}"),
+                }
+            }
+            settings.refresh_shared();
+            tokio::time::sleep(Duration::from_secs(5)).await;
+        }
+    });
+}
+
+fn wire_security_settings(
+    security: &Arc<kairox_auth::Security>,
+    settings: &kairox_api::settings::SettingsService,
+    cfg: &config::SecurityConfig,
+) {
+    use kairox_auth::SignedAction;
+    security.set_min_password_len(cfg.password_min_length);
+    let limits = |max_h: u64, idle_m: u64| (Duration::from_secs(max_h * 3600), Duration::from_secs(idle_m * 60));
+    let (max, idle) = limits(cfg.session_max_hours, cfg.session_idle_minutes);
+    security.set_session_limits(max, idle);
+    security.set_login_banner(&cfg.login_banner, cfg.login_banner_accept);
+    security.set_lockout_policy(
+        cfg.lockout_failures,
+        Duration::from_secs(cfg.lockout_window_minutes.max(1) * 60),
+        Duration::from_secs(cfg.lockout_minutes.max(1) * 60),
+    );
+    security.set_key_max_days(cfg.api_key_max_days);
+    security.set_audit_required(cfg.audit_required);
+    security.set_trusted_origins(cfg.trusted_origins.clone());
+    let sig = cfg.signatures;
+    for (a, on) in [
+        (SignedAction::Corrections, sig.corrections),
+        (SignedAction::Deletes, sig.deletes),
+        (SignedAction::Settings, sig.settings),
+        (SignedAction::Accounts, sig.accounts),
+        (SignedAction::Restores, sig.restores),
+    ] {
+        security.signature_policy().set(a, on);
+    }
+    let num = |v: &serde_json::Value, default: u64| {
+        if v.is_null() { Ok(default) } else { v.as_u64().ok_or_else(|| "not a number".to_string()) }
+    };
+    let s = security.clone();
+    settings.on_change("security.password_min_length", move |v| {
+        s.set_min_password_len(num(v, 12)? as usize);
+        Ok(())
+    });
+    let s = security.clone();
+    settings.on_change("security.session_max_hours", move |v| {
+        let (_, idle) = s.session_limits();
+        s.set_session_limits(Duration::from_secs(num(v, 12)? * 3600), idle);
+        Ok(())
+    });
+    let s = security.clone();
+    settings.on_change("security.session_idle_minutes", move |v| {
+        let (max, _) = s.session_limits();
+        s.set_session_limits(max, Duration::from_secs(num(v, 0)? * 60));
+        Ok(())
+    });
+    let s = security.clone();
+    settings.on_change("security.login_banner", move |v| {
+        let (_, accept) = s.login_banner_setting();
+        s.set_login_banner(v.as_str().unwrap_or(""), accept);
+        Ok(())
+    });
+    let s = security.clone();
+    settings.on_change("security.login_banner_accept", move |v| {
+        let (text, _) = s.login_banner_setting();
+        s.set_login_banner(&text, v.as_bool().unwrap_or(false));
+        Ok(())
+    });
+    for key in ["security.lockout_failures", "security.lockout_window_minutes", "security.lockout_minutes"] {
+        let s = security.clone();
+        settings.on_change(key, move |v| {
+            let (mut n, mut window, mut lock) = s.lockout_policy();
+            match key {
+                "security.lockout_failures" => n = num(v, 5)?,
+                "security.lockout_window_minutes" => window = Duration::from_secs(num(v, 15)?.max(1) * 60),
+                _ => lock = Duration::from_secs(num(v, 15)?.max(1) * 60),
+            }
+            s.set_lockout_policy(n, window, lock);
+            Ok(())
+        });
+    }
+    let s = security.clone();
+    settings.on_change("security.api_key_max_days", move |v| {
+        s.set_key_max_days(num(v, 0)?);
+        Ok(())
+    });
+    let s = security.clone();
+    settings.on_change("security.audit_required", move |v| {
+        let on = v.as_bool().unwrap_or(false);
+        s.set_audit_required(on);
+        tracing::info!(required = on, "audit-safe changes");
+        Ok(())
+    });
+    let s = security.clone();
+    settings.on_change("security.trusted_origins", move |v| {
+        let list = v.as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect());
+        s.set_trusted_origins(list.unwrap_or_default());
+        Ok(())
+    });
+    for a in SignedAction::ALL {
+        let s = security.clone();
+        settings.on_change(&format!("security.signatures.{}", a.as_str()), move |v| {
+            s.signature_policy().set(a, v.as_bool().unwrap_or(false));
+            tracing::info!(action = a.as_str(), required = v.as_bool().unwrap_or(false), "electronic signatures");
+            Ok(())
+        });
+    }
 }
 
 /// Serve one listener until shutdown, over HTTPS when `rustls` is set.
@@ -733,6 +1036,37 @@ async fn serve_https(
         .map_err(|e| e.to_string())
 }
 
+/// Apply a changed client-certificate CA or mode (made on the Security page
+/// of any node) to the HTTPS listener within seconds.
+fn spawn_client_ca_watch(source: CertSource, rustls: axum_server::tls_rustls::RustlsConfig, security: Arc<Security>) {
+    tokio::spawn(async move {
+        let key = |s: &Security| {
+            let c = s.cert_auth();
+            (c.active(), c.ca_pem)
+        };
+        let mut last = key(&security);
+        loop {
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            security.reload_if_stale().await;
+            let now = key(&security);
+            if now == last {
+                continue;
+            }
+            match source.files().and_then(|(files, _)| http_tls_config(&files, &security)) {
+                Ok(c) => {
+                    rustls.reload_from_config(c);
+                    tracing::info!(client_certificates = now.0, "https: client certificate settings applied");
+                    last = now;
+                }
+                Err(e) => {
+                    tracing::error!("https: client certificate settings not applied, keeping the old ones: {e}");
+                    last = now;
+                }
+            }
+        }
+    });
+}
+
 /// What the Show certificate button reports, for the settings as edited.
 fn show_certificate(tree: &serde_json::Value, cert_dir: &std::path::Path) -> serde_json::Value {
     use kairox_api::tls::self_signed;
@@ -770,9 +1104,9 @@ fn show_certificate(tree: &serde_json::Value, cert_dir: &std::path::Path) -> ser
 
 /// Reload the HTTPS certificate on SIGHUP (after renewal). The automatic
 /// certificate is also checked daily and renewed before it expires.
-fn spawn_cert_reload(source: CertSource, rustls: axum_server::tls_rustls::RustlsConfig) {
+fn spawn_cert_reload(source: CertSource, rustls: axum_server::tls_rustls::RustlsConfig, security: Arc<Security>) {
     let reload = move |rustls: &axum_server::tls_rustls::RustlsConfig, always: bool| match source.files() {
-        Ok((files, created)) if always || created => match tls_config(&files, HTTP_ALPN) {
+        Ok((files, created)) if always || created => match http_tls_config(&files, &security) {
             Ok(c) => {
                 rustls.reload_from_config(c);
                 tracing::info!("https certificate reloaded");
@@ -855,5 +1189,29 @@ async fn run_helper() -> ExitCode {
             tracing::error!("storage helper: {e}");
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// Field report: the release bundle made the data folder 0755 and
+    /// IQ requires no access for others. KairoX closes it on start.
+    #[cfg(unix)]
+    #[test]
+    fn data_dir_is_closed_to_others() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let mode = |p: &std::path::Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        let old = tmp.path().join("old");
+        std::fs::create_dir(&old).unwrap();
+        std::fs::set_permissions(&old, std::fs::Permissions::from_mode(0o755)).unwrap();
+        super::restrict_data_dir(&old);
+        assert_eq!(mode(&old), 0o750, "an existing 0755 folder is fixed");
+        let new = tmp.path().join("new/data");
+        super::restrict_data_dir(&new);
+        assert_eq!(mode(&new) & 0o007, 0, "a new folder is closed to others");
+        std::fs::set_permissions(&old, std::fs::Permissions::from_mode(0o700)).unwrap();
+        super::restrict_data_dir(&old);
+        assert_eq!(mode(&old), 0o700, "a stricter mode is kept");
     }
 }

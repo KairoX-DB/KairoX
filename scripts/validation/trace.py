@@ -1,0 +1,147 @@
+#!/usr/bin/env python3
+"""Requirement traceability matrix from test names.
+
+    python3 scripts/validation/trace.py                       # matrix from the source tree
+    python3 scripts/validation/trace.py --results out.txt ... # with results of `cargo test`
+    python3 scripts/validation/trace.py --check               # exit 1 if a named test is missing
+
+Reads docs/validation/requirements.md (rows `| KX-... | text | risk | tests |`,
+test names in backticks), finds each Rust test function (#[test],
+#[tokio::test], proptest) under crates/ and tests/, and, when given the
+output of `cargo test` (libtest lines `test <path> ... ok`), its result.
+`iq:<step>` and `oq:<step>` name steps of scripts/validation/iq.sh and
+oq.py; their results are read from those scripts' output (`PASS <step>`).
+Writes Markdown to stdout. Standard library only.
+"""
+
+import argparse
+import re
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+REQS = ROOT / "docs/validation/requirements.md"
+ROW = re.compile(r"^\|\s*(KX-[A-Z]+-\d+)\s*\|(.*)\|\s*([HML])\s*\|(.*)\|\s*$")
+TEST_ATTR = re.compile(r"#\[(?:tokio::)?test\b")
+FN = re.compile(r"\bfn\s+([A-Za-z0-9_]+)\s*[(<]")
+RESULT = re.compile(r"^test (\S+) \.\.\. (ok|FAILED|ignored)")
+STEP = re.compile(r"^(PASS|FAIL|SKIP) ((?:iq|oq):[a-z0-9-]+)")
+
+
+def requirements():
+    out = []
+    for line in REQS.read_text().splitlines():
+        m = ROW.match(line)
+        if m:
+            rid, text, risk, tests = m.groups()
+            out.append((rid, text.strip(), risk, re.findall(r"`([^`]+)`", tests)))
+    return out
+
+
+def find_tests():
+    """Test function name -> list of 'path:line'."""
+    found = {}
+    for base in ("crates", "tests"):
+        for f in sorted((ROOT / base).rglob("*.rs")):
+            if "target" in f.parts:
+                continue
+            lines = f.read_text(errors="replace").splitlines()
+            for i, line in enumerate(lines):
+                if not TEST_ATTR.search(line):
+                    continue
+                for j in range(i, min(i + 6, len(lines))):
+                    m = FN.search(lines[j])
+                    if m:
+                        found.setdefault(m.group(1), []).append(f"{f.relative_to(ROOT)}:{j + 1}")
+                        break
+    return found
+
+
+def read_results(files):
+    """Test function name -> set of results; step -> result."""
+    res = {}
+    for name in files:
+        for line in Path(name).read_text(errors="replace").splitlines():
+            m = RESULT.match(line.strip())
+            if m:
+                res.setdefault(m.group(1).split("::")[-1], set()).add(m.group(2))
+                continue
+            m = STEP.match(line.strip())
+            if m:
+                res.setdefault(m.group(2), set()).add({"PASS": "ok", "FAIL": "FAILED", "SKIP": "ignored"}[m.group(1)])
+    return res
+
+
+def verdict(results):
+    if not results:
+        return "not run"
+    if "FAILED" in results:
+        return "**FAILED**"
+    if results == {"ignored"}:
+        return "ignored"
+    return "pass"
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--results", nargs="*", default=[], help="saved output of cargo test / iq.sh / oq.py")
+    ap.add_argument("--check", action="store_true", help="exit 1 when a named test does not exist")
+    ap.add_argument("--title", default="Traceability matrix")
+    a = ap.parse_args()
+
+    reqs = requirements()
+    tests = find_tests()
+    results = read_results(a.results)
+    missing = []
+    rows = []
+    req_ok = 0
+    for rid, text, risk, names in reqs:
+        cells, states = [], []
+        for n in names:
+            if n.startswith(("iq:", "oq:")):
+                st = verdict(results.get(n, set()))
+                cells.append(f"`{n}` (script step)" + (f": {st}" if a.results else ""))
+                states.append(st)
+                continue
+            where = tests.get(n)
+            if not where:
+                missing.append((rid, n))
+                cells.append(f"`{n}` **(no such test)**")
+                states.append("missing")
+                continue
+            st = verdict(results.get(n, set()))
+            cells.append(f"`{n}` ({', '.join(where)})" + (f": {st}" if a.results else ""))
+            states.append(st)
+        if not names:
+            states.append("missing")
+        if a.results:
+            status = "pass" if states and all(s == "pass" for s in states) else (
+                "**FAILED**" if "**FAILED**" in states else "incomplete")
+        else:
+            status = "traced" if "missing" not in states else "**untraced**"
+        req_ok += status in ("pass", "traced")
+        rows.append(f"| {rid} | {text} | {risk} | {'<br>'.join(cells)} | {status} |")
+
+    traced = {n for _, _, _, names in reqs for n in names}
+    untraced = sorted(set(tests) - traced)
+    print(f"# {a.title}\n")
+    print("Generated by `scripts/validation/trace.py` from `docs/validation/requirements.md`"
+          + (f" and test results ({', '.join(Path(r).name for r in a.results)})." if a.results else
+             " and the test functions in the source tree (no results: see docs/validation/README.md)."))
+    print("Do not edit by hand.\n")
+    print(f"- Requirements: {len(reqs)}, {'passed' if a.results else 'traced to tests'}: {req_ok}")
+    print(f"- Test functions in the tree: {sum(len(v) for v in tests.values())}; "
+          f"named by a requirement: {len(traced & set(tests))}; not named: {len(untraced)}")
+    if missing:
+        print(f"- **Named tests that do not exist: {len(missing)}** "
+              + ", ".join(f"{r} `{n}`" for r, n in missing))
+    print("\n| ID | Requirement | Risk | Verified by | Status |\n|---|---|---|---|---|")
+    print("\n".join(rows))
+    if a.check and missing:
+        sys.exit(1)
+    if a.results and any("FAILED" in r for r in rows):
+        sys.exit(2)
+
+
+if __name__ == "__main__":
+    main()

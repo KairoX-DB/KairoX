@@ -159,6 +159,273 @@
         ]
       }
     },
+    "/api/v1/alerts": {
+      "get": {
+        "tags": [
+          "alerts"
+        ],
+        "summary": "Alerts. `state=active` (default) lists unresolved alerts, `history` resolved ones (newest first, at most\n`limit`), `all` both. `since` keeps alerts that changed at or after that time (ms since the epoch).",
+        "operationId": "list_alerts",
+        "parameters": [
+          {
+            "name": "state",
+            "in": "query",
+            "description": "active (default), history or all",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Most resolved alerts to return (default 200, at most 1000)",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "since",
+            "in": "query",
+            "description": "Only alerts changed at or after this time, ms since the epoch",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AlertList"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "basic": []
+          }
+        ]
+      }
+    },
+    "/api/v1/alerts/rules": {
+      "get": {
+        "tags": [
+          "alerts"
+        ],
+        "summary": "The alert rules (the built-in ones until an administrator changes them).",
+        "operationId": "get_alert_rules",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AlertRules"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "basic": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "alerts"
+        ],
+        "summary": "Replace every alert rule (administrators).",
+        "operationId": "put_alert_rules",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RulesChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AlertRules"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "basic": []
+          }
+        ]
+      }
+    },
+    "/api/v1/alerts/rules/reset": {
+      "post": {
+        "tags": [
+          "alerts"
+        ],
+        "summary": "Go back to the built-in alert rules (administrators).",
+        "operationId": "reset_alert_rules",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AlertRules"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "basic": []
+          }
+        ]
+      }
+    },
+    "/api/v1/alerts/{id}/acknowledge": {
+      "post": {
+        "tags": [
+          "alerts"
+        ],
+        "summary": "Acknowledge an unresolved alert with a note (audited as `alert.acknowledge`).",
+        "operationId": "acknowledge_alert",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Alert id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Acknowledge"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Alert"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Already acknowledged or resolved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "basic": []
+          }
+        ]
+      }
+    },
     "/api/v1/annotations": {
       "post": {
         "tags": [
@@ -412,6 +679,68 @@
         "responses": {
           "204": {
             "description": "Revoked"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "basic": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "security"
+        ],
+        "summary": "Rename an API key or change its expiry.",
+        "operationId": "update_key",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Key id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/KeyUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UpdatedKey"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
           },
           "404": {
             "content": {
@@ -1070,6 +1399,198 @@
             }
           }
         }
+      }
+    },
+    "/api/v1/certauth": {
+      "get": {
+        "tags": [
+          "security"
+        ],
+        "summary": "Client-certificate login: mode, trusted CA, mappings.",
+        "operationId": "get_certauth",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CertAuthView"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "basic": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "security"
+        ],
+        "summary": "Change the mode and/or upload the CA (PEM) client certificates must chain\nto. The HTTPS listener of every node applies it within seconds.",
+        "operationId": "update_certauth",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CertAuthUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CertAuthView"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "basic": []
+          }
+        ]
+      }
+    },
+    "/api/v1/certauth/inspect": {
+      "post": {
+        "tags": [
+          "security"
+        ],
+        "summary": "What a certificate (PEM) says, whether the uploaded CA trusts it and whom\nit signs in as.",
+        "operationId": "inspect_certificate",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CertInspect"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CertInspectResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "basic": []
+          }
+        ]
+      }
+    },
+    "/api/v1/certauth/mappings": {
+      "post": {
+        "tags": [
+          "security"
+        ],
+        "summary": "Map certificates (by subject, alternative name or fingerprint) to a user\nor an API key.",
+        "operationId": "create_cert_mapping",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewCertMapping"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CertMapping"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "basic": []
+          }
+        ]
+      }
+    },
+    "/api/v1/certauth/mappings/{id}": {
+      "delete": {
+        "tags": [
+          "security"
+        ],
+        "operationId": "delete_cert_mapping",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "basic": []
+          }
+        ]
       }
     },
     "/api/v1/cluster": {
@@ -1795,6 +2316,16 @@
               }
             }
           },
+          "429": {
+            "description": "Over the caller's ingest rate limit; retry after Retry-After seconds",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          },
           "503": {
             "description": "WAL full or storage down: retry",
             "content": {
@@ -2011,8 +2542,38 @@
               }
             }
           },
+          "413": {
+            "description": "Reads more points than the caller's limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "The caller already runs as many queries as its limit allows",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          },
           "503": {
             "description": "Every query slot is busy, or storage is down: retry",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Ran longer than the caller's query time limit",
             "content": {
               "application/json": {
                 "schema": {
@@ -2545,6 +3106,98 @@
         ]
       }
     },
+    "/api/v1/jobs/snapshots/upload": {
+      "post": {
+        "tags": [
+          "jobs"
+        ],
+        "summary": "Upload a database snapshot file (`.kxsnap`, e.g. from another\ninstallation; admin). Its header is checked at once (400 if it is not a\nKairoX snapshot); a `db_snapshot` job then reads it completely and,\nonce it passes, lists it for restore. Larger than\n`jobs.snapshot_upload_max_gb`: 413.",
+        "operationId": "upload_snapshot",
+        "parameters": [
+          {
+            "name": "file_name",
+            "in": "query",
+            "description": "Shown on the snapshot",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "keep_days",
+            "in": "query",
+            "description": "Days to keep it; default 30, 0 until deleted",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                }
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Job"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "basic": []
+          }
+        ]
+      }
+    },
     "/api/v1/jobs/storage/test": {
       "get": {
         "tags": [
@@ -2769,6 +3422,168 @@
           {
             "bearer": []
           },
+          {
+            "basic": []
+          }
+        ]
+      }
+    },
+    "/api/v1/limits": {
+      "get": {
+        "tags": [
+          "security"
+        ],
+        "summary": "Per-user, per-group and per-API-key limits. A user's limit is its own\nvalue, else the most generous of its groups' values; the built-in admin\nis never limited.",
+        "operationId": "list_limits",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LimitList"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "basic": []
+          }
+        ]
+      }
+    },
+    "/api/v1/limits/{kind}/{name}": {
+      "put": {
+        "tags": [
+          "security"
+        ],
+        "summary": "Set the limits of a user, group (`kind` `group`) or API key (`api_key`,\nby id). All values null removes them (204).",
+        "operationId": "set_limits",
+        "parameters": [
+          {
+            "name": "kind",
+            "in": "path",
+            "description": "user, group or api_key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LimitValues"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LimitRecord"
+                }
+              }
+            }
+          },
+          "204": {},
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "basic": []
+          }
+        ]
+      }
+    },
+    "/api/v1/lockouts": {
+      "get": {
+        "tags": [
+          "security"
+        ],
+        "summary": "Accounts locked now after failed sign-ins or signatures (admin only).",
+        "operationId": "list_lockouts",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LockoutList"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "basic": []
+          }
+        ]
+      }
+    },
+    "/api/v1/lockouts/{name}": {
+      "delete": {
+        "tags": [
+          "security"
+        ],
+        "summary": "Unlock an account (also `admin`).",
+        "operationId": "unlock_account",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "description": "Account name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Unlocked"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          }
+        },
+        "security": [
           {
             "basic": []
           }
@@ -4281,6 +5096,19 @@
           },
           "metric": {
             "type": "string"
+          },
+          "tags": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "The tags of one series (`{\"site\": \"plant1\"}`), to check that series;\nleft out: what the subject may do with the metric at all.",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
           }
         }
       },
@@ -4293,10 +5121,48 @@
         ],
         "properties": {
           "read": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Without `tags`: some or all series may be read."
           },
           "write": {
             "type": "boolean"
+          },
+          "read_tags": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "propertyNames": {
+                "type": "string"
+              }
+            },
+            "description": "Reading is limited to the series meeting one of these tag conditions;\n`null` when every series (or none) may be read."
+          },
+          "write_tags": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "propertyNames": {
+                "type": "string"
+              }
+            }
           },
           "reason": {
             "type": "string",
@@ -4311,6 +5177,18 @@
           "mixed",
           "authenticated"
         ]
+      },
+      "Acknowledge": {
+        "type": "object",
+        "required": [
+          "note"
+        ],
+        "properties": {
+          "note": {
+            "type": "string",
+            "description": "What is being done about it (required, up to 1,000 characters)."
+          }
+        }
       },
       "AclRule": {
         "type": "object",
@@ -4335,6 +5213,19 @@
           },
           "permission": {
             "$ref": "#/components/schemas/Permission"
+          },
+          "tags": {
+            "type": "object",
+            "description": "Only series with these tag values: for every tag listed, a series\nmust carry one of its values (`{\"site\": [\"plant1\"]}`). Empty or left\nout: every series of the matching metrics.",
+            "additionalProperties": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "propertyNames": {
+              "type": "string"
+            }
           },
           "created": {
             "type": "integer",
@@ -4576,6 +5467,237 @@
           }
         }
       },
+      "Alert": {
+        "type": "object",
+        "description": "One alert: a rule whose condition held on one node.",
+        "required": [
+          "id",
+          "rule_id",
+          "rule_name",
+          "reading",
+          "severity",
+          "node",
+          "threshold",
+          "value",
+          "last_value",
+          "state",
+          "started",
+          "updated",
+          "message"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Start time (15 digits) and a random part: sorts oldest first."
+          },
+          "rule_id": {
+            "type": "string"
+          },
+          "rule_name": {
+            "type": "string"
+          },
+          "reading": {
+            "$ref": "#/components/schemas/Reading"
+          },
+          "severity": {
+            "$ref": "#/components/schemas/Severity"
+          },
+          "node": {
+            "type": "string",
+            "description": "The server it is about (`local` on a single server)."
+          },
+          "threshold": {
+            "type": "number",
+            "format": "double"
+          },
+          "value": {
+            "type": "number",
+            "format": "double",
+            "description": "The reading when the alert fired."
+          },
+          "last_value": {
+            "type": "number",
+            "format": "double",
+            "description": "The newest reading (saved at most once a minute)."
+          },
+          "state": {
+            "$ref": "#/components/schemas/AlertState"
+          },
+          "started": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When it fired, ms since the epoch."
+          },
+          "updated": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Last change, ms since the epoch (for `?since=`)."
+          },
+          "resolved": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "acknowledged_by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "acknowledged_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "ack_note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "message": {
+            "type": "string",
+            "description": "Plain-English summary, e.g. \"Disk on kairox-1 is 93% full (limit 85%)\"."
+          },
+          "events": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AlertEvent"
+            },
+            "description": "Every state change, oldest first."
+          }
+        }
+      },
+      "AlertEvent": {
+        "type": "object",
+        "description": "One change of an alert's state.",
+        "required": [
+          "time",
+          "state"
+        ],
+        "properties": {
+          "time": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Milliseconds since the epoch."
+          },
+          "state": {
+            "$ref": "#/components/schemas/AlertState"
+          },
+          "by": {
+            "type": "string",
+            "description": "Who acknowledged (`user:<name>`, `admin`); empty for the server."
+          },
+          "note": {
+            "type": "string"
+          }
+        }
+      },
+      "AlertList": {
+        "type": "object",
+        "description": "Alerts, newest first, with the counts of unresolved ones.",
+        "required": [
+          "alerts",
+          "firing",
+          "acknowledged",
+          "warnings"
+        ],
+        "properties": {
+          "alerts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Alert"
+            }
+          },
+          "firing": {
+            "type": "integer",
+            "description": "Unresolved and not acknowledged.",
+            "minimum": 0
+          },
+          "acknowledged": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Parts that could not be read (the database is down)."
+          }
+        }
+      },
+      "AlertRule": {
+        "type": "object",
+        "description": "A threshold rule.",
+        "required": [
+          "id",
+          "name",
+          "reading",
+          "severity"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Letters, digits, `-` and `_`; unique."
+          },
+          "name": {
+            "type": "string"
+          },
+          "reading": {
+            "$ref": "#/components/schemas/Reading"
+          },
+          "threshold": {
+            "type": "number",
+            "format": "double",
+            "description": "Fires when the reading is above this (ignored for `storage_down` and `node_down`)."
+          },
+          "for_secs": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How long the condition must hold before the alert fires.",
+            "minimum": 0
+          },
+          "severity": {
+            "$ref": "#/components/schemas/Severity"
+          },
+          "enabled": {
+            "type": "boolean"
+          }
+        }
+      },
+      "AlertRules": {
+        "type": "object",
+        "description": "The alert rules in force.",
+        "required": [
+          "rules",
+          "builtin"
+        ],
+        "properties": {
+          "rules": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AlertRule"
+            }
+          },
+          "builtin": {
+            "type": "boolean",
+            "description": "True while the built-in rules are used."
+          }
+        }
+      },
+      "AlertState": {
+        "type": "string",
+        "enum": [
+          "firing",
+          "acknowledged",
+          "resolved"
+        ]
+      },
       "Annotation": {
         "type": "object",
         "required": [
@@ -4742,6 +5864,14 @@
             "type": "integer",
             "format": "int64",
             "description": "Milliseconds since the epoch."
+          },
+          "expires": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When the key stops working (milliseconds since the epoch); absent: never."
           }
         }
       },
@@ -5093,6 +6223,13 @@
           "source"
         ],
         "properties": {
+          "id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Set when the event was first written as `pending` (audit-safe changes)."
+          },
           "time": {
             "type": "integer",
             "format": "int64",
@@ -5118,6 +6255,17 @@
           "source": {
             "type": "string",
             "description": "Client IP address."
+          },
+          "signature": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Signature",
+                "description": "The electronic signature the action was signed with (ADR 0021)."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -5140,7 +6288,8 @@
         "enum": [
           "ok",
           "denied",
-          "failed"
+          "failed",
+          "pending"
         ]
       },
       "AuthStatus": {
@@ -5149,7 +6298,10 @@
           "access_mode",
           "setup_required",
           "ready",
-          "principal"
+          "principal",
+          "policy",
+          "login_banner",
+          "login_banner_must_accept"
         ],
         "properties": {
           "access_mode": {
@@ -5165,6 +6317,17 @@
           },
           "principal": {
             "$ref": "#/components/schemas/Principal"
+          },
+          "policy": {
+            "$ref": "#/components/schemas/SecurityPolicy"
+          },
+          "login_banner": {
+            "type": "string",
+            "description": "System use notification to show before sign-in (`security.login_banner`); empty: none."
+          },
+          "login_banner_must_accept": {
+            "type": "boolean",
+            "description": "The person must accept the notice (`accept_banner` on login)."
           }
         }
       },
@@ -5273,6 +6436,238 @@
             "description": "A storage helper runs next to its Cassandra, so that Cassandra can join the storage cluster."
           }
         }
+      },
+      "CertAuthUpdate": {
+        "type": "object",
+        "description": "Fields left out stay as they are; `ca_pem: \"\"` removes the CA.",
+        "properties": {
+          "mode": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CertMode"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "ca_pem": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "PEM text of one or more CA certificates."
+          }
+        }
+      },
+      "CertAuthView": {
+        "type": "object",
+        "required": [
+          "mode",
+          "active",
+          "https",
+          "ca",
+          "updated",
+          "mappings"
+        ],
+        "properties": {
+          "mode": {
+            "$ref": "#/components/schemas/CertMode"
+          },
+          "active": {
+            "type": "boolean",
+            "description": "A mode other than off and a CA: the HTTPS listener asks for certificates."
+          },
+          "https": {
+            "type": "boolean",
+            "description": "This listener serves HTTPS (certificates need it)."
+          },
+          "ca": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CertInfo"
+            },
+            "description": "The uploaded CA certificates."
+          },
+          "updated": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "mappings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CertMapping"
+            }
+          }
+        }
+      },
+      "CertField": {
+        "type": "string",
+        "description": "`subject`: the full distinguished name (`CN=line1, O=Plant`) or, without\n`=`, the common name. `san`: a DNS name, e-mail, URI or IP address.\n`fingerprint`: SHA-256 of the certificate in hex.",
+        "enum": [
+          "subject",
+          "san",
+          "fingerprint"
+        ]
+      },
+      "CertInfo": {
+        "type": "object",
+        "required": [
+          "subject",
+          "common_name",
+          "sans",
+          "issuer",
+          "fingerprint",
+          "not_after",
+          "is_ca"
+        ],
+        "properties": {
+          "subject": {
+            "type": "string"
+          },
+          "common_name": {
+            "type": "string"
+          },
+          "sans": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "issuer": {
+            "type": "string"
+          },
+          "fingerprint": {
+            "type": "string",
+            "description": "Hex SHA-256 of the certificate."
+          },
+          "not_after": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Milliseconds since the epoch."
+          },
+          "is_ca": {
+            "type": "boolean"
+          }
+        }
+      },
+      "CertInspect": {
+        "type": "object",
+        "required": [
+          "pem"
+        ],
+        "properties": {
+          "pem": {
+            "type": "string",
+            "description": "PEM text of a client certificate (and optionally its chain)."
+          }
+        }
+      },
+      "CertInspectResult": {
+        "type": "object",
+        "required": [
+          "certificate",
+          "trusted"
+        ],
+        "properties": {
+          "certificate": {
+            "$ref": "#/components/schemas/CertInfo"
+          },
+          "trusted": {
+            "type": "boolean",
+            "description": "The uploaded CA vouches for it now."
+          },
+          "trust_error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "mapping": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CertMapping"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "signs_in_as": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`user:<name>` or `api_key:<id>`, or null."
+          }
+        }
+      },
+      "CertMapping": {
+        "type": "object",
+        "required": [
+          "id",
+          "field",
+          "value",
+          "target",
+          "created"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "field": {
+            "$ref": "#/components/schemas/CertField"
+          },
+          "value": {
+            "type": "string"
+          },
+          "target": {
+            "$ref": "#/components/schemas/CertTarget"
+          },
+          "target_label": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`user:<name>` or `api_key:<id>`."
+          },
+          "created": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "CertMode": {
+        "type": "string",
+        "description": "`off`: no certificates asked for. `optional`: a mapped certificate signs\nthe client in; passwords and API keys keep working. `required`: every API\nrequest needs a trusted certificate (except from the server itself).",
+        "enum": [
+          "off",
+          "optional",
+          "required"
+        ]
+      },
+      "CertTarget": {
+        "type": "object",
+        "description": "Who a certificate signs in as: `{\"kind\": \"user\", \"name\": \"op\"}` or\n`{\"kind\": \"api_key\", \"name\": \"<key id>\"}`.",
+        "required": [
+          "kind",
+          "name"
+        ],
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/CertTargetKind"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "CertTargetKind": {
+        "type": "string",
+        "enum": [
+          "user",
+          "api_key"
+        ]
       },
       "CheckKind": {
         "type": "string",
@@ -6167,6 +7562,13 @@
               "null"
             ]
           },
+          "node": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The cluster node that ran the job. Without job storage (`location`\nnull) its files are on that node's disk only."
+          },
           "summary": {
             "type": "object",
             "description": "Export: metrics, points, missing names. Import: points, metrics,\nrejected, errors. Backup: records, config_included."
@@ -6331,6 +7733,39 @@
           },
           "permission": {
             "$ref": "#/components/schemas/Permission"
+          },
+          "tags": {
+            "type": "object",
+            "description": "Only series with these tag values: for every tag listed, a series\nmust carry one of its values (`{\"site\": [\"plant1\"]}`). Empty or left\nout: every series of the matching metrics.",
+            "additionalProperties": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "KeyUpdate": {
+        "type": "object",
+        "description": "Change a key: members left out stay as they are.",
+        "properties": {
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "expires": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "New expiry (milliseconds since the epoch); `null` removes it (not\nallowed when a longest key life is set)."
           }
         }
       },
@@ -6393,6 +7828,188 @@
           }
         }
       },
+      "LimitList": {
+        "type": "object",
+        "required": [
+          "limits"
+        ],
+        "properties": {
+          "limits": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LimitRecord"
+            }
+          }
+        }
+      },
+      "LimitRecord": {
+        "type": "object",
+        "required": [
+          "target",
+          "updated"
+        ],
+        "properties": {
+          "target": {
+            "$ref": "#/components/schemas/LimitTarget"
+          },
+          "max_concurrent_queries": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "max_points_per_query": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "max_query_seconds": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "ingest_points_per_second": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "updated": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Milliseconds since the epoch."
+          }
+        }
+      },
+      "LimitTarget": {
+        "type": "object",
+        "description": "`{\"kind\": \"user\", \"name\": \"op\"}`, `{\"kind\": \"group\", ...}` or\n`{\"kind\": \"api_key\", \"name\": \"<key id>\"}`.",
+        "required": [
+          "kind",
+          "name"
+        ],
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/LimitTargetKind"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "LimitTargetKind": {
+        "type": "string",
+        "enum": [
+          "user",
+          "group",
+          "api_key"
+        ]
+      },
+      "LimitValues": {
+        "type": "object",
+        "description": "Caps on one caller, per node. Null or missing: unlimited.",
+        "properties": {
+          "max_concurrent_queries": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Queries (query, tags query, delete) running at once; one more gets 429.",
+            "minimum": 0
+          },
+          "max_points_per_query": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Points one query may read; past it the query stops with 413.",
+            "minimum": 0
+          },
+          "max_query_seconds": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Seconds one query may run; past it the query stops with 504.",
+            "minimum": 0
+          },
+          "ingest_points_per_second": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Points written per second; past it writes get 429 with Retry-After.",
+            "minimum": 0
+          }
+        }
+      },
+      "Lockout": {
+        "type": "object",
+        "description": "An account locked after failed sign-ins or signatures.",
+        "required": [
+          "user",
+          "failures",
+          "locked_until",
+          "locked_at",
+          "source"
+        ],
+        "properties": {
+          "user": {
+            "type": "string",
+            "description": "The account name (`admin` for the built-in administrator)."
+          },
+          "failures": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "Failed attempts in the current window (milliseconds since the epoch)."
+          },
+          "locked_until": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Locked until then (milliseconds since the epoch)."
+          },
+          "locked_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When the lock began."
+          },
+          "source": {
+            "type": "string",
+            "description": "Client address of the attempt that locked the account."
+          }
+        }
+      },
+      "LockoutList": {
+        "type": "object",
+        "required": [
+          "lockouts"
+        ],
+        "properties": {
+          "lockouts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Lockout"
+            }
+          }
+        }
+      },
       "Login": {
         "type": "object",
         "required": [
@@ -6405,6 +8022,13 @@
           },
           "password": {
             "type": "string"
+          },
+          "accept_banner": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "The person accepted the system use notice; required when\n`login_banner_must_accept` is true."
           }
         }
       },
@@ -6729,6 +8353,25 @@
           "text": "pump P3 replaced"
         }
       },
+      "NewCertMapping": {
+        "type": "object",
+        "required": [
+          "field",
+          "value",
+          "target"
+        ],
+        "properties": {
+          "field": {
+            "$ref": "#/components/schemas/CertField"
+          },
+          "value": {
+            "type": "string"
+          },
+          "target": {
+            "$ref": "#/components/schemas/CertTarget"
+          }
+        }
+      },
       "NewGroup": {
         "type": "object",
         "required": [
@@ -7037,6 +8680,123 @@
                 ]
               }
             }
+          },
+          {
+            "type": "object",
+            "description": "Pack closed hours of stored points into compressed (Gorilla) blocks\n(admin, Cassandra backend). Queries return the same points; the\nsummary reports the bytes before and after. Safe to stop any time.",
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "metrics": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "string"
+                },
+                "description": "Metric names or `*` patterns; default: every metric."
+              },
+              "min_age_hours": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int32",
+                "description": "Only hours that ended at least this many hours ago (1 to 8760, default 24).",
+                "minimum": 0
+              },
+              "dry_run": {
+                "type": [
+                  "boolean",
+                  "null"
+                ],
+                "description": "Count and measure, write nothing."
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "pack_blocks"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Copy every table of the data keyspace into one file (admin,\nCassandra backend), kept with the other job files. Security records\nare saved by `config_backup`.",
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "keep_days": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int32",
+                "description": "Days to keep it; 0 keeps it until deleted. Default 30.",
+                "minimum": 0
+              },
+              "uploaded": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Read only: the file name of an uploaded snapshot\n(`POST /api/v1/jobs/snapshots/upload`)."
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "db_snapshot"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Write a snapshot back (admin). The file is checked completely first.",
+            "required": [
+              "snapshot",
+              "type"
+            ],
+            "properties": {
+              "snapshot": {
+                "type": "string",
+                "description": "Id of the `db_snapshot` job."
+              },
+              "mode": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/RestoreMode",
+                    "description": "`merge` (default): overwrite rows with the same key, keep newer\ndata. `replace`: empty the tables first."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "dry_run": {
+                "type": [
+                  "boolean",
+                  "null"
+                ],
+                "description": "Only check the file."
+              },
+              "confirm": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "`RESTORE`, unless `dry_run`."
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "db_restore"
+                ]
+              }
+            }
           }
         ],
         "description": "A job to start. `export` needs read access; `import_kairosdb` and\n`config_backup` need admin."
@@ -7080,6 +8840,14 @@
               "$ref": "#/components/schemas/KeyRule"
             },
             "description": "Several pattern and permission pairs (`metric1` read, `metric2`\nwrite); replaces `permission` and `metrics`."
+          },
+          "expires": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When the key stops working (milliseconds since the epoch, in the\nfuture). Leave out for a key that never expires; required within\n`security.api_key_max_days` when that is set."
           }
         }
       },
@@ -7099,6 +8867,19 @@
           },
           "permission": {
             "$ref": "#/components/schemas/Permission"
+          },
+          "tags": {
+            "type": "object",
+            "description": "Only series with these tag values: for every tag listed, a series\nmust carry one of its values (`{\"site\": [\"plant1\"]}`). Empty or left\nout: every series of the matching metrics.",
+            "additionalProperties": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "propertyNames": {
+              "type": "string"
+            }
           }
         }
       },
@@ -7142,9 +8923,16 @@
           "name": {
             "type": "string"
           },
+          "full_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The person's full name (for electronic signatures)."
+          },
           "password": {
             "type": "string",
-            "description": "At least 12 characters."
+            "description": "At least `password_min_length` characters (default 12)."
           },
           "admin": {
             "type": [
@@ -7237,6 +9025,35 @@
             "type": "integer",
             "format": "int64",
             "minimum": 0
+          },
+          "wal_peer": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The node holding the copy of this node's write-ahead log (ADR 0018)."
+          },
+          "wal_replication_lag": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Log records not yet copied to `wal_peer`.",
+            "minimum": 0
+          },
+          "wal_copies_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Bytes of other nodes' log copies kept on this node.",
+            "minimum": 0
+          },
+          "cpu": {
+            "type": "number",
+            "format": "double",
+            "description": "Host CPU use, percent (for alerts)."
+          },
+          "memory": {
+            "type": "number",
+            "format": "double",
+            "description": "Host memory use, percent (for alerts)."
           }
         }
       },
@@ -7301,6 +9118,7 @@
               "name",
               "admin",
               "groups",
+              "full_name",
               "kind"
             ],
             "properties": {
@@ -7315,6 +9133,10 @@
                 "items": {
                   "type": "string"
                 }
+              },
+              "full_name": {
+                "type": "string",
+                "description": "Full name, or the user name when none is recorded."
               },
               "kind": {
                 "type": "string",
@@ -7352,6 +9174,14 @@
                 "items": {
                   "$ref": "#/components/schemas/KeyRule"
                 }
+              },
+              "expires": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int64",
+                "description": "When the key stops working (milliseconds since the epoch); null: never."
               },
               "kind": {
                 "type": "string",
@@ -7477,6 +9307,18 @@
           }
         }
       },
+      "Reading": {
+        "type": "string",
+        "description": "What a rule watches.",
+        "enum": [
+          "disk_percent",
+          "memory_percent",
+          "cpu_percent",
+          "wal_backlog",
+          "storage_down",
+          "node_down"
+        ]
+      },
       "RelativeTime": {
         "type": "object",
         "required": [
@@ -7492,6 +9334,13 @@
             "$ref": "#/components/schemas/TimeUnit"
           }
         }
+      },
+      "RestoreMode": {
+        "type": "string",
+        "enum": [
+          "merge",
+          "replace"
+        ]
       },
       "RestoreReport": {
         "type": "object",
@@ -7744,6 +9593,20 @@
           }
         }
       },
+      "RulesChange": {
+        "type": "object",
+        "required": [
+          "rules"
+        ],
+        "properties": {
+          "rules": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AlertRule"
+            }
+          }
+        }
+      },
       "Schedule": {
         "type": "object",
         "required": [
@@ -7923,6 +9786,52 @@
                 ]
               }
             }
+          },
+          {
+            "type": "object",
+            "description": "Pack hours older than `min_age_hours` (default 24) into compressed blocks.",
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "min_age_hours": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int32",
+                "minimum": 0
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "pack_blocks"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "A database snapshot, kept `keep_days` (default 30, 0: until deleted).",
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "keep_days": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int32",
+                "minimum": 0
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "db_snapshot"
+                ]
+              }
+            }
           }
         ],
         "description": "What a schedule starts each time."
@@ -7943,6 +9852,82 @@
               "null"
             ],
             "description": "`superior` (default): counts when the value is above; `inferior`: at or above."
+          }
+        }
+      },
+      "SecurityPolicy": {
+        "type": "object",
+        "description": "Sign-in and signature rules of this server.",
+        "required": [
+          "password_min_length",
+          "session_max_hours",
+          "session_idle_minutes",
+          "signatures_required",
+          "signature_meanings",
+          "lockout_failures",
+          "lockout_window_minutes",
+          "lockout_minutes",
+          "api_key_max_days",
+          "audit_required"
+        ],
+        "properties": {
+          "password_min_length": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "session_max_hours": {
+            "type": "integer",
+            "format": "int64",
+            "description": "A session ends this long after sign-in.",
+            "minimum": 0
+          },
+          "session_idle_minutes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "A session ends after this many minutes without a key press or click (0: never).",
+            "minimum": 0
+          },
+          "signatures_required": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Actions that need an electronic signature: `corrections`, `deletes`, `settings`, `accounts`, `restores`."
+          },
+          "signature_meanings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Meanings a signature may have."
+          },
+          "lockout_failures": {
+            "type": "integer",
+            "format": "int64",
+            "description": "An account is locked after this many failed sign-ins or signatures (0: never).",
+            "minimum": 0
+          },
+          "lockout_window_minutes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "... within this many minutes.",
+            "minimum": 0
+          },
+          "lockout_minutes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How long a lock lasts.",
+            "minimum": 0
+          },
+          "api_key_max_days": {
+            "type": "integer",
+            "format": "int64",
+            "description": "New API keys must expire within this many days (0: no limit).",
+            "minimum": 0
+          },
+          "audit_required": {
+            "type": "boolean",
+            "description": "Changes are refused while the audit log cannot record them."
           }
         }
       },
@@ -8184,6 +10169,10 @@
                 "type": "null"
               }
             ]
+          },
+          "cluster_wide": {
+            "type": "boolean",
+            "description": "Applies to every server of the cluster (kept in the shared security store)."
           }
         }
       },
@@ -8221,6 +10210,7 @@
           "default",
           "file",
           "ui",
+          "cluster",
           "env"
         ]
       },
@@ -8230,6 +10220,7 @@
           "bool",
           "integer",
           "text",
+          "paragraph",
           "path",
           "address",
           "choice",
@@ -8367,6 +10358,92 @@
           },
           "password": {
             "type": "string"
+          }
+        }
+      },
+      "Severity": {
+        "type": "string",
+        "enum": [
+          "warning",
+          "critical"
+        ]
+      },
+      "Signature": {
+        "type": "object",
+        "description": "A recorded electronic signature. It cannot be changed: `seal` is the SHA-256 of the other fields.",
+        "required": [
+          "signer",
+          "user",
+          "full_name",
+          "time",
+          "meaning",
+          "reason",
+          "action",
+          "change_sha256",
+          "seal"
+        ],
+        "properties": {
+          "signer": {
+            "type": "string",
+            "description": "`admin` or `user:<name>`."
+          },
+          "user": {
+            "type": "string"
+          },
+          "full_name": {
+            "type": "string"
+          },
+          "time": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Milliseconds since the epoch."
+          },
+          "meaning": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "action": {
+            "type": "string",
+            "description": "`corrections`, `deletes`, `settings`, `accounts` or `restores`."
+          },
+          "change_sha256": {
+            "type": "string",
+            "description": "SHA-256 (hex) of the method, path and request body signed."
+          },
+          "seal": {
+            "type": "string"
+          },
+          "intact": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "The seal matches the fields (added when listed)."
+          }
+        }
+      },
+      "SignatureBlock": {
+        "type": "object",
+        "description": "Electronic signature block sent with an action (ADR 0021): as a `signature` member of the JSON body, or as\nthe `X-KairoX-Signature` header (JSON or base64url of JSON) for requests without a JSON body.",
+        "required": [
+          "password",
+          "meaning",
+          "reason"
+        ],
+        "properties": {
+          "password": {
+            "type": "string",
+            "description": "Your own password, entered again."
+          },
+          "meaning": {
+            "type": "string",
+            "description": "`Approved`, `Reviewed`, `Performed` or `Verified`."
+          },
+          "reason": {
+            "type": "string",
+            "description": "Why (1 to 500 characters)."
           }
         }
       },
@@ -8587,6 +10664,17 @@
           "years"
         ]
       },
+      "UpdatedKey": {
+        "type": "object",
+        "required": [
+          "key"
+        ],
+        "properties": {
+          "key": {
+            "$ref": "#/components/schemas/ApiKey"
+          }
+        }
+      },
       "User": {
         "type": "object",
         "description": "A local user (never the password hash).",
@@ -8616,6 +10704,13 @@
             "type": "boolean",
             "description": "A disabled user cannot sign in."
           },
+          "full_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The person's full name, recorded with their electronic signatures."
+          },
           "created": {
             "type": "integer",
             "format": "int64",
@@ -8641,6 +10736,12 @@
         "type": "object",
         "description": "Fields left out stay as they are. A new password or disabling ends the\nuser's sessions.",
         "properties": {
+          "full_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "password": {
             "type": [
               "string",
@@ -8744,6 +10845,10 @@
     {
       "name": "compression",
       "description": "Deadband and swinging-door compression of incoming values"
+    },
+    {
+      "name": "alerts",
+      "description": "In-app alerts on server readings (disk, memory, CPU, WAL backlog, database, cluster members)"
     }
   ]
 }

@@ -99,7 +99,9 @@ export default defineConfig({
             { label: 'API keys', slug: 'security/api-keys' },
             { label: 'Users, groups and metric access', slug: 'security/acl' },
             { label: 'Audit log', slug: 'security/audit' },
+            { label: 'Electronic signatures', slug: 'security/signatures' },
             { label: 'TLS', slug: 'security/tls' },
+            { label: 'Hardening', slug: 'security/hardening' },
           ],
         },
         {
