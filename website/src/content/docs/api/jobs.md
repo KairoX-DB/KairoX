@@ -158,6 +158,47 @@ curl -u admin -X POST http://localhost:8080/api/v1/config/restore \
 The config file is returned in the preview for you to copy into place;
 KairoX does not overwrite it.
 
+## Database snapshots
+
+An admin can copy all stored data (points, compressed blocks, series,
+tags, metadata such as roll-ups and assets) into one file, from **Jobs >
+Database snapshots** or over the API. KairoX keeps accepting writes
+meanwhile; everything stored before the snapshot started is in it.
+
+```sh
+curl -u admin -X POST http://localhost:8080/api/v1/jobs \
+  -H 'Content-Type: application/json' -d '{"type": "db_snapshot", "keep_days": 30}'
+```
+
+The file, `kairox-db-<time>.kxsnap` (zstd-compressed JSON lines, one per
+stored row), is kept with the other job files: on the node's disk or in
+the job storage (S3, Azure Blob, GCS or a mounted directory). It stays for
+`keep_days` (default 30; 0 keeps it until you delete the job). Users,
+passwords and API keys are not in it: save them with the configuration
+backup. The snapshot is not encrypted, so keep the job storage private.
+
+To restore, name the snapshot job. Check the file first with a dry run;
+a real restore needs `"confirm": "RESTORE"`:
+
+```sh
+curl -u admin -X POST http://localhost:8080/api/v1/jobs \
+  -H 'Content-Type: application/json' \
+  -d '{"type": "db_restore", "snapshot": "<job id>", "mode": "merge", "confirm": "RESTORE"}'
+```
+
+| `mode` | |
+|---|---|
+| `merge` (default) | Every row in the snapshot is written back; data written since stays |
+| `replace` | All data tables are emptied first, so the data is exactly the snapshot |
+
+The file is read completely before anything is written, and a damaged or
+incomplete file is refused. A restore interrupted by a restart fails
+instead of starting over; check the data and run it again. After a
+`replace` on a cluster, restart the other KairoX nodes (they cache which
+series exist for up to 5 minutes). This works with the one KairoX and one
+Cassandra per server layout, with no extra container; see ADR 0019 for why
+it is a CQL-level copy rather than `nodetool snapshot`.
+
 ## Compress stored history
 
 An admin can pack finished hours of stored points into compressed blocks
@@ -203,7 +244,7 @@ curl -u admin -X POST http://localhost:8080/api/v1/schedules \
 |---|---|---|
 | `every_hours` | required | 1 to 8760 |
 | `first_run` | one interval from now | Milliseconds since the epoch |
-| `job` | required | `{"type": "export", ...}` with `lookback_hours` (each run exports the hours before it) instead of `start`/`end`, `{"type": "config_backup", "passphrase": ...}` or `{"type": "pack_blocks", "min_age_hours": 24}` |
+| `job` | required | `{"type": "export", ...}` with `lookback_hours` (each run exports the hours before it) instead of `start`/`end`, `{"type": "config_backup", "passphrase": ...}`, `{"type": "db_snapshot", "keep_days": 30}` or `{"type": "pack_blocks", "min_age_hours": 24}` |
 
 Each run starts an ordinary job, owned by the admin, that shows up in the
 job list and expires like any other. A run missed while KairoX was stopped

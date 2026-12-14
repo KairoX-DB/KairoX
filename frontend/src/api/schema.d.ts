@@ -2146,6 +2146,24 @@ export interface components {
             dry_run?: boolean | null;
             /** @enum {string} */
             type: "pack_blocks";
+        } | {
+            /**
+             * Format: int32
+             * @description Days to keep it; 0 keeps it until deleted. Default 30.
+             */
+            keep_days?: number | null;
+            /** @enum {string} */
+            type: "db_snapshot";
+        } | {
+            /** @description Id of the `db_snapshot` job. */
+            snapshot: string;
+            mode?: components["schemas"]["RestoreMode"] | null;
+            /** @description Only check the file. */
+            dry_run?: boolean | null;
+            /** @description `RESTORE`, unless `dry_run`. */
+            confirm?: string | null;
+            /** @enum {string} */
+            type: "db_restore";
         };
         NewKey: {
             name: string;
@@ -2326,6 +2344,8 @@ export interface components {
             value: number;
             unit: components["schemas"]["TimeUnit"];
         };
+        /** @enum {string} */
+        RestoreMode: "merge" | "replace";
         RestoreReport: {
             /** Format: int64 */
             created: number;
@@ -2454,6 +2474,11 @@ export interface components {
             min_age_hours?: number | null;
             /** @enum {string} */
             type: "pack_blocks";
+        } | {
+            /** Format: int32 */
+            keep_days?: number | null;
+            /** @enum {string} */
+            type: "db_snapshot";
         };
         ScoreThreshold: {
             /** Format: double */

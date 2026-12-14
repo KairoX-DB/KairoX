@@ -6431,6 +6431,75 @@
                 ]
               }
             }
+          },
+          {
+            "type": "object",
+            "description": "Copy every table of the data keyspace into one file (admin,\nCassandra backend), kept with the other job files. Security records\nare saved by `config_backup`.",
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "keep_days": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int32",
+                "description": "Days to keep it; 0 keeps it until deleted. Default 30.",
+                "minimum": 0
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "db_snapshot"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Write a snapshot back (admin). The file is checked completely first.",
+            "required": [
+              "snapshot",
+              "type"
+            ],
+            "properties": {
+              "snapshot": {
+                "type": "string",
+                "description": "Id of the `db_snapshot` job."
+              },
+              "mode": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/RestoreMode",
+                    "description": "`merge` (default): overwrite rows with the same key, keep newer\ndata. `replace`: empty the tables first."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "dry_run": {
+                "type": [
+                  "boolean",
+                  "null"
+                ],
+                "description": "Only check the file."
+              },
+              "confirm": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "`RESTORE`, unless `dry_run`."
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "db_restore"
+                ]
+              }
+            }
           }
         ],
         "description": "A job to start. `export` needs read access; `import_kairosdb` and\n`config_backup` need admin."
@@ -6906,6 +6975,13 @@
           }
         }
       },
+      "RestoreMode": {
+        "type": "string",
+        "enum": [
+          "merge",
+          "replace"
+        ]
+      },
       "RestoreReport": {
         "type": "object",
         "required": [
@@ -7344,6 +7420,29 @@
                 "type": "string",
                 "enum": [
                   "pack_blocks"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "A database snapshot, kept `keep_days` (default 30, 0: until deleted).",
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "keep_days": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int32",
+                "minimum": 0
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "db_snapshot"
                 ]
               }
             }

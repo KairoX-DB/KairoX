@@ -1,4 +1,4 @@
-# 0019. Compressed point blocks (Gorilla) and migration of stored data
+# 0019. Compressed point blocks (Gorilla) and CQL-level database snapshots
 
 - Status: Accepted
 - Date: 2026-12-14
@@ -86,6 +86,46 @@ About 12x less disk on this sample; the mixed sample in
 since their low mantissa bits do not repeat. Packing the 1.73 million
 points took under 7 s unthrottled.
 
+**Database snapshots** (backup and restore from the UI). The plan asked
+for Cassandra backups that work with exactly one KairoX and one Cassandra
+container per server, no sidecar, and the existing job storage (node disk,
+S3, Azure Blob, GCS or a mounted directory). Options considered:
+
+- `nodetool snapshot` (hard links to SSTables): needs a process on the
+  Cassandra host or JMX access, the files are per node and per table and
+  must be collected from every node's disk, and a restore needs
+  `sstableloader` or files copied into place with Cassandra stopped. Not
+  possible from the KairoX container without a sidecar.
+- `cqlsh COPY TO`: a Python tool that is not in the KairoX image.
+- **A CQL-level export over KairoX's own connection** (chosen): jobs
+  `db_snapshot` and `db_restore`. Every table of the data keyspace except
+  `jobs` is read with `SELECT JSON *` (Cassandra serializes every column
+  type itself, blobs as hex) and written to one zstd file of JSON lines,
+  `kairox-db-<time>.kxsnap`, with a header and per-table row counts at the
+  end. The file goes wherever job files go, and is listed, downloaded and
+  deleted on the Jobs page. A restore reads the file completely first,
+  refuses one that is cut short, then writes every row back with
+  `INSERT ... JSON` (`merge`, the default, overwrites rows with the same
+  key and keeps newer data; `replace` truncates the tables first). Both
+  need an admin and the word `RESTORE`; a dry run only checks the file. A
+  restore interrupted by a restart is not repeated automatically.
+
+Consistency without stopping writes: tables are read in the order points,
+blocks, series rows, series, tag index, names. A writer adds index entries
+before points, and the pack job deletes rows only after writing their
+block, so every point in the copy can be found in it and no point moves
+out of reach between two tables. Everything acknowledged and flushed before
+the snapshot started is in it; writes during the snapshot may or may not
+be. Rows are copied as they are stored (blocks stay blocks), at the job
+rate limit, at `LOCAL_QUORUM`.
+
+What is not in it: the job table (restoring old job records would hide
+the snapshots themselves) and the security keyspace (password hashes, API
+key hashes, audit log), which the passphrase-encrypted configuration
+backup already covers; the snapshot itself is not encrypted, so keep the
+job storage private. A snapshot is kept `keep_days` (default 30, 0 until
+deleted), and can be scheduled like the other jobs.
+
 ## Consequences
 
 - Disk drops by roughly an order of magnitude for typical sensor history;
@@ -102,5 +142,13 @@ points took under 7 s unthrottled.
   on another resolves in favour of the delete (the hour is packed later).
 - With `create_schema = false`, create `point_blocks` (DDL in
   `kairox_storage_cassandra::create_schema`) before upgrading.
-- Postgres or other backends do not implement `BlockPacking`; the job is
-  refused there with a clear message.
+- Postgres or other backends do not implement `BlockPacking` or
+  `Snapshots`; those jobs are refused there with a clear message.
+- A snapshot is a full logical copy: time and size grow with the data
+  (it reads every row through the coordinator; blocks make it smaller).
+  It suits single servers and small clusters; very large clusters should
+  use Cassandra's own backup tooling on the database hosts.
+- After a `replace` restore, other KairoX nodes may keep cached index
+  entries for up to 5 minutes; a series first written in that window on
+  another node is indexed by its next write after the cache expires.
+  Restarting the other nodes, or restoring with `merge`, avoids it.

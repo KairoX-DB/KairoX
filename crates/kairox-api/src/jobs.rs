@@ -152,6 +152,8 @@ async fn submit(State(st): State<JobsState>, req: Request) -> Response {
         JobSpec::ImportKairosdb(_) | JobSpec::ConfigBackup(_) => Need::Admin,
         // Deletes stored points; rewrites storage.
         JobSpec::Compress(_) | JobSpec::PackBlocks(_) => Need::Admin,
+        // Every stored point, in or out.
+        JobSpec::DbSnapshot(_) | JobSpec::DbRestore(_) => Need::Admin,
     };
     if let Err(r) = allowed(&st, &p, need) {
         return r;

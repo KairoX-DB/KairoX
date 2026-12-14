@@ -382,3 +382,51 @@ async fn disk_sample() {
         eprintln!("{st:?}");
     }
 }
+
+/// A CQL-level snapshot (`SELECT JSON` / `INSERT JSON`) copied into another
+/// keyspace reads back identical: blocks, rows, indexes and metadata.
+#[tokio::test]
+async fn snapshot_round_trip() {
+    use kairox_storage::Snapshots;
+    let Some(src) = connect("snapa").await else { return };
+    src.write(sample()).await.unwrap();
+    pack_metric(&src, "blk.temp", false).await;
+    src.meta_put("svc", "sk", "k", "v \"quoted\"\n").await.unwrap();
+    let tables = src.snapshot_tables().await.unwrap();
+    assert_eq!(&tables[..3], ["points", "point_blocks", "series_rows"]);
+    assert!(!tables.contains(&"jobs".to_string()));
+    let dst = connect("snapb").await.unwrap();
+    // A row already in the target is overwritten, others stay (merge).
+    dst.write(vec![WriteBatch {
+        name: "blk.count".into(),
+        tags: tags(&[("site", "a")]),
+        points: vec![Point::new(1, Value::Long(5))],
+    }])
+    .await
+    .unwrap();
+    for t in &tables {
+        let mut r = src.table_rows(t).await.unwrap();
+        while let Some(rows) = r.next_rows().await.unwrap() {
+            assert!(rows.iter().all(|r| !r.contains('\n')), "one row per line");
+            dst.insert_rows(t, &rows).await.unwrap();
+        }
+    }
+    dst.restored();
+    for m in ["blk.temp", "blk.count", "blk.state", "blk.mixed"] {
+        let (a, mut b) = (scan_all(&src, m).await, scan_all(&dst, m).await);
+        if m == "blk.count" {
+            assert_eq!(b[0].points.remove(0).ts, 1, "merge keeps newer rows");
+        }
+        assert!(same(&a, &b), "{m}");
+    }
+    assert_eq!(dst.meta_get("svc", "sk", "k").await.unwrap().as_deref(), Some("v \"quoted\"\n"));
+    assert_eq!(dst.metric_names().await.unwrap(), src.metric_names().await.unwrap());
+    // Replace: truncate, then only the snapshot.
+    for t in &dst.snapshot_tables().await.unwrap() {
+        dst.truncate_table(t).await.unwrap();
+    }
+    dst.restored();
+    assert!(dst.metric_names().await.unwrap().is_empty());
+    drop_keyspace(&src).await;
+    drop_keyspace(&dst).await;
+}

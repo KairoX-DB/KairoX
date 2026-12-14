@@ -23,4 +23,4 @@ ADR that supersedes it instead). Template: [0000-template.md](0000-template.md).
 | [0016](0016-cluster-membership-and-routing.md) | Cluster membership and write routing over gRPC (amends 0007) | Accepted |
 | [0017](0017-assets-and-ingest-compression.md) | ISA-95 assets and compression at ingest | Accepted |
 | [0018](0018-wal-peer-replication.md) | WAL peer replication and unflushed tails in queries (amends 0007, 0016) | Accepted |
-| [0019](0019-compressed-point-blocks.md) | Compressed point blocks (Gorilla) and migration of stored data | Accepted |
+| [0019](0019-compressed-point-blocks.md) | Compressed point blocks (Gorilla) and CQL-level database snapshots | Accepted |

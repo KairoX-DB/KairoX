@@ -322,6 +322,7 @@ async fn main() -> ExitCode {
     }
     if let Some(c) = &cassandra_store {
         jobs.set_packer(c.clone());
+        jobs.set_snapshots(c.clone());
     }
 
     let http_tls = match cfg.http.tls.as_ref().map(|f| tls_config(f, HTTP_ALPN)).transpose() {

@@ -31,7 +31,7 @@ import Layout from './components/Layout.tsx'
 import { AssetTreePage, BindingsPage, CompressionPage, LevelsPage, PreviewPage } from './pages/Assets.tsx'
 import SectionLayout, { type SectionItem } from './components/SectionLayout.tsx'
 import { ClusterNodes, ClusterOverview, ClusterShards, ClusterStorage } from './pages/Cluster.tsx'
-import { BackupPage, ExportPage, ImportPage, JobsPage, KairosDbPage, PackPage, SchedulesPage } from './pages/Jobs.tsx'
+import { BackupPage, ExportPage, ImportPage, JobsPage, KairosDbPage, PackPage, SchedulesPage, SnapshotsPage } from './pages/Jobs.tsx'
 import Monitor from './pages/Monitor.tsx'
 import NotFound from './pages/NotFound.tsx'
 import Overview from './pages/Overview.tsx'
@@ -56,6 +56,7 @@ const JOBS: SectionItem[] = [
   { to: 'kairosdb', label: 'Import from KairosDB', icon: IconTransferIn, adminOnly: true },
   { to: 'schedules', label: 'Schedules', icon: IconCalendarRepeat, adminOnly: true },
   { to: 'backup', label: 'Backup and restore', icon: IconShieldCheck, adminOnly: true },
+  { to: 'snapshots', label: 'Database snapshots', icon: IconDatabase, adminOnly: true },
   { to: 'pack', label: 'Compress history', icon: IconFileZip, adminOnly: true },
 ]
 
@@ -115,6 +116,7 @@ export default function App() {
           <Route path="kairosdb" element={<KairosDbPage />} />
           <Route path="schedules" element={<SchedulesPage />} />
           <Route path="backup" element={<BackupPage />} />
+          <Route path="snapshots" element={<SnapshotsPage />} />
           <Route path="pack" element={<PackPage />} />
         </Route>
         <Route path="cluster" element={<SectionLayout title="Cluster" base="/cluster" items={CLUSTER} />}>

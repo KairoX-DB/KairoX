@@ -276,6 +276,38 @@ pub trait BlockPacking: Send + Sync {
     ) -> Result<PackStats>;
 }
 
+/// Rows of one table, a batch at a time.
+#[async_trait]
+pub trait RowReader: Send {
+    /// The next rows (JSON objects, one per row); `None` at the end.
+    async fn next_rows(&mut self) -> Result<Option<Vec<String>>>;
+}
+
+/// A logical, table-by-table copy of the database: what database snapshots
+/// save and restore (Cassandra: `SELECT JSON` / `INSERT ... JSON`).
+#[async_trait]
+pub trait Snapshots: Send + Sync {
+    /// The keyspace (or database) the snapshot covers.
+    fn snapshot_source(&self) -> String;
+
+    /// Tables to save, in the order to save them (points before the
+    /// indexes that find them, so a row copied always has its index).
+    async fn snapshot_tables(&self) -> Result<Vec<String>>;
+
+    /// Every row of `table`.
+    async fn table_rows(&self, table: &str) -> Result<Box<dyn RowReader>>;
+
+    /// Delete every row of `table`.
+    async fn truncate_table(&self, table: &str) -> Result<()>;
+
+    /// Write rows read by [`Snapshots::table_rows`] (overwriting rows
+    /// with the same key).
+    async fn insert_rows(&self, table: &str, rows: &[String]) -> Result<()>;
+
+    /// Called after a restore: drop caches of what is stored.
+    fn restored(&self);
+}
+
 /// Everything a KairoX node needs from a backend.
 pub trait Storage: SeriesIndex + PointStore + MetaStore {}
 impl<T: SeriesIndex + PointStore + MetaStore> Storage for T {}

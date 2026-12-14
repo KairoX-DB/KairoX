@@ -60,6 +60,7 @@ use tokio::sync::OnceCell;
 pub mod blocks;
 pub mod kairosdb;
 pub mod pack;
+pub mod snapshot;
 pub mod tls;
 
 /// Partitions of the `series` table per metric.
@@ -440,6 +441,8 @@ pub struct CassandraStore {
     caches: Mutex<Caches>,
     /// See [`pack::CLOCK_MARGIN_MICROS`]; tests set 0.
     pack_margin_micros: std::sync::atomic::AtomicI64,
+    /// `INSERT ... JSON` per table, for restores.
+    json_inserts: Mutex<HashMap<String, PreparedStatement>>,
 }
 
 impl CassandraStore {
@@ -454,6 +457,7 @@ impl CassandraStore {
             audit: OnceCell::new(),
             caches: Mutex::new(Caches::default()),
             pack_margin_micros: std::sync::atomic::AtomicI64::new(pack::CLOCK_MARGIN_MICROS),
+            json_inserts: Mutex::default(),
         }
     }
 

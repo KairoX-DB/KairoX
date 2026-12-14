@@ -38,7 +38,7 @@ use utoipa::{OpenApi, ToSchema};
         Metric, DataPoint, Quality, QueryRequest, MetricQuery, RelativeTime, TimeUnit, GroupBy, Aggregator,
         QueryResponse, MetricResult, SeriesResult, Errors, Results, Version, AuthStatus, AccessMode, Principal,
         ScoreThreshold, Permission, KeyRule, ApiKey, NewKey, CreatedKey, KeyList, Setup, Login, PasswordChange, NewJob, ExportFormat,
-        ExportCompression, ImportFormat, JobStatus, JobProgress, JobFile, Job, JobList, StorageTest, RestoreRequest, RestoreReport,
+        ExportCompression, ImportFormat, RestoreMode, JobStatus, JobProgress, JobFile, Job, JobList, StorageTest, RestoreRequest, RestoreReport,
         ScheduledJob, NewSchedule, Schedule, ScheduleList, RollupTask, Rollup, RollupCreated, RollupStatus,
         RollupRunStatus, Correction, Corrected, CorrectionQuery, CorrectionHistory, NewAnnotation, Annotation,
         AnnotationQuery, AnnotationList, User, NewUser, UserUpdate, UserList, Group, NewGroup, GroupUpdate, GroupList, Subject,
@@ -697,6 +697,32 @@ pub enum NewJob {
         /// Count and measure, write nothing.
         dry_run: Option<bool>,
     },
+    /// Copy every table of the data keyspace into one file (admin,
+    /// Cassandra backend), kept with the other job files. Security records
+    /// are saved by `config_backup`.
+    DbSnapshot {
+        /// Days to keep it; 0 keeps it until deleted. Default 30.
+        keep_days: Option<u32>,
+    },
+    /// Write a snapshot back (admin). The file is checked completely first.
+    DbRestore {
+        /// Id of the `db_snapshot` job.
+        snapshot: String,
+        /// `merge` (default): overwrite rows with the same key, keep newer
+        /// data. `replace`: empty the tables first.
+        mode: Option<RestoreMode>,
+        /// Only check the file.
+        dry_run: Option<bool>,
+        /// `RESTORE`, unless `dry_run`.
+        confirm: Option<String>,
+    },
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum RestoreMode {
+    Merge,
+    Replace,
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -793,6 +819,8 @@ pub enum ScheduledJob {
     },
     /// Pack hours older than `min_age_hours` (default 24) into compressed blocks.
     PackBlocks { min_age_hours: Option<u32> },
+    /// A database snapshot, kept `keep_days` (default 30, 0: until deleted).
+    DbSnapshot { keep_days: Option<u32> },
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
