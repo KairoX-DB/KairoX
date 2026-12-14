@@ -8,6 +8,9 @@ All notable changes to KairoX are recorded here. The format follows
 
 ### Fixed
 
+- Queries no longer fail with 503 while Cassandra is down: they answer with
+  the points still in the write-ahead log, marked with the response header
+  `X-KairoX-Partial: storage-unavailable` and a warning in the Query explorer.
 - Every web UI page needs a sign-in in every access mode (passwordless and
   mixed mode showed the pages to anyone). The endpoints only the UI uses,
   `/api/v1/jobs*` and `/api/v1/stats`, now need a signed-in user or an API

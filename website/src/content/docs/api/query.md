@@ -94,9 +94,13 @@ Raw queries return every value, good or not.
 
 ## Visibility of fresh writes
 
-Points become visible once the write-ahead log has flushed them to the
-backend, normally within milliseconds. While Cassandra is down, newly written
-points are buffered and appear when it returns.
+A point is visible as soon as its write is acknowledged: queries merge the
+points still waiting in the write-ahead log with what the backend returns.
+
+While Cassandra cannot be reached, a query answers with only the points
+still in the log and adds the header `X-KairoX-Partial: storage-unavailable`
+(status 200). Clients that need complete data should treat that header as
+an incomplete answer and retry later.
 
 ## Group by
 

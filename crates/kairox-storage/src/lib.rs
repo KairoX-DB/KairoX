@@ -39,6 +39,39 @@ pub struct ScanOptions {
     pub split_reads: Option<bool>,
 }
 
+/// Answers that are not complete because the storage backend could not be
+/// read (it was down) and only the points still in the write-ahead log were
+/// returned. A caller runs a query inside [`partial::scope`] and learns
+/// whether any read was partial; stores call [`partial::mark`].
+pub mod partial {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    /// Value of the `X-KairoX-Partial` response header (and the warning code).
+    pub const STORAGE_UNAVAILABLE: &str = "storage-unavailable";
+
+    tokio::task_local! {
+        static FLAG: Arc<AtomicBool>;
+    }
+
+    /// Run `f`; the flag is true when a read inside it was partial.
+    pub async fn scope<F: std::future::Future>(f: F) -> (F::Output, bool) {
+        let flag = Arc::new(AtomicBool::new(false));
+        let out = FLAG.scope(flag.clone(), f).await;
+        (out, flag.load(Ordering::Relaxed))
+    }
+
+    /// Record that the current read returned only part of the data.
+    pub fn mark() {
+        let _ = FLAG.try_with(|f| f.store(true, Ordering::Relaxed));
+    }
+
+    /// Whether a read in the current scope was partial (false outside one).
+    pub fn marked() -> bool {
+        FLAG.try_with(|f| f.load(Ordering::Relaxed)).unwrap_or(false)
+    }
+}
+
 impl TagFilter {
     pub fn all() -> Self {
         TagFilter::default()

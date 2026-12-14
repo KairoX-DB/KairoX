@@ -355,7 +355,10 @@ async fn run_metric<S: Storage + ?Sized>(
                 Some(d) => d,
                 None => {
                     let d = Arc::new(store.scan_with(&m.name, start, end, filter, read.opts).await?);
-                    c.put(key, read.now, d.clone());
+                    // A partial answer (storage down) must not be served to later queries.
+                    if !kairox_storage::partial::marked() {
+                        c.put(key, read.now, d.clone());
+                    }
                     d
                 }
             }

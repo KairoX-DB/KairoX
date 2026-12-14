@@ -74,6 +74,12 @@ export interface QueryResult {
 
 export interface QueryResponse {
   queries: { sample_size: number; results: QueryResult[] }[]
+  /**
+   * Set by the client from the `X-KairoX-Partial` header: the answer is not
+   * complete ("storage-unavailable": storage was down, only points still in
+   * the write-ahead log are in it).
+   */
+  partial?: string
 }
 
 export type AccessMode = Schemas['AccessMode']
@@ -208,6 +214,10 @@ export class ApiError extends Error {
 export const UI_HEADERS = { 'X-Requested-With': 'KairoX-UI' }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  return (await requestWithHeaders<T>(path, init)).body
+}
+
+async function requestWithHeaders<T>(path: string, init?: RequestInit): Promise<{ body: T; headers: Headers }> {
   const res = await signedFetch(path, {
     ...init,
     headers: { 'Content-Type': 'application/json', ...(init?.headers as Record<string, string> | undefined) },
@@ -221,8 +231,8 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     }
     throw new ApiError(res.status, errors)
   }
-  if (res.status === 204) return undefined as T
-  return (await res.json()) as T
+  if (res.status === 204) return { body: undefined as T, headers: res.headers }
+  return { body: (await res.json()) as T, headers: res.headers }
 }
 
 const post = (body: unknown): RequestInit => ({ method: 'POST', body: JSON.stringify(body) })
@@ -266,7 +276,11 @@ export const api = {
     return out
   },
   metricNames: () => request<{ results: string[] }>('/api/v1/metricnames').then((r) => r.results),
-  query: (q: QueryRequest) => request<QueryResponse>('/api/v1/datapoints/query', post(q)),
+  query: (q: QueryRequest) =>
+    requestWithHeaders<QueryResponse>('/api/v1/datapoints/query', post(q)).then(({ body, headers }) => {
+      const partial = headers.get('X-KairoX-Partial')
+      return partial ? { ...body, partial } : body
+    }),
   /** Tag keys and values of the series matching a query. */
   queryTags: (q: QueryRequest) =>
     request<QueryResponse>('/api/v1/datapoints/query/tags', post(q)).then((r) => {

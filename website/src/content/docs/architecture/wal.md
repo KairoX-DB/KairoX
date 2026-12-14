@@ -39,6 +39,12 @@ limit the oldest records leave memory first and appear once flushed
 (`kairox_wal_tail_complete` is 0 meanwhile). In a cluster only the answering
 server's own log is merged.
 
+When Cassandra cannot be read at all, a query is still answered from the
+log alone, with the response header `X-KairoX-Partial: storage-unavailable`;
+the Query explorer shows a warning that older points are missing. Partial
+answers are not kept in the query cache. With `tail_max_points = 0` such
+queries fail with 503 as before.
+
 ## When Cassandra is down
 
 1. Writes fail, and a **circuit breaker** backs off (up to 10 seconds between

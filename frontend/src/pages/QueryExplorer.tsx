@@ -891,6 +891,12 @@ export default function QueryExplorer() {
             ))}
           </div>
         </div>
+        {run.data?.response.partial && (
+          <Alert variant="warning" className="mb-2">
+            Storage could not be reached: these are only the points still waiting in the write-ahead log. Older
+            points are missing until storage is back.
+          </Alert>
+        )}
         {run.isError && (
           <div className="kx-auth-error" role="alert">
             {run.error.message}

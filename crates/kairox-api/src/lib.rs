@@ -733,11 +733,25 @@ async fn query(
     let store = auth::store_for(&access, &api.store);
     let mut env = if by_series { kairox_query::QueryEnv::default() } else { api.env() };
     env.max_points = info.limits.max_points_per_query;
-    match run_query(&api, info, kairox_query::execute_with(store.as_ref(), req, now_ms(), env)).await {
-        Ok(v) => Json(v).into_response(),
-        Err(r) => r,
+    let run = run_query(&api, info, kairox_query::execute_with(store.as_ref(), req, now_ms(), env));
+    match kairox_storage::partial::scope(run).await {
+        (Ok(v), partial) => partial_header(Json(v).into_response(), partial),
+        (Err(r), _) => r,
     }
 }
+
+/// Mark an answer made without the storage backend (it was down; only the
+/// points still in the write-ahead log are in it).
+fn partial_header(mut r: Response, partial: bool) -> Response {
+    if partial {
+        r.headers_mut()
+            .insert(PARTIAL_HEADER, axum::http::HeaderValue::from_static(kairox_storage::partial::STORAGE_UNAVAILABLE));
+    }
+    r
+}
+
+/// Response header on query answers that are not complete.
+pub const PARTIAL_HEADER: &str = "x-kairox-partial";
 
 async fn query_tags(State(api): State<Ctx>, caller: Caller, access: AccessExt, body: Bytes) -> Response {
     let req = match parse_query(&body) {
@@ -749,9 +763,10 @@ async fn query_tags(State(api): State<Ctx>, caller: Caller, access: AccessExt, b
     }
     let info = QueryInfo::new("query_tags", &req, caller, &access);
     let store = auth::store_for(&access, &api.store);
-    match run_query(&api, info, kairox_query::query_tags(store.as_ref(), req, now_ms())).await {
-        Ok(v) => Json(v).into_response(),
-        Err(r) => r,
+    let run = run_query(&api, info, kairox_query::query_tags(store.as_ref(), req, now_ms()));
+    match kairox_storage::partial::scope(run).await {
+        (Ok(v), partial) => partial_header(Json(v).into_response(), partial),
+        (Err(r), _) => r,
     }
 }
 

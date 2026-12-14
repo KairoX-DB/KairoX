@@ -818,7 +818,18 @@ impl<S: Storage + 'static> PointStore for BufferedStore<S> {
         // The tail first: a record flushed while the backend is read is
         // then in one of the two answers (or both), never in neither.
         let tail = self.tail_snapshot();
-        let out = self.inner.scan_with(metric, start, end, filter, opts).await?;
+        let out = match self.inner.scan_with(metric, start, end, filter, opts).await {
+            Ok(out) => out,
+            // The backend is down: answer with what the log still holds,
+            // marked partial, rather than nothing. With the tail turned off
+            // there is nothing to give, so the error stands.
+            Err(Error::Unavailable(e)) if self.cfg.tail_max_points > 0 => {
+                tracing::warn!(metric, "storage unavailable, answering from the write-ahead log only: {e}");
+                crate::partial::mark();
+                Vec::new()
+            }
+            Err(e) => return Err(e),
+        };
         if tail.is_empty() {
             return Ok(out);
         }
@@ -1302,6 +1313,70 @@ mod tests {
         store.flush(Duration::from_secs(30)).await.unwrap();
         assert_eq!(store.tail_stats().0, 0);
         assert_eq!(values(&store, &all, 0, 100).await, want);
+    }
+
+    /// A backend whose reads fail (Cassandra down), writes too.
+    struct Down;
+
+    #[async_trait]
+    impl SeriesIndex for Down {
+        async fn metric_names(&self) -> Result<Vec<String>> {
+            Err(Error::Unavailable("down".into()))
+        }
+        async fn tag_names(&self) -> Result<Vec<String>> {
+            Err(Error::Unavailable("down".into()))
+        }
+        async fn tag_values(&self) -> Result<Vec<String>> {
+            Err(Error::Unavailable("down".into()))
+        }
+        async fn series(&self, _: &str, _: &TagFilter, _: Timestamp, _: Timestamp) -> Result<Vec<Tags>> {
+            Err(Error::Unavailable("down".into()))
+        }
+    }
+
+    #[async_trait]
+    impl MetaStore for Down {
+        async fn health(&self) -> Result<()> {
+            Err(Error::Unavailable("down".into()))
+        }
+    }
+
+    #[async_trait]
+    impl PointStore for Down {
+        async fn write(&self, _: Vec<WriteBatch>) -> Result<()> {
+            Err(Error::Unavailable("down".into()))
+        }
+        async fn scan(&self, _: &str, _: Timestamp, _: Timestamp, _: &TagFilter) -> Result<Vec<SeriesData>> {
+            Err(Error::Unavailable("down".into()))
+        }
+        async fn delete_range(&self, _: &str, _: Timestamp, _: Timestamp, _: &TagFilter) -> Result<()> {
+            Err(Error::Unavailable("down".into()))
+        }
+        async fn delete_metric(&self, _: &str) -> Result<()> {
+            Err(Error::Unavailable("down".into()))
+        }
+    }
+
+    /// Field report: queries failed with 503 while Cassandra was down,
+    /// although the log held the points. They come from the log, marked partial.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn backend_down_answers_from_the_tail_marked_partial() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = BufferedStore::open(Arc::new(Down), BufferConfig::new(WalConfig::new(dir.path()))).unwrap();
+        store.write(vec![pt(1, 10, "a"), pt(2, 20, "b")]).await.unwrap();
+        let (got, partial) = crate::partial::scope(values(&store, &TagFilter::all(), 0, 100)).await;
+        assert_eq!(got, vec![("a".into(), 1, 10), ("b".into(), 2, 20)]);
+        assert!(partial, "the answer is marked partial");
+        let (_, partial) = crate::partial::scope(async {}).await;
+        assert!(!partial);
+
+        // With the tail turned off there is nothing to give: the error stands.
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = BufferConfig { tail_max_points: 0, ..BufferConfig::new(WalConfig::new(dir.path())) };
+        let store = BufferedStore::open(Arc::new(Down), cfg).unwrap();
+        store.write(vec![pt(1, 10, "a")]).await.unwrap();
+        let r = store.scan("m", 0, 100, &TagFilter::all()).await;
+        assert!(matches!(r, Err(Error::Unavailable(_))), "{r:?}");
     }
 
     #[tokio::test(flavor = "multi_thread")]
