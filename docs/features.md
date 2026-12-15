@@ -128,6 +128,6 @@ Historical Access server, Modbus TCP.
 | Encrypted configuration and security backup, with preview and restore | 2 | ✅ |
 | Scheduled exports and backups | 2 | ✅ |
 | Job files in S3 (and MinIO, Ceph, R2), Azure Blob, GCS or a mounted directory (`[jobs] storage`), with a connection test | 2 | ✅ |
-| Cassandra snapshot backup and restore from the UI | 4 | ✅ |
+| Cassandra snapshot backup and restore from the UI; in a cluster, any server downloads or restores a file held on another server's disk (cluster gRPC `ReadJobFile`) | 4 | ✅ |
 | Helm chart (`deploy/helm/kairox`): `all` StatefulSet or ingest StatefulSet + query Deployment + coordinator StatefulSet, headless cluster Service, PDBs, probes, non-root read-only pods | 3 | ✅ (cluster keys forward-looking) |
 | Load generator (`tools/loadgen`) with exact stored-count check, 1 billion points/hour test ([benchmarks](benchmarks.md#load-test-1-billion-points-per-hour)) | 3 | ✅ (280k points/s for 30 min on 3 servers with one killed, all 504M points stored) |

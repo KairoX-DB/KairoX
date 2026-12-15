@@ -1931,11 +1931,39 @@
       }
     },
     "/api/v1/cluster/start": {
+      "get": {
+        "tags": [
+          "cluster"
+        ],
+        "operationId": "start_address_get",
+        "responses": {
+          "200": {
+            "description": "The cluster address Start a cluster would use; the admin may change it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StartAddress"
+                }
+              }
+            }
+          }
+        }
+      },
       "post": {
         "tags": [
           "cluster"
         ],
         "operationId": "start",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StartBody"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "description": "Cluster turned on; the server restarts as its first member",
@@ -1946,6 +1974,9 @@
                 }
               }
             }
+          },
+          "400": {
+            "description": "The address given is not an IP address"
           },
           "409": {
             "description": "Already in a cluster, or not on Cassandra storage"
@@ -3373,7 +3404,7 @@
         "tags": [
           "jobs"
         ],
-        "summary": "Download a file of a finished job.",
+        "summary": "Download a file of a finished job. In a cluster without job storage, a\nfile on another server's disk is fetched from that server; 503 names it\nwhen it is down.",
         "operationId": "job_file",
         "parameters": [
           {
@@ -3409,6 +3440,15 @@
             }
           },
           "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          },
+          "503": {
             "content": {
               "application/json": {
                 "schema": {
@@ -10444,6 +10484,37 @@
           "reason": {
             "type": "string",
             "description": "Why (1 to 500 characters)."
+          }
+        }
+      },
+      "StartAddress": {
+        "type": "object",
+        "description": "The cluster address \"Start a cluster\" would give this server, and why.",
+        "required": [
+          "rpc",
+          "source"
+        ],
+        "properties": {
+          "rpc": {
+            "type": "string",
+            "description": "`ip:port` other servers dial."
+          },
+          "source": {
+            "type": "string",
+            "description": "Where it came from: `configured` (the \"Cluster address for others\"\nsetting), `listen` (the cluster port is bound to one address),\n`seeds` (this host's address towards the configured seeds),\n`browser` (the address this page was opened on) or `route` (this\nhost's address on its default route)."
+          }
+        }
+      },
+      "StartBody": {
+        "type": "object",
+        "description": "Optional body of `POST /api/v1/cluster/start`.",
+        "properties": {
+          "rpc": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The cluster address other servers should use, `ip` or `ip:port`.\nEmpty: the one `GET /api/v1/cluster/start` suggests."
           }
         }
       },

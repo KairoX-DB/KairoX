@@ -1741,6 +1741,7 @@ name = "kairox-cluster"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "bytes",
  "futures",
  "kairox-core",
  "kairox-storage",
@@ -1752,6 +1753,7 @@ dependencies = [
  "rustls",
  "serde",
  "serde_json",
+ "sha2 0.11.3",
  "subtle",
  "tempfile",
  "tokio",

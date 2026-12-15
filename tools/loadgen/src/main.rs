@@ -18,6 +18,10 @@
 //!
 //! Output: progress every 5 s, then a summary with points/s, latency
 //! percentiles and errors by kind, and with `--verify` the stored count.
+//! A count answered with `X-KairoX-Partial` (the server read only its
+//! write-ahead log, Cassandra down) is not final: verify waits and retries.
+//! When counting all metrics in one query fails (a very large store can time
+//! out) or is partial, it counts per metric.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -376,37 +380,120 @@ async fn main() -> ExitCode {
     println!("\n== verify ==");
     let t = Instant::now();
     let mut last_count = None;
+    let mut partial_answers = 0u64;
     loop {
         match count(&client, &run, end).await {
             Ok(c) => {
-                println!("{:>6.0} s  stored {c} of {ok} accepted", t.elapsed().as_secs_f64());
-                // Refused requests may still have been stored in part
-                // (e.g. a timeout after the server took them).
-                let done = c == ok || (refused > 0 && c >= ok && c <= ok + refused);
-                if done {
-                    println!("verify             OK: every accepted point is stored ({c})");
-                    return if errors.is_empty() { ExitCode::SUCCESS } else { ExitCode::FAILURE };
+                let how = if c.per_metric { " (counted per metric)" } else { "" };
+                if c.partial {
+                    // The server answered from its write-ahead log alone
+                    // (X-KairoX-Partial): Cassandra is down, not a final count.
+                    partial_answers += 1;
+                    println!(
+                        "{:>6.0} s  partial answer ({}), {} of {ok} so far: not yet complete{how}",
+                        t.elapsed().as_secs_f64(),
+                        c.partial_reason,
+                        c.total
+                    );
+                } else {
+                    println!("{:>6.0} s  stored {} of {ok} accepted{how}", t.elapsed().as_secs_f64(), c.total);
                 }
-                if c > ok + refused {
-                    println!("verify             FAILED: more points stored ({c}) than sent ({})", ok + refused);
-                    return ExitCode::FAILURE;
+                match verdict(c.total, c.partial, ok, refused) {
+                    Verdict::Done => {
+                        println!("verify             OK: every accepted point is stored ({})", c.total);
+                        if partial_answers > 0 {
+                            println!("verify             partial answers while waiting: {partial_answers}");
+                        }
+                        return if errors.is_empty() { ExitCode::SUCCESS } else { ExitCode::FAILURE };
+                    }
+                    Verdict::TooMany => {
+                        println!(
+                            "verify             FAILED: more points stored ({}) than sent ({})",
+                            c.total,
+                            ok + refused
+                        );
+                        return ExitCode::FAILURE;
+                    }
+                    Verdict::Wait => {}
                 }
-                last_count = Some(c);
+                last_count = Some(c.total);
             }
             Err(e) => println!("count failed: {e}"),
         }
         if t.elapsed() >= run.o.verify_wait {
-            println!("verify             FAILED: stored {last_count:?} of {ok} after {:?}", run.o.verify_wait);
+            println!(
+                "verify             FAILED: stored {last_count:?} of {ok} after {:?} ({partial_answers} partial answers)",
+                run.o.verify_wait
+            );
             return ExitCode::FAILURE;
         }
         tokio::time::sleep(Duration::from_secs(5)).await;
     }
 }
 
-/// Points of this run stored, summed over the metrics.
-async fn count(client: &reqwest::Client, run: &Run, end: i64) -> Result<u64, String> {
+#[derive(Debug, PartialEq, Eq)]
+enum Verdict {
+    Done,
+    Wait,
+    TooMany,
+}
+
+/// What a count means. A partial answer (storage down, only the server's
+/// write-ahead log read) is never final, whatever it says.
+fn verdict(c: u64, partial: bool, ok: u64, refused: u64) -> Verdict {
+    if partial {
+        return Verdict::Wait;
+    }
+    // Refused requests may still have been stored in part (e.g. a timeout
+    // after the server took them).
+    if c == ok || (refused > 0 && c >= ok && c <= ok + refused) {
+        Verdict::Done
+    } else if c > ok + refused {
+        Verdict::TooMany
+    } else {
+        Verdict::Wait
+    }
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Count {
+    total: u64,
+    /// Some answer carried `X-KairoX-Partial`.
+    partial: bool,
+    partial_reason: String,
+    /// The one query for all metrics failed or was partial; counted per metric.
+    per_metric: bool,
+}
+
+/// Points of this run stored, summed over the metrics: one query for all
+/// metrics, and when that fails or is partial (a very large store can time
+/// out), one query per metric.
+async fn count(client: &reqwest::Client, run: &Run, end: i64) -> Result<Count, String> {
+    let metrics: Vec<u64> = (0..run.o.metrics.min(run.o.series)).collect();
+    let first = count_metrics(client, run, end, &metrics).await;
+    match first {
+        Ok(c) if !c.partial || metrics.len() == 1 => return Ok(c),
+        Ok(_) => {}
+        Err(e) if metrics.len() == 1 => return Err(e),
+        Err(e) => println!("count of all metrics in one query failed ({e}); counting per metric"),
+    }
+    let mut out = Count { per_metric: true, ..Count::default() };
+    for m in metrics {
+        let c =
+            count_metrics(client, run, end, &[m]).await.map_err(|e| format!("metric {}.m{m}: {e}", run.o.prefix))?;
+        out.total += c.total;
+        if c.partial {
+            out.partial = true;
+            out.partial_reason = c.partial_reason;
+        }
+    }
+    Ok(out)
+}
+
+async fn count_metrics(client: &reqwest::Client, run: &Run, end: i64, ms: &[u64]) -> Result<Count, String> {
     let o = &run.o;
-    let metrics: Vec<serde_json::Value> = (0..o.metrics.min(o.series))
+    let metrics: Vec<serde_json::Value> = ms
+        .iter()
         .map(|m| {
             serde_json::json!({
                 "name": format!("{}.m{m}", o.prefix),
@@ -425,11 +512,13 @@ async fn count(client: &reqwest::Client, run: &Run, end: i64) -> Result<u64, Str
     }
     let resp = req.send().await.map_err(|e| e.to_string())?;
     let status = resp.status();
+    let partial = resp.headers().get("x-kairox-partial").and_then(|v| v.to_str().ok()).map(str::to_string);
     let bytes = resp.bytes().await.map_err(|e| e.to_string())?;
-    let v: serde_json::Value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
     if !status.is_success() {
-        return Err(format!("http {status}: {v}"));
+        let text = String::from_utf8_lossy(&bytes);
+        return Err(format!("http {status}: {}", text.chars().take(300).collect::<String>()));
     }
+    let v: serde_json::Value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
     let mut total = 0u64;
     for q in v["queries"].as_array().into_iter().flatten() {
         for r in q["results"].as_array().into_iter().flatten() {
@@ -438,7 +527,7 @@ async fn count(client: &reqwest::Client, run: &Run, end: i64) -> Result<u64, Str
             }
         }
     }
-    Ok(total)
+    Ok(Count { total, partial: partial.is_some(), partial_reason: partial.unwrap_or_default(), per_metric: false })
 }
 
 #[cfg(test)]
@@ -489,6 +578,85 @@ mod tests {
             }
             assert_eq!(seen.len() as u64, total);
         }
+    }
+
+    #[test]
+    fn partial_answers_are_never_final() {
+        assert_eq!(verdict(100, false, 100, 0), Verdict::Done);
+        assert_eq!(verdict(100, true, 100, 0), Verdict::Wait);
+        assert_eq!(verdict(500, true, 100, 0), Verdict::Wait);
+        assert_eq!(verdict(90, false, 100, 0), Verdict::Wait);
+        assert_eq!(verdict(105, false, 100, 10), Verdict::Done);
+        assert_eq!(verdict(111, false, 100, 10), Verdict::TooMany);
+    }
+
+    /// A one-request HTTP server per connection: all metrics in one query
+    /// time out (504); per metric, m0 answers partial the first time.
+    async fn mock() -> String {
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = l.local_addr().unwrap();
+        let calls = std::sync::Arc::new(AtomicU64::new(0));
+        tokio::spawn(async move {
+            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+            loop {
+                let Ok((mut s, _)) = l.accept().await else { return };
+                let calls = calls.clone();
+                tokio::spawn(async move {
+                    let mut buf = Vec::new();
+                    let mut chunk = [0u8; 4096];
+                    let body = loop {
+                        let n = s.read(&mut chunk).await.unwrap();
+                        if n == 0 {
+                            return;
+                        }
+                        buf.extend_from_slice(&chunk[..n]);
+                        let text = String::from_utf8_lossy(&buf).to_string();
+                        if let Some(i) = text.find("\r\n\r\n") {
+                            let len: usize = text[..i]
+                                .lines()
+                                .find_map(|l| {
+                                    l.to_ascii_lowercase()
+                                        .strip_prefix("content-length:")
+                                        .map(|v| v.trim().parse().unwrap())
+                                })
+                                .unwrap_or(0);
+                            if buf.len() >= i + 4 + len {
+                                break serde_json::from_slice::<serde_json::Value>(&buf[i + 4..i + 4 + len]).unwrap();
+                            }
+                        }
+                    };
+                    let ms = body["metrics"].as_array().unwrap();
+                    let (status, extra, out) = if ms.len() > 1 {
+                        ("504 Gateway Timeout", "", r#"{"errors":["storage timeout"]}"#.to_string())
+                    } else {
+                        let name = ms[0]["name"].as_str().unwrap();
+                        let first_m0 = name.ends_with(".m0") && calls.fetch_add(1, Relaxed) == 0;
+                        let n = if first_m0 { 3 } else { 10 };
+                        let extra = if first_m0 { "x-kairox-partial: storage-unavailable\r\n" } else { "" };
+                        ("200 OK", extra, format!(r#"{{"queries":[{{"results":[{{"values":[[0,{n}]]}}]}}]}}"#))
+                    };
+                    let resp = format!(
+                        "HTTP/1.1 {status}\r\ncontent-type: application/json\r\n{extra}content-length: {}\r\nconnection: close\r\n\r\n{out}",
+                        out.len()
+                    );
+                    let _ = s.write_all(resp.as_bytes()).await;
+                });
+            }
+        });
+        format!("http://{addr}")
+    }
+
+    #[tokio::test]
+    async fn count_falls_back_per_metric_and_honors_partial() {
+        let mut r = run(9, 3);
+        r.o.url = mock().await;
+        let client = reqwest::Client::new();
+        let c = count(&client, &r, 5000).await.unwrap();
+        assert!(c.per_metric && c.partial, "{c:?}");
+        assert_eq!(c.partial_reason, "storage-unavailable");
+        assert_eq!(c.total, 23);
+        let c = count(&client, &r, 5000).await.unwrap();
+        assert_eq!(c, Count { total: 30, partial: false, partial_reason: String::new(), per_metric: true });
     }
 
     #[test]

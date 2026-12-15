@@ -201,13 +201,18 @@ it is a CQL-level copy rather than `nodetool snapshot`.
 
 ### Snapshots in a cluster
 
-Without job storage (`[jobs] storage`), a snapshot file stays on the disk of
-the server that took it: every server lists it (job records are shared, and
-picked up within about 30 seconds), but only that server can download or
-restore it. Jobs and downloads elsewhere name that server (the job's `node`
-field). The Snapshots page shows a note when the cluster has more than one
-server and job files are on local disk; set shared job storage (S3, Azure
-or Google Cloud Storage) so every server reaches every file.
+Without job storage (`[jobs] storage`), a snapshot file (or any job file)
+stays on the disk of the server that took it. Every server lists it (job
+records are shared, and picked up within about 30 seconds) and can download
+or restore it: the server you use fetches the file from the one that holds
+it over the cluster port (the authenticated, mutual-TLS gRPC API), in
+chunks with the size and a SHA-256 checksum checked, and streams it to the
+browser or copies it for the restore. Your rights are checked by the server
+you use, as for a local file. The job's `node` field and the Snapshots page
+show where the file lives. If that server is down, the download answers
+`503` and the restore fails, both naming the server; start it again, or keep
+job files in shared storage (S3, Azure or Google Cloud Storage) so they do
+not depend on one server.
 
 ### Restore a snapshot from another installation
 
@@ -285,6 +290,4 @@ passphrase.
 ## Not yet
 
 Files in S3, Azure or GCS, encrypted exports,
-and Cassandra snapshot backups (phase 3) are planned. Today job files are
-kept on the node that ran the job; with several nodes serving the UI, put
-`[jobs] dir` on a shared volume.
+and Cassandra snapshot backups (phase 3) are planned.

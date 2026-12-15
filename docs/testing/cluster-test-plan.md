@@ -66,6 +66,10 @@ collect `/api/v1/cluster` and `/metrics` from every server, and check the
 ledger against Cassandra. Results go to a report with one row per test and
 the measurements above.
 
+Phase 4 (P2, P4, P6, P8 and the T13 gate) runs against servers installed
+with the bundle, in one command; see
+[tools/cluster-test/README.md](../../tools/cluster-test/README.md).
+
 ## Needed from you
 
 - SSH access to the extra servers (same key as the test server), and their

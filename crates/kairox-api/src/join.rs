@@ -651,10 +651,111 @@ pub struct StartResult {
     pub rpc: String,
 }
 
-#[utoipa::path(post, path = "/api/v1/cluster/start", tag = "cluster",
+/// The cluster address "Start a cluster" would give this server, and why.
+#[derive(Debug, Serialize, ToSchema, PartialEq, Eq)]
+pub struct StartAddress {
+    /// `ip:port` other servers dial.
+    pub rpc: String,
+    /// Where it came from: `configured` (the "Cluster address for others"
+    /// setting), `listen` (the cluster port is bound to one address),
+    /// `seeds` (this host's address towards the configured seeds),
+    /// `browser` (the address this page was opened on) or `route` (this
+    /// host's address on its default route).
+    pub source: String,
+}
+
+/// Optional body of `POST /api/v1/cluster/start`.
+#[derive(Debug, Default, Deserialize, ToSchema)]
+pub struct StartBody {
+    /// The cluster address other servers should use, `ip` or `ip:port`.
+    /// Empty: the one `GET /api/v1/cluster/start` suggests.
+    #[serde(default)]
+    pub rpc: Option<String>,
+}
+
+/// Pick the address the others reach this server on. In order: the
+/// configured advertise address; the cluster listen address when it is a
+/// specific one; this host's address towards the first seed; the address
+/// the web UI was opened on; this host's address on its default route.
+/// Loopback and unspecified addresses are never picked from the automatic
+/// sources. `towards` gives this host's address on the route to an IP.
+pub(crate) fn choose_rpc_address(
+    configured: &str,
+    listen: &str,
+    seeds: &[String],
+    reached_on: Option<IpAddr>,
+    towards: impl Fn(IpAddr) -> Option<IpAddr>,
+) -> StartAddress {
+    let port = port_of(listen, 8091);
+    let pick =
+        |ip: IpAddr, source: &str| StartAddress { rpc: SocketAddr::new(ip, port).to_string(), source: source.into() };
+    let usable = |ip: &IpAddr| !ip.is_loopback() && !ip.is_unspecified() && !ip.is_multicast();
+    let configured = configured.trim();
+    if !configured.is_empty() {
+        let rpc = match configured.parse::<IpAddr>() {
+            Ok(ip) => SocketAddr::new(ip, port).to_string(),
+            Err(_) if configured.contains(':') => configured.to_string(),
+            Err(_) => format!("{configured}:{port}"),
+        };
+        return StartAddress { rpc, source: "configured".into() };
+    }
+    if let Ok(a) = listen.parse::<SocketAddr>()
+        && usable(&a.ip())
+    {
+        return pick(a.ip(), "listen");
+    }
+    for seed in seeds {
+        let ip = seed.parse::<SocketAddr>().map(|a| a.ip()).or_else(|_| seed.parse::<IpAddr>()).ok().or_else(|| {
+            use std::net::ToSocketAddrs;
+            seed.to_socket_addrs().ok().and_then(|mut a| a.next()).map(|a| a.ip())
+        });
+        if let Some(ip) = ip.and_then(&towards).filter(usable) {
+            return pick(ip, "seeds");
+        }
+    }
+    if let Some(ip) = reached_on.filter(usable) {
+        return pick(ip, "browser");
+    }
+    let probe = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1));
+    let ip = towards(probe).filter(usable).unwrap_or(IpAddr::V4(Ipv4Addr::LOCALHOST));
+    pick(ip, "route")
+}
+
+/// The IP in a `Host` header, when it is one (`10.0.0.5:8080`, `[fe80::1]`).
+fn host_ip(headers: &axum::http::HeaderMap) -> Option<IpAddr> {
+    let h = headers.get(axum::http::header::HOST)?.to_str().ok()?.trim();
+    if let Ok(a) = h.parse::<SocketAddr>() {
+        return Some(a.ip());
+    }
+    h.trim_start_matches('[').trim_end_matches(']').parse().ok()
+}
+
+fn start_address(api: &Api, headers: &axum::http::HeaderMap) -> StartAddress {
+    let seeds: Vec<String> = match api.setting("cluster.discovery.seeds") {
+        Value::Array(a) => a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect(),
+        Value::String(s) => s.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect(),
+        _ => vec![],
+    };
+    choose_rpc_address(
+        &api.setting_str("cluster.rpc_advertise"),
+        &api.setting_str("cluster.rpc_listen"),
+        &seeds,
+        host_ip(headers),
+        local_ip_towards,
+    )
+}
+
+#[utoipa::path(get, path = "/api/v1/cluster/start", tag = "cluster",
+    responses((status = 200, description = "The cluster address Start a cluster would use; the admin may change it", body = StartAddress)))]
+pub async fn start_address_get(State(api): State<Ctx>, headers: axum::http::HeaderMap) -> Response {
+    Json(start_address(&api, &headers)).into_response()
+}
+
+#[utoipa::path(post, path = "/api/v1/cluster/start", tag = "cluster", request_body = StartBody,
     responses((status = 200, description = "Cluster turned on; the server restarts as its first member", body = StartResult),
+        (status = 400, description = "The address given is not an IP address"),
         (status = 409, description = "Already in a cluster, or not on Cassandra storage")))]
-pub async fn start(State(api): State<Ctx>) -> Response {
+pub async fn start(State(api): State<Ctx>, headers: axum::http::HeaderMap, body: axum::body::Bytes) -> Response {
     if api.cluster().is_some() {
         return bad(StatusCode::CONFLICT, "This server is already in a cluster.");
     }
@@ -667,9 +768,30 @@ pub async fn start(State(api): State<Ctx>) -> Response {
     let Some(settings) = api.settings.get().cloned() else {
         return bad(StatusCode::CONFLICT, "This server's settings cannot be changed from the web UI.");
     };
+    let b: StartBody = if body.iter().all(u8::is_ascii_whitespace) {
+        StartBody::default()
+    } else {
+        match serde_json::from_slice(&body) {
+            Ok(b) => b,
+            Err(e) => return bad(StatusCode::BAD_REQUEST, format!("Invalid body: {e}")),
+        }
+    };
     let rpc_port = port_of(&api.setting_str("cluster.rpc_listen"), 8091);
-    let ip = local_ip_towards(IpAddr::V4(GROUP)).unwrap_or(IpAddr::V4(Ipv4Addr::LOCALHOST));
-    let rpc = SocketAddr::new(ip, rpc_port).to_string();
+    let rpc = match b.rpc.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        None => start_address(&api, &headers).rpc,
+        Some(given) => match (given.parse::<SocketAddr>(), given.parse::<IpAddr>()) {
+            (Ok(a), _) => a.to_string(),
+            (_, Ok(ip)) => SocketAddr::new(ip, rpc_port).to_string(),
+            _ => {
+                return bad(
+                    StatusCode::BAD_REQUEST,
+                    format!(
+                        "{given} is not an IP address: type this server's address as the others reach it, such as 10.0.0.5"
+                    ),
+                );
+            }
+        },
+    };
     let node_id = host_name(&api);
     let mut secret = api.setting_str("cluster.secret");
     if secret.len() < 16 {
@@ -681,6 +803,8 @@ pub async fn start(State(api): State<Ctx>) -> Response {
     v.insert("cluster.secret".into(), Value::String(secret));
     v.insert("cluster.discovery.method".into(), Value::String("seeds".into()));
     v.insert("cluster.discovery.seeds".into(), json!([rpc]));
+    // Advertise exactly that address after the restart, not one found again.
+    v.insert("cluster.rpc_advertise".into(), Value::String(rpc.clone()));
     if let Err(r) = settings.update(v) {
         return (StatusCode::BAD_REQUEST, Json(r)).into_response();
     }
@@ -1085,6 +1209,51 @@ fn start_responder(api: &Ctx) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Run-2 field report: Start a cluster advertised the server's other
+    /// network address (the one on the multicast route), not the configured
+    /// or the one the admin used.
+    #[test]
+    fn start_address_selection() {
+        let lan: IpAddr = "10.0.0.5".parse().unwrap();
+        let other: IpAddr = "172.17.0.1".parse().unwrap();
+        // Towards 10.0.0.0/8 the LAN address, anywhere else the other one.
+        let towards = |to: IpAddr| Some(if to.to_string().starts_with("10.") { lan } else { other });
+        let c = |cfg: &str, listen: &str, seeds: &[&str], host: Option<&str>| {
+            let seeds: Vec<String> = seeds.iter().map(|s| s.to_string()).collect();
+            let a = choose_rpc_address(cfg, listen, &seeds, host.map(|h| h.parse().unwrap()), towards);
+            (a.rpc, a.source)
+        };
+        let s = |a: &str, b: &str| (a.to_string(), b.to_string());
+        // Configured wins, with or without a port.
+        assert_eq!(
+            c("10.9.9.9:7000", "0.0.0.0:8091", &["10.0.0.7:8091"], Some("10.0.0.5")),
+            s("10.9.9.9:7000", "configured")
+        );
+        assert_eq!(c("10.9.9.9", "0.0.0.0:8092", &[], None), s("10.9.9.9:8092", "configured"));
+        assert_eq!(c("kx1.plant", "0.0.0.0:8091", &[], None), s("kx1.plant:8091", "configured"));
+        // A specific listen address.
+        assert_eq!(c("", "10.0.0.8:8091", &[], Some("172.17.0.1")), s("10.0.0.8:8091", "listen"));
+        // The interface towards the seeds.
+        assert_eq!(c("", "0.0.0.0:8091", &["10.0.0.7:8091"], Some("172.17.0.1")), s("10.0.0.5:8091", "seeds"));
+        // No seeds: the address the UI was opened on, loopback skipped.
+        assert_eq!(c("", "0.0.0.0:8091", &[], Some("10.0.0.5")), s("10.0.0.5:8091", "browser"));
+        assert_eq!(c("", "0.0.0.0:8091", &[], Some("127.0.0.1")), s("172.17.0.1:8091", "route"));
+        assert_eq!(c("", "[::]:8091", &[], None).1, "route");
+    }
+
+    #[test]
+    fn host_header_ip() {
+        let h = |v: &str| {
+            let mut m = axum::http::HeaderMap::new();
+            m.insert(axum::http::header::HOST, v.parse().unwrap());
+            host_ip(&m)
+        };
+        assert_eq!(h("10.0.0.5:8080"), Some("10.0.0.5".parse().unwrap()));
+        assert_eq!(h("10.0.0.5"), Some("10.0.0.5".parse().unwrap()));
+        assert_eq!(h("[fe80::1]:8080"), Some("fe80::1".parse().unwrap()));
+        assert_eq!(h("kairox.plant:8080"), None);
+    }
 
     #[test]
     fn keys() {

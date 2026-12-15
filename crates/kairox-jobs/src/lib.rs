@@ -338,6 +338,20 @@ impl From<Error> for SubmitError {
 }
 
 /// A job file to send: a local path, or a stream from object storage.
+/// Reads a job file from another cluster node's local job storage
+/// (implemented over the cluster's gRPC API by the server).
+#[async_trait::async_trait]
+pub trait PeerFiles: Send + Sync {
+    /// File `name` of job `id`, held by node `node`: its size and bytes.
+    /// The error names the node and says why (down, file gone).
+    async fn read(
+        &self,
+        node: &str,
+        id: &str,
+        name: &str,
+    ) -> std::result::Result<(u64, futures::stream::BoxStream<'static, std::io::Result<bytes::Bytes>>), String>;
+}
+
 pub enum FileBody {
     Local(PathBuf),
     Remote { size: u64, stream: futures::stream::BoxStream<'static, std::io::Result<bytes::Bytes>> },
@@ -375,6 +389,8 @@ pub(crate) struct Inner {
     leader: std::sync::OnceLock<Box<dyn Fn() -> bool + Send + Sync>>,
     /// This node's cluster id, recorded on the jobs it runs.
     node: std::sync::OnceLock<String>,
+    /// Reaches files on other nodes' disks.
+    peers: std::sync::OnceLock<Arc<dyn PeerFiles>>,
 }
 
 impl Inner {
@@ -442,6 +458,7 @@ impl Jobs {
                 snapshots: Default::default(),
                 leader: Default::default(),
                 node: Default::default(),
+                peers: Default::default(),
             }),
         };
         let mut restart = Vec::new();
@@ -525,6 +542,11 @@ impl Jobs {
     /// This node's id in a cluster, recorded on the jobs it runs.
     pub fn set_node(&self, id: &str) {
         let _ = self.inner.node.set(id.to_string());
+    }
+
+    /// How to read files another node holds (in a cluster without job storage).
+    pub fn set_peer_files(&self, p: Arc<dyn PeerFiles>) {
+        let _ = self.inner.peers.set(p);
     }
 
     /// The node whose disk holds the files of `job`, when that is another
@@ -743,14 +765,24 @@ impl Jobs {
         Some(storage::test_connection(cfg).await)
     }
 
-    /// A finished job's file, on local disk or in object storage.
+    /// A finished job's file, on local disk, in object storage, or on the
+    /// disk of the cluster node that ran the job (streamed from there).
     pub async fn open_file(&self, id: &str, name: &str) -> Result<Option<FileBody>> {
         let Some(job) = self.inner.get(id) else { return Ok(None) };
         if job.status != Status::Succeeded || !safe_name(name) || !job.files.iter().any(|f| f.name == name) {
             return Ok(None);
         }
         if job.location.is_none() {
-            return Ok(self.file(id, name).map(FileBody::Local));
+            if let Some(p) = self.file(id, name) {
+                return Ok(Some(FileBody::Local(p)));
+            }
+            return match (self.held_elsewhere(&job), self.inner.peers.get()) {
+                (Some(node), Some(peers)) => {
+                    let (size, stream) = peers.read(&node, id, name).await.map_err(Error::Unavailable)?;
+                    Ok(Some(FileBody::Remote { size, stream }))
+                }
+                _ => Ok(None),
+            };
         }
         match &self.inner.remote {
             Some(r) => {

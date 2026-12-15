@@ -244,7 +244,10 @@ export const api = {
   cluster: () => request<ClusterView>('/api/v1/cluster'),
   clusterStorage: () => request<StorageView>('/api/v1/cluster/storage'),
   /** Turn the cluster on with this server as its first member; it restarts. */
-  clusterStart: () => request<{ node_id: string; rpc: string }>('/api/v1/cluster/start', post({})),
+  clusterStart: (rpc?: string) =>
+    request<{ node_id: string; rpc: string }>('/api/v1/cluster/start', post(rpc ? { rpc } : {})),
+  /** The cluster address Start a cluster would use, and where it came from. */
+  clusterStartAddress: () => request<{ rpc: string; source: string }>('/api/v1/cluster/start'),
   joinKey: () => request<JoinKey>('/api/v1/cluster/join-key'),
   newJoinKey: () => request<JoinKey>('/api/v1/cluster/join-key', post({})),
   /** Servers waiting with the key in force: a network search, or one address. */

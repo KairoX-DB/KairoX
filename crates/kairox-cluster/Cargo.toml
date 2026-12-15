@@ -9,6 +9,7 @@ publish.workspace = true
 
 [dependencies]
 async-trait.workspace = true
+bytes.workspace = true
 futures.workspace = true
 kairox-core.workspace = true
 kairox-storage.workspace = true
@@ -17,6 +18,7 @@ mdns-sd.workspace = true
 prost.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
 subtle.workspace = true
 tokio.workspace = true
 tokio-stream.workspace = true

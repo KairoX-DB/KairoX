@@ -679,7 +679,7 @@ async fn write_with_retry<S: Storage>(
                 // Only a rejection counts towards poison. `Unavailable` (overload,
                 // timeouts, too few replicas) is the backend being busy, even when its
                 // health check passes, so the batch waits for it however long it takes.
-                if !matches!(e, Error::Unavailable(_)) && inner.health().await.is_ok() {
+                if !e.is_transient() && inner.health().await.is_ok() {
                     failures_while_healthy += 1;
                     if failures_while_healthy >= POISON_ATTEMPTS {
                         match dead_letter(wal_dir, recs) {
@@ -820,9 +820,11 @@ impl<S: Storage + 'static> PointStore for BufferedStore<S> {
         let tail = self.tail_snapshot();
         let out = match self.inner.scan_with(metric, start, end, filter, opts).await {
             Ok(out) => out,
-            // The backend is down: answer with what the log still holds,
-            // marked partial, rather than nothing. With the tail turned off
-            // there is nothing to give, so the error stands.
+            // The backend is down (cannot be reached): answer with what the
+            // log still holds, marked partial, rather than nothing. With the
+            // tail turned off there is nothing to give, so the error stands.
+            // A reachable backend that times out or fails the read is not
+            // down: that error stands too (HTTP 504 / 5xx), never a partial.
             Err(Error::Unavailable(e)) if self.cfg.tail_max_points > 0 => {
                 tracing::warn!(metric, "storage unavailable, answering from the write-ahead log only: {e}");
                 crate::partial::mark();
@@ -1377,6 +1379,69 @@ mod tests {
         store.write(vec![pt(1, 10, "a")]).await.unwrap();
         let r = store.scan("m", 0, 100, &TagFilter::all()).await;
         assert!(matches!(r, Err(Error::Unavailable(_))), "{r:?}");
+    }
+
+    /// A reachable backend whose reads time out or fail (not down).
+    struct SlowReads(bool);
+
+    #[async_trait]
+    impl SeriesIndex for SlowReads {
+        async fn metric_names(&self) -> Result<Vec<String>> {
+            Ok(vec![])
+        }
+        async fn tag_names(&self) -> Result<Vec<String>> {
+            Ok(vec![])
+        }
+        async fn tag_values(&self) -> Result<Vec<String>> {
+            Ok(vec![])
+        }
+        async fn series(&self, _: &str, _: &TagFilter, _: Timestamp, _: Timestamp) -> Result<Vec<Tags>> {
+            Ok(vec![])
+        }
+    }
+
+    #[async_trait]
+    impl MetaStore for SlowReads {
+        async fn health(&self) -> Result<()> {
+            Ok(())
+        }
+    }
+
+    #[async_trait]
+    impl PointStore for SlowReads {
+        async fn write(&self, _: Vec<WriteBatch>) -> Result<()> {
+            Err(Error::Busy("overloaded".into()))
+        }
+        async fn scan(&self, _: &str, _: Timestamp, _: Timestamp, _: &TagFilter) -> Result<Vec<SeriesData>> {
+            if self.0 { Err(Error::Timeout("read timeout".into())) } else { Err(Error::Storage("read failure".into())) }
+        }
+        async fn delete_range(&self, _: &str, _: Timestamp, _: Timestamp, _: &TagFilter) -> Result<()> {
+            Ok(())
+        }
+        async fn delete_metric(&self, _: &str) -> Result<()> {
+            Ok(())
+        }
+    }
+
+    /// Run-2 field report: a query timing out on a reachable Cassandra was
+    /// answered from the log alone, marked partial. Only an outage does that;
+    /// a timeout or read failure stays an error, and the read is not partial.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn read_timeout_or_failure_is_an_error_not_partial() {
+        for timeout in [true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            let store =
+                BufferedStore::open(Arc::new(SlowReads(timeout)), BufferConfig::new(WalConfig::new(dir.path())))
+                    .unwrap();
+            store.write(vec![pt(1, 10, "a")]).await.unwrap();
+            let (r, partial) = crate::partial::scope(store.scan("m", 0, 100, &TagFilter::all())).await;
+            assert!(!partial);
+            if timeout {
+                assert!(matches!(r, Err(Error::Timeout(_))), "{r:?}");
+            } else {
+                assert!(matches!(r, Err(Error::Storage(_))), "{r:?}");
+            }
+        }
     }
 
     #[tokio::test(flavor = "multi_thread")]

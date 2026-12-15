@@ -40,6 +40,8 @@ pub trait LocalWriter: Send + Sync {
 }
 
 type StatsSource = Box<dyn Fn() -> NodeStats + Send + Sync>;
+/// Finds a finished job's file on this node's disk: job id and file name.
+type JobFiles = Box<dyn Fn(&str, &str) -> Option<std::path::PathBuf> + Send + Sync>;
 /// Runs an administrator's command on this node: kind (`leave`, `role`) and role.
 type CommandHandler = Box<dyn Fn(&str, &str) -> std::result::Result<String, String> + Send + Sync>;
 
@@ -93,6 +95,7 @@ pub struct Cluster {
     writer: OnceLock<Weak<dyn LocalWriter>>,
     stats_source: OnceLock<StatsSource>,
     commands: OnceLock<CommandHandler>,
+    job_files: OnceLock<JobFiles>,
     /// Members removed by an administrator, with the generation removed:
     /// gossip about that generation is ignored; a restart (newer generation) brings it back.
     forgotten: Mutex<HashMap<String, (i64, Instant)>>,
@@ -150,6 +153,7 @@ impl Cluster {
             writer: OnceLock::new(),
             stats_source: OnceLock::new(),
             commands: OnceLock::new(),
+            job_files: OnceLock::new(),
             forgotten: Mutex::new(HashMap::new()),
             found: Mutex::new(HashSet::new()),
             clocks: Mutex::new(HashMap::new()),
@@ -208,6 +212,41 @@ impl Cluster {
         f: impl Fn(&str, &str) -> std::result::Result<String, String> + Send + Sync + 'static,
     ) {
         let _ = self.commands.set(Box::new(f));
+    }
+
+    /// What finds a finished job's file on this node's disk, for other
+    /// nodes that serve its download or restore (`ReadJobFile`).
+    pub fn set_job_files(&self, f: impl Fn(&str, &str) -> Option<std::path::PathBuf> + Send + Sync + 'static) {
+        let _ = self.job_files.set(Box::new(f));
+    }
+
+    pub(crate) fn job_file(&self, id: &str, name: &str) -> Option<std::path::PathBuf> {
+        self.job_files.get().and_then(|f| f(id, name))
+    }
+
+    /// Stream file `name` of job `id` from member `node`, whose local job
+    /// storage holds it: its size and the bytes. The stream fails if the
+    /// transfer is cut off or the size or SHA-256 checksum does not match.
+    pub async fn read_job_file(
+        &self,
+        node: &str,
+        id: &str,
+        name: &str,
+    ) -> std::result::Result<(u64, crate::rpc::FileStream), String> {
+        let rpc = {
+            let t = self.table.lock().unwrap_or_else(|e| e.into_inner());
+            match t.get(node) {
+                None => return Err(format!("server {node}, which holds the file, is not in this cluster any more")),
+                Some(e) if !self.is_alive(e) => {
+                    return Err(format!(
+                        "server {node}, which holds the file, is down: start it again and retry, or keep job files in shared storage (Settings > Background jobs > Storage location)"
+                    ));
+                }
+                Some(e) => e.state.rpc.clone(),
+            }
+        };
+        let req = crate::proto::ReadJobFileRequest { job_id: id.into(), name: name.into(), from: self.id.clone() };
+        self.peers.read_job_file(&rpc, req).await.map_err(|e| format!("server {node}, which holds the file: {e}"))
     }
 
     pub(crate) fn run_command(&self, kind: &str, role: &str) -> std::result::Result<String, String> {

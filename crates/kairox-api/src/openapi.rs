@@ -23,7 +23,7 @@ use utoipa::{OpenApi, ToSchema};
     paths(
         write, query, query_tags, delete_points, delete_metric, metric_names, tag_names, tag_values, version,
         meta_service_keys, meta_keys, meta_get, meta_put, meta_delete, features, feature,
-        health_check, health_status, stats, crate::cluster::get, crate::cluster::storage, crate::join::start, crate::join::issue_key, crate::join::get_key, crate::join::find, crate::join::add, crate::join::joining, crate::join::wait, crate::join::stop_waiting, crate::join::hello, crate::join::accept, crate::join::remove_member, crate::join::change_role, crate::storage_join::control, crate::storage_join::set_copies, metrics, auth_status, auth_setup, auth_login, auth_logout, auth_password,
+        health_check, health_status, stats, crate::cluster::get, crate::cluster::storage, crate::join::start, crate::join::start_address_get, crate::join::issue_key, crate::join::get_key, crate::join::find, crate::join::add, crate::join::joining, crate::join::wait, crate::join::stop_waiting, crate::join::hello, crate::join::accept, crate::join::remove_member, crate::join::change_role, crate::storage_join::control, crate::storage_join::set_copies, metrics, auth_status, auth_setup, auth_login, auth_logout, auth_password,
         list_keys, create_key, update_key, revoke_key, list_lockouts, unlock_account, list_jobs, submit_job, import_job, upload_snapshot, get_job, cancel_job, delete_job,
         job_file, test_job_storage, list_schedules, create_schedule, delete_schedule, run_schedule, config_restore,
         list_rollups, create_rollup, get_rollup, update_rollup, delete_rollup, rollup_status, run_rollup,
@@ -49,7 +49,7 @@ use utoipa::{OpenApi, ToSchema};
         CertMode, CertField, CertTarget, CertInfo, CertMapping, NewCertMapping, CertAuthView, CertAuthUpdate,
         CertInspect, CertInspectResult, LimitTargetKind, LimitTarget, LimitValues, LimitRecord, LimitList,
         SettingSection, SettingAction, SettingChoice, SettingType, SettingSource, SettingEntry, SettingsView, SettingsChange, SettingsReset,
-        SettingsErrors, crate::cluster::ClusterView, crate::cluster::StorageView, crate::cluster::Advice, kairox_storage::StorageTopology, kairox_storage::StorageNode, kairox_storage::KeyspaceReplication, crate::cluster::ClusterCounters, kairox_cluster::Member, crate::join::JoinKey, crate::join::Candidate, crate::join::FindBody, crate::join::FindResult, crate::join::AddBody, crate::join::AddResult, crate::join::WaitBody, crate::join::JoiningView, crate::join::HelloBody, crate::join::StartResult, crate::join::RoleBody, crate::join::MemberChange, crate::storage_join::StorageControl, crate::storage_join::CopiesBody, crate::storage_join::CopiesResult,
+        SettingsErrors, crate::cluster::ClusterView, crate::cluster::StorageView, crate::cluster::Advice, kairox_storage::StorageTopology, kairox_storage::StorageNode, kairox_storage::KeyspaceReplication, crate::cluster::ClusterCounters, kairox_cluster::Member, crate::join::JoinKey, crate::join::Candidate, crate::join::FindBody, crate::join::FindResult, crate::join::AddBody, crate::join::AddResult, crate::join::WaitBody, crate::join::JoiningView, crate::join::HelloBody, crate::join::StartResult, crate::join::StartAddress, crate::join::StartBody, crate::join::RoleBody, crate::join::MemberChange, crate::storage_join::StorageControl, crate::storage_join::CopiesBody, crate::storage_join::CopiesResult,
         kairox_cluster::NodeStats, kairox_cluster::NodeRole,
         AssetLevel, AssetLevelList, Binding, AssetInput, Asset, AssetList, AssetChild, AssetDetail,
         AssetDeleted, LatestValue, AssetValue, AssetValues, CompressionMode, CompressionRule, CompressionRules,
@@ -1778,10 +1778,13 @@ fn cancel_job() {}
     security(("bearer" = []), ("basic" = [])))]
 fn delete_job() {}
 
-/// Download a file of a finished job.
+/// Download a file of a finished job. In a cluster without job storage, a
+/// file on another server's disk is fetched from that server; 503 names it
+/// when it is down.
 #[utoipa::path(get, path = "/api/v1/jobs/{id}/files/{name}", tag = "jobs",
     params(("id" = String, Path), ("name" = String, Path)),
-    responses((status = 200, content_type = "application/octet-stream", body = Vec<u8>), (status = 404, body = Errors)),
+    responses((status = 200, content_type = "application/octet-stream", body = Vec<u8>), (status = 404, body = Errors),
+        (status = 503, body = Errors)),
     security(("bearer" = []), ("basic" = [])))]
 fn job_file() {}
 
