@@ -18,14 +18,15 @@ Pre-releases use `-alpha.N`, `-beta.N` and `-rc.N`.
 
 ## What a release publishes
 
-Pushing a tag `vX.Y.Z` runs the release workflow, which:
+Publishing a GitHub Release `vX.Y.Z` runs the release workflow, which:
 
-1. Checks that the tag matches the version in `Cargo.toml`
-2. Builds the web UI and the `kairox` binary for x86_64 and aarch64 Linux
-3. Packages `kairox-<version>-<target>.tar.gz` with the UI, default config,
-   systemd unit and docs, plus SHA-256 checksums
+1. Stamps the tag's version into the program and the image
+2. Builds the Docker image natively for amd64 and arm64
+3. Packages the install bundles `kairox-<version>-linux-<arch>.zip` (and
+   `.tar.gz`): the image as a tar, the Compose file and the installer, plus
+   SHA-256 checksums, and test-installs each one
 4. Pushes `ghcr.io/kairox-db/kairox:<version>` (and `latest` for stable releases)
-5. Creates the GitHub Release with that version's CHANGELOG section as notes
+5. Attaches the bundles and checksums to the release
 
 ## Where planning lives
 

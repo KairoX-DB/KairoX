@@ -3,7 +3,7 @@ name: Release
 # Publishing a GitHub Release builds it. Create the release on GitHub
 # (Releases > Draft a new release, tag vX.Y.Z, Publish) or from a shell:
 #   gh release create v0.3.0 --generate-notes
-# The tag is the version: it is stamped into the binaries, the image and the
+# The tag is the version: it is stamped into the program, the image and the
 # install bundles, and every file is attached to that release. Pushing a tag
 # on its own does nothing; "Run workflow" rebuilds an existing release.
 on:
@@ -43,59 +43,6 @@ jobs:
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
           case "$version" in *-*) echo "prerelease=true" ;; *) echo "prerelease=false" ;; esac >> "$GITHUB_OUTPUT"
-
-  ui:
-    name: Build UI
-    needs: version
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-        with: { ref: "${{ env.TAG }}" }
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
-      - uses: dtolnay/rust-toolchain@stable
-      - run: scripts/release/set-version.sh "${{ needs.version.outputs.version }}"
-      - run: npm ci && npm run build
-        working-directory: frontend
-      - uses: actions/upload-artifact@v4
-        with: { name: ui, path: frontend/dist }
-
-  binaries:
-    name: Binary ${{ matrix.target }}
-    needs: [version, ui]
-    strategy:
-      matrix:
-        include:
-          - { target: x86_64-unknown-linux-gnu, runner: ubuntu-latest }
-          - { target: aarch64-unknown-linux-gnu, runner: ubuntu-24.04-arm }
-    runs-on: ${{ matrix.runner }}
-    steps:
-      - uses: actions/checkout@v7
-        with: { ref: "${{ env.TAG }}" }
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-        with: { key: "${{ matrix.target }}" }
-      - run: scripts/release/set-version.sh "${{ needs.version.outputs.version }}"
-      - run: cargo build --release --locked -p kairox-server
-      - uses: actions/download-artifact@v8
-        with: { name: ui, path: ui }
-      - name: Package
-        env:
-          VERSION: ${{ needs.version.outputs.version }}
-          TARGET: ${{ matrix.target }}
-        run: |
-          name="kairox-${VERSION}-${TARGET}"
-          mkdir -p "dist/$name"
-          cp target/release/kairox "dist/$name/"
-          cp -r ui "dist/$name/ui"
-          cp deploy/config/kairox.toml deploy/systemd/kairox.service README.md CHANGELOG.md LICENSE "dist/$name/"
-          tar -C dist -czf "dist/$name.tar.gz" "$name"
-          (cd dist && sha256sum "$name.tar.gz" > "$name.tar.gz.sha256")
-      - uses: actions/upload-artifact@v4
-        with: { name: "bin-${{ matrix.target }}", path: "dist/*.tar.gz*" }
 
   # Image and install bundle per architecture, each built on its own native
   # runner (no QEMU: emulated Rust builds take hours).
@@ -181,15 +128,14 @@ jobs:
 
   publish:
     name: Attach files to the release
-    needs: [version, binaries, bundle, image]
+    needs: [version, bundle, image]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v8
-        with: { pattern: "*-*", path: dist, merge-multiple: true }
+        with: { pattern: "bundle-*", path: dist, merge-multiple: true }
       - name: Upload
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          rm -rf dist/index.html dist/assets   # the ui artifact is not a release file
           ls -l dist
           gh release upload "$TAG" dist/kairox-* --clobber --repo "${{ github.repository }}"

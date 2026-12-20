@@ -1,6 +1,6 @@
 ---
 title: Downloads
-description: Get KairoX as a Linux tarball, a Docker image or source code.
+description: Get KairoX as an install bundle, a Docker image or source code.
 ---
 
 import { Card, CardGrid, LinkButton } from '@astrojs/starlight/components';
@@ -10,16 +10,16 @@ import LatestRelease from '../../../components/LatestRelease.astro';
 
 <LatestRelease />
 
-<LinkButton href="https://github.com/bisudw/KairoX/releases" variant="primary" icon="external">All releases on GitHub</LinkButton>
+<LinkButton href="https://github.com/KairoX-DB/KairoX/releases" variant="primary" icon="external">All releases on GitHub</LinkButton>
 
 ## Choose a package
 
 <CardGrid>
-  <Card title="Linux tarball" icon="seti:shell">
-    `kairox-<version>-x86_64-unknown-linux-gnu.tar.gz` and
-    `kairox-<version>-aarch64-unknown-linux-gnu.tar.gz`, each with a SHA-256
-    file. Contains the binary, web UI, default config and systemd unit.
-    [Install guide](../../install/linux/)
+  <Card title="Install bundle" icon="seti:shell">
+    `kairox-<version>-linux-amd64.zip` and `kairox-<version>-linux-arm64.zip`
+    (or `.tar.gz`), each with a SHA-256 file. Contains the Docker image, the
+    Compose file and an installer that asks for the data folder and port.
+    [Install guide](../../install/one-step/)
   </Card>
   <Card title="Docker image" icon="seti:docker">
     `ghcr.io/kairox-db/kairox:<version>`, and `latest` for stable releases.
@@ -27,8 +27,8 @@ import LatestRelease from '../../../components/LatestRelease.astro';
     [Docker guide](../../install/docker/)
   </Card>
   <Card title="Source code" icon="github">
-    Clone [bisudw/KairoX](https://github.com/bisudw/KairoX) or download the
-    source archive attached to each release.
+    Clone [KairoX-DB/KairoX](https://github.com/KairoX-DB/KairoX) or download the
+    source archive attached to each release (it cannot be installed as is).
     [Build guide](../../install/from-source/)
   </Card>
 </CardGrid>
@@ -39,12 +39,12 @@ import LatestRelease from '../../../components/LatestRelease.astro';
 docker pull ghcr.io/kairox-db/kairox:latest
 ```
 
-Browse tags on the [package page](https://github.com/bisudw/KairoX/pkgs/container/kairox).
+Browse tags on the [package page](https://github.com/KairoX-DB/KairoX/pkgs/container/kairox).
 
 ## Verify a download
 
 ```sh
-sha256sum -c kairox-<version>-<target>.tar.gz.sha256
+sha256sum -c kairox-<version>-linux-amd64.zip.sha256
 ```
 
 ## Pre-releases
