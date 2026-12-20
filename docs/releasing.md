@@ -58,7 +58,7 @@ the release workflow stamps the tag's version into `Cargo.toml`,
      `uninstall.sh`, `kairoxctl` and the default config,
    - installs each bundle on its runner and checks it (`scripts/release/smoke-test.sh`):
      health, admin login, a write and a read back, and a second install as an upgrade,
-   - pushes `ghcr.io/bisudw/kairox:<version>` (multi-arch; plus `<major>.<minor>`
+   - pushes `ghcr.io/kairox-db/kairox:<version>` (multi-arch; plus `<major>.<minor>`
      and `latest` for non-pre-releases),
    - attaches every file and its `.sha256` to the release.
 

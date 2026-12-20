@@ -24,7 +24,7 @@ Pushing a tag `vX.Y.Z` runs the release workflow, which:
 2. Builds the web UI and the `kairox` binary for x86_64 and aarch64 Linux
 3. Packages `kairox-<version>-<target>.tar.gz` with the UI, default config,
    systemd unit and docs, plus SHA-256 checksums
-4. Pushes `ghcr.io/bisudw/kairox:<version>` (and `latest` for stable releases)
+4. Pushes `ghcr.io/kairox-db/kairox:<version>` (and `latest` for stable releases)
 5. Creates the GitHub Release with that version's CHANGELOG section as notes
 
 ## Where planning lives

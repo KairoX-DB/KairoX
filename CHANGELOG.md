@@ -8,6 +8,9 @@ All notable changes to KairoX are recorded here. The format follows
 
 ### Changed
 
+- The install bundle's `install.sh` asks on a first install for the data
+  folder, the port and whether a login is required, shows the answers and
+  installs after you confirm. `--yes` skips the questions.
 - The write-ahead log catches up into Cassandra faster: each server writes
   up to 8 chunks at once (new setting `wal.flush_concurrency`, 1 to 64),
   still acknowledged in log order. After the 280,000 points/s gate the

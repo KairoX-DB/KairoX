@@ -4,6 +4,7 @@
 #   sudo ./install.sh                 install, or upgrade an existing install
 #   sudo ./install.sh --port 8081     serve the web UI and API on another port
 #   sudo ./install.sh --secure        every data request needs a login or API key
+#   sudo ./install.sh --yes           take the defaults without asking
 #   sudo ./install.sh --help
 #
 # What it does: installs Docker if it is missing, loads the KairoX image that
@@ -24,6 +25,8 @@ ACCESS_MODE=""
 CASSANDRA_IMAGE_OPT=""
 CASSANDRA_IMAGE_DEFAULT="cassandra:5.0"
 MIN_CASSANDRA="5.0.7"
+ASSUME_YES=no
+answer=""
 KAIROX_UID=10001                       # the user the KairoX image runs as
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
@@ -45,6 +48,7 @@ Options:
   --open          anyone who can reach the port can read and write (KairosDB behaviour; default)
   --cassandra-image IMAGE   Cassandra image to use (default $CASSANDRA_IMAGE_DEFAULT, 5.0.7 or newer)
   --data PATH     data folder (default $DATA_DIR_DEFAULT, or the one already installed)
+  -y, --yes       do not ask; use the options given and the defaults
   -h, --help      this help
 EOF
 }
@@ -62,6 +66,7 @@ while [ $# -gt 0 ]; do
     --open) ACCESS_MODE=passwordless; shift ;;
     --cassandra-image) CASSANDRA_IMAGE_OPT="${2:?}"; shift 2 ;;
     --data) DATA_DIR="${2:?}"; shift 2 ;;
+    -y|--yes) ASSUME_YES=yes; shift ;;
     -h|--help) usage; exit 0 ;;
     *) usage; die "unknown option: $1" ;;
   esac
@@ -85,6 +90,38 @@ printf '%sKairoX %s installer%s\n' "$B" "$VERSION" "$N"
 ENV_FILE="$APP_DIR/.env"
 prev() { [ -f "$ENV_FILE" ] && sed -n "s/^$1=//p" "$ENV_FILE" | tail -n1 || true; }
 UPGRADE=no; [ -f "$ENV_FILE" ] && UPGRADE=yes
+# A first install run from a terminal asks for what was not given as an option.
+ask() { # ask VAR "question" default
+  local reply
+  read -r -p "    $2 [$3]: " reply </dev/tty || reply=""
+  printf -v "$1" '%s' "${reply:-$3}"
+}
+if [ "$UPGRADE" = no ] && [ "$ASSUME_YES" = no ] && [ -t 0 ] && [ -r /dev/tty ]; then
+  step "Settings (press Enter to keep the default)"
+  while :; do
+    if [ -z "$DATA_DIR" ]; then
+      ask DATA_DIR "Data folder for the database and write-ahead log; put it on your largest disk" "$DATA_DIR_DEFAULT"
+    fi
+    case "$DATA_DIR" in
+      /*) break ;;
+      *) warn "the data folder must be a full path such as /data/kairox"; DATA_DIR="" ;;
+    esac
+  done
+  if [ -z "$PORT" ]; then
+    while :; do
+      ask PORT "Port for the web UI and API" 8080
+      case "$PORT" in ''|*[!0-9]*) warn "the port must be a number" ;; *) break ;; esac
+    done
+  fi
+  if [ -z "$ACCESS_MODE" ]; then
+    ask answer "Require a login or API key for every data request? (y/N)" n
+    case "$answer" in [yY]*) ACCESS_MODE=authenticated ;; *) ACCESS_MODE=passwordless ;; esac
+  fi
+  printf '\n    Data folder: %s\n    Port:        %s\n    Access:      %s\n' "$DATA_DIR" "$PORT" \
+    "$([ "$ACCESS_MODE" = authenticated ] && echo 'login or API key required' || echo 'open (like KairosDB)')"
+  ask answer "Install with these settings? (Y/n)" y
+  case "$answer" in [nN]*) die "nothing was installed. Run it again, or pass the settings as options (see --help)." ;; esac
+fi
 PORT="${PORT:-$(prev KAIROX_PORT)}"; PORT="${PORT:-8080}"
 ACCESS_MODE="${ACCESS_MODE:-$(prev KAIROX_ACCESS_MODE)}"; ACCESS_MODE="${ACCESS_MODE:-passwordless}"
 CASSANDRA_IMAGE="${CASSANDRA_IMAGE_OPT:-$(prev CASSANDRA_IMAGE)}"; CASSANDRA_IMAGE="${CASSANDRA_IMAGE:-$CASSANDRA_IMAGE_DEFAULT}"
