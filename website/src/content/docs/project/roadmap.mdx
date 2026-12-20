@@ -155,11 +155,12 @@ accepted in 30 minutes at 279,984 points/s, none refused, with one server
 killed at minute 10, and every point stored exactly once.
 
 <Aside type="note" title="Known limit">
-At the full 280,000 points/s on three servers, Cassandra takes about
-40 minutes after the load to catch up (with 2 or 3 copies of the data).
-Points wait safely in each server's write-ahead log until then and queries
-already include them. Faster writing into Cassandra is planned for a later
-release.
+At the full 280,000 points/s on three servers with 8 cores each, Cassandra
+takes about 30 minutes after the load to catch up (2 copies of the data);
+it was 40 minutes before each server wrote several batches at once.
+Cassandra's CPU is now the limit. Points wait safely in each server's
+write-ahead log until then and queries already include them. Fewer, larger
+writes into Cassandra are planned for a later release.
 </Aside>
 
 ### V2 (after 1.0)

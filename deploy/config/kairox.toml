@@ -76,6 +76,7 @@ max_bytes = 10737418240               # 10 GiB budget; writes get 503 when it is
 segment_bytes = 67108864              # 64 MiB
 sync = "fsync"                        # fsync | os
 replay_points_per_sec = 0             # cap on catch-up rate into Cassandra (0 = none)
+flush_concurrency = 8                 # WAL chunks written to Cassandra at once (1 = one at a time)
 tail_max_points = 1000000             # unflushed points kept in memory so queries see them (0 = none)
 
 # Background jobs: export, import, configuration backup.

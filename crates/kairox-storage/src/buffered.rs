@@ -165,7 +165,14 @@ pub struct BufferConfig {
     /// Unflushed points kept in memory for queries (0: none). Beyond it the
     /// oldest leave memory first and show up once flushed. Default 1,000,000.
     pub tail_max_points: usize,
+    /// Chunks of the log written to the backend at once. They are acked in
+    /// log order, so a crash replays from the oldest unwritten chunk.
+    /// Default 8; 1 writes one chunk at a time.
+    pub flush_concurrency: usize,
 }
+
+/// Default for [`BufferConfig::flush_concurrency`].
+pub const DEFAULT_FLUSH_CONCURRENCY: usize = 8;
 
 impl BufferConfig {
     pub fn new(wal: WalConfig) -> Self {
@@ -175,6 +182,7 @@ impl BufferConfig {
             replay_points_per_sec: 0,
             drain_timeout: Duration::from_secs(30),
             tail_max_points: DEFAULT_TAIL_POINTS,
+            flush_concurrency: DEFAULT_FLUSH_CONCURRENCY,
         }
     }
 }
@@ -584,44 +592,68 @@ async fn flusher<S: Storage + 'static>(
     tail: Arc<Mutex<Tail>>,
     cfg: BufferConfig,
 ) {
+    use futures::StreamExt;
+    use futures::stream::FuturesOrdered;
+
     let mut head = wal.subscribe();
     let mut reader: Option<WalReader> = Some(wal.reader(wal.acked() + 1));
     let max_bytes = cfg.max_batch_points.saturating_mul(24).max(1 << 16);
+    let depth = cfg.flush_concurrency.max(1);
     let started = Instant::now();
     let mut budget_points: u64 = 0;
+    // Chunks being written, oldest first. Each yields (last lsn, points);
+    // they complete in log order, so acks never skip an unwritten chunk.
+    let mut inflight = FuturesOrdered::new();
     loop {
-        // Read the next chunk off the async runtime.
-        let mut r = reader.take().expect("reader present");
-        let res = tokio::task::spawn_blocking(move || {
-            let out = r.read(max_bytes);
-            (r, out)
-        })
-        .await;
-        let (r, recs) = match res {
-            Ok(v) => v,
-            Err(e) => {
-                tracing::error!(error = %e, "wal reader task failed");
-                return;
+        // Fill the pipeline while the log has records. The speed limit, when
+        // set, keeps one chunk in flight so it stays exact.
+        let limit = if cfg.replay_points_per_sec > 0 { 1 } else { depth };
+        let mut caught_up = false;
+        while inflight.len() < limit {
+            // Read the next chunk off the async runtime.
+            let mut r = reader.take().expect("reader present");
+            let res = tokio::task::spawn_blocking(move || {
+                let out = r.read(max_bytes);
+                (r, out)
+            })
+            .await;
+            let (r, recs) = match res {
+                Ok(v) => v,
+                Err(e) => {
+                    tracing::error!(error = %e, "wal reader task failed");
+                    return;
+                }
+            };
+            reader = Some(r);
+            let recs = match recs {
+                Ok(r) => r,
+                Err(e) => {
+                    tracing::error!(error = %e, "wal: read failed; retrying");
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                    break;
+                }
+            };
+            if recs.is_empty() {
+                caught_up = true;
+                break;
             }
-        };
-        reader = Some(r);
-        let recs = match recs {
-            Ok(r) => r,
-            Err(e) => {
-                tracing::error!(error = %e, "wal: read failed; retrying");
-                tokio::time::sleep(Duration::from_secs(1)).await;
-                continue;
-            }
-        };
-        if recs.is_empty() {
-            // Caught up: wait for new records.
-            if head.changed().await.is_err() {
-                return;
+            let last = recs.last().map(|r| r.0).expect("non-empty");
+            let (inner, state, dir) = (inner.clone(), state.clone(), cfg.wal.dir.clone());
+            inflight.push_back(async move {
+                let points = write_with_retry(inner.as_ref(), &recs, &state, &dir).await;
+                (last, points)
+            });
+        }
+        if inflight.is_empty() {
+            if caught_up {
+                // Caught up: wait for new records.
+                if head.changed().await.is_err() {
+                    return;
+                }
             }
             continue;
         }
-        let last = recs.last().map(|r| r.0).expect("non-empty");
-        let points: u64 = write_with_retry(inner.as_ref(), &recs, &state, &cfg.wal.dir).await;
+        let Some((last, points)) = inflight.next().await else { continue };
 
         if cfg.replay_points_per_sec > 0 {
             budget_points += points;
@@ -1081,6 +1113,102 @@ mod tests {
         async fn delete_metric(&self, m: &str) -> Result<()> {
             self.inner.delete_metric(m).await
         }
+    }
+
+    /// Counts writes in flight and holds each one for a while, like a
+    /// Cassandra round trip under load.
+    struct Slow {
+        inner: MemoryStore,
+        now: AtomicU64,
+        peak: AtomicU64,
+    }
+
+    #[async_trait]
+    impl SeriesIndex for Slow {
+        async fn metric_names(&self) -> Result<Vec<String>> {
+            self.inner.metric_names().await
+        }
+        async fn tag_names(&self) -> Result<Vec<String>> {
+            self.inner.tag_names().await
+        }
+        async fn tag_values(&self) -> Result<Vec<String>> {
+            self.inner.tag_values().await
+        }
+        async fn series(&self, m: &str, f: &TagFilter, s: Timestamp, e: Timestamp) -> Result<Vec<Tags>> {
+            self.inner.series(m, f, s, e).await
+        }
+    }
+
+    #[async_trait]
+    impl MetaStore for Slow {
+        async fn health(&self) -> Result<()> {
+            Ok(())
+        }
+    }
+
+    #[async_trait]
+    impl PointStore for Slow {
+        async fn write(&self, b: Vec<WriteBatch>) -> Result<()> {
+            let n = self.now.fetch_add(1, Ordering::SeqCst) + 1;
+            self.peak.fetch_max(n, Ordering::SeqCst);
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            self.now.fetch_sub(1, Ordering::SeqCst);
+            self.inner.write(b).await
+        }
+        async fn scan(&self, m: &str, s: Timestamp, e: Timestamp, f: &TagFilter) -> Result<Vec<SeriesData>> {
+            self.inner.scan(m, s, e, f).await
+        }
+        async fn delete_range(&self, m: &str, s: Timestamp, e: Timestamp, f: &TagFilter) -> Result<()> {
+            self.inner.delete_range(m, s, e, f).await
+        }
+        async fn delete_metric(&self, m: &str) -> Result<()> {
+            self.inner.delete_metric(m).await
+        }
+    }
+
+    /// Gate finding: catching up after the 280k load took 40 min because the
+    /// log went to Cassandra one chunk at a time. Chunks now overlap, are all
+    /// stored, and the log is acked to the end.
+    async fn backlog_with(depth: usize) -> (u64, usize, BufferStats) {
+        let dir = tempfile::tempdir().unwrap();
+        let backend = Arc::new(Slow { inner: MemoryStore::new(), now: AtomicU64::new(0), peak: AtomicU64::new(0) });
+        let cfg = BufferConfig {
+            max_batch_points: 1,
+            flush_concurrency: depth,
+            tail_max_points: 0,
+            ..BufferConfig::new(WalConfig::new(dir.path()))
+        };
+        let store = BufferedStore::open(backend.clone(), cfg).unwrap();
+        // Records bigger than one read chunk (64 KiB), so each is its own chunk.
+        let writes = (0..24i64).map(|i| {
+            let points = (0..6_000i64).map(|j| kairox_core::Point::new(i * 10_000 + j, Value::Long(j))).collect();
+            store.write(vec![WriteBatch {
+                name: "m".into(),
+                tags: [("h".to_string(), "1".to_string())].into(),
+                points,
+            }])
+        });
+        futures::future::try_join_all(writes).await.unwrap();
+        store.flush(Duration::from_secs(60)).await.unwrap();
+        (backend.peak.load(Ordering::SeqCst), count(&store).await, store.stats())
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn backlog_flushes_several_chunks_at_once() {
+        let (peak, n, st) = backlog_with(DEFAULT_FLUSH_CONCURRENCY).await;
+        assert!(peak > 1, "chunks overlapped: peak {peak}");
+        assert!(peak <= DEFAULT_FLUSH_CONCURRENCY as u64, "peak {peak}");
+        assert_eq!(n, 24 * 6_000);
+        assert_eq!(st.flushed_lsn, st.head_lsn, "{st:?}");
+        assert_eq!(st.flushed_points, 24 * 6_000);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn flush_concurrency_one_writes_one_chunk_at_a_time() {
+        let (peak, n, st) = backlog_with(1).await;
+        assert_eq!(peak, 1);
+        assert_eq!(n, 24 * 6_000);
+        assert_eq!(st.flushed_lsn, st.head_lsn, "{st:?}");
     }
 
     /// Gate finding: an overloaded Cassandra timed out while healthy and batches

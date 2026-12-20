@@ -119,6 +119,15 @@ Cassandra at about 4 MB/s. Points waited safely in the write-ahead log (up
 to 4.5 GB per server) and queries included them meanwhile. This is accepted
 as a known limit for phase 4; faster writing into Cassandra comes later.
 
+**Rerun on 20 December 2026** with `wal.flush_concurrency` (each server
+writes up to 8 chunks of its backlog at once): 504,000,000 points at
+279,969/s, 0 refused, 0 errors, kx3 killed at minute 10; the catch-up took
+about 30 minutes (1,794 s) instead of 40. Cassandra was then the limit:
+its CPU ran at 5.3 to 6.8 of 8 cores with client requests queued, while
+local write latency stayed under 1 ms and the disks were not busy. The
+point count could not be read back during the catch-up (queries timed
+out under that load); the earlier runs checked it exactly.
+
 Bugs found by these runs and fixed before the final run: queries failed
 while Cassandra was down; the signature switches were per server; a snapshot
 could not be restored on a fresh install; the data folder was readable by

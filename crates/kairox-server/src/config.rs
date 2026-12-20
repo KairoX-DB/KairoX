@@ -227,6 +227,8 @@ pub struct WalSettings {
     /// Unflushed points kept in memory so queries see them (0 = none).
     /// Default 1,000,000.
     pub tail_max_points: u64,
+    /// Chunks of the WAL written to Cassandra at once. Default 8.
+    pub flush_concurrency: u32,
 }
 
 impl Default for WalSettings {
@@ -238,6 +240,7 @@ impl Default for WalSettings {
             sync: SyncMode::Fsync,
             replay_points_per_sec: 0,
             tail_max_points: kairox_storage::buffered::DEFAULT_TAIL_POINTS as u64,
+            flush_concurrency: kairox_storage::buffered::DEFAULT_FLUSH_CONCURRENCY as u32,
         }
     }
 }
@@ -834,6 +837,13 @@ pub fn registry() -> Registry {
                 .default(0)
                 .unit("points/s")
                 .help("Limit on how fast saved data is sent to Cassandra after an outage, to spare a recovering cluster. 0 means no limit."),
+        )
+        .add(
+            Setting::int("wal.flush_concurrency", "Catch-up parallel writes", 1, 64)
+                .default(kairox_storage::buffered::DEFAULT_FLUSH_CONCURRENCY as i64)
+                .advanced()
+                .unit("batches")
+                .help("Batches of saved data sent to Cassandra at once. More batches catch up faster after a burst or an outage, if Cassandra has room."),
         )
         .add(
             Setting::int("wal.tail_max_points", "Unsaved points in queries", 0, 100_000_000)
