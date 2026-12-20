@@ -6,6 +6,13 @@ All notable changes to KairoX are recorded here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- The write-ahead log catches up into Cassandra faster: each server writes
+  up to 8 chunks at once (new setting `wal.flush_concurrency`, 1 to 64),
+  still acknowledged in log order. After the 280,000 points/s gate the
+  catch-up took about 30 minutes instead of 40.
+
 ### Fixed
 
 - A job file (database snapshot, export) on one server's disk now downloads
