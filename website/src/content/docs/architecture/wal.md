@@ -53,7 +53,9 @@ queries fail with 503 as before.
 3. When the budget is used up, the node answers **`503`**. Clients slow down; nothing is silently dropped.
 4. When Cassandra returns, the WAL is **replayed oldest first**, optionally
    capped by `replay_points_per_sec` so catch-up does not overload the
-   cluster.
+   cluster. Up to `flush_concurrency` chunks (default 8) are written at
+   once and acknowledged in log order, so a crash replays from the oldest
+   unwritten chunk.
 
 ## Dead letters
 

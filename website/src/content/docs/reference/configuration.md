@@ -82,6 +82,7 @@ kairox`) after renewing the files. See [TLS](../../security/tls/).
 | `segment_bytes` | `67108864` (64 MiB) | Segment file size |
 | `sync` | `"fsync"` | `fsync`: acknowledge after fsync. `os`: acknowledge after the OS write (faster, may lose the last moments on power loss). |
 | `replay_points_per_sec` | `0` | Cap on catch-up rate into Cassandra after an outage (0 = no cap) |
+| `flush_concurrency` | `8` | WAL chunks written to Cassandra at once. Higher catches up faster if Cassandra has room; acks stay in log order. With `replay_points_per_sec` set, one at a time. |
 | `tail_max_points` | `1000000` | Unflushed points kept in memory so queries include them (0 = off) |
 
 See [Write-ahead log](../../architecture/wal/).
