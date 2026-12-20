@@ -66,7 +66,7 @@ export default defineConfig({
               items: [
                 { label: 'Overview', slug: 'install' },
                 { label: 'One-step install', slug: 'install/one-step' },
-                { label: 'Linux packages', slug: 'install/linux' },
+                { label: 'Linux without Docker', slug: 'install/linux' },
                 { label: 'Docker', slug: 'install/docker' },
                 { label: 'systemd service', slug: 'install/systemd' },
                 { label: 'Kubernetes (Helm)', slug: 'install/kubernetes' },

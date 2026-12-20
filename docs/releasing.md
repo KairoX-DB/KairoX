@@ -50,8 +50,6 @@ the release workflow stamps the tag's version into `Cargo.toml`,
    A tag with a suffix (`v0.3.0-rc.1`) should be marked as a pre-release.
 4. Publishing starts the [release workflow](../.github/workflows/release.yml), which:
    - stamps the version from the tag,
-   - builds the UI and the `kairox` binary for `x86_64` and `aarch64` Linux and
-     packages `kairox-<version>-<target>.tar.gz` (binary, UI, config, systemd unit),
    - builds the Docker image natively on an amd64 and an arm64 runner,
    - packages the one-step install bundles `kairox-<version>-linux-<arch>.zip`
      (and `.tar.gz`): the image as a tar, the Compose file, `install.sh`,

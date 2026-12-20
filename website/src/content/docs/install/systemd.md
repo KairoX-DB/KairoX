@@ -3,10 +3,12 @@ title: systemd service
 description: Run KairoX as a hardened systemd service.
 ---
 
-Release tarballs include `kairox.service`. Install and start it:
+The unit file is [`deploy/systemd/kairox.service`](https://github.com/KairoX-DB/KairoX/blob/main/deploy/systemd/kairox.service)
+in the repository. Install and start it:
 
 ```sh
-sudo cp kairox.service /etc/systemd/system/kairox.service
+sudo curl -L -o /etc/systemd/system/kairox.service \
+  https://raw.githubusercontent.com/KairoX-DB/KairoX/main/deploy/systemd/kairox.service
 sudo systemctl daemon-reload
 sudo systemctl enable --now kairox
 journalctl -u kairox -f        # look for setup_token=... on first start
