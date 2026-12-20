@@ -71,6 +71,6 @@ and copies both into a slim runtime image.
 
 ## Kubernetes
 
-A Helm chart is planned for [phase 3](../../project/roadmap/). Until then,
+A Helm chart is available: see [Kubernetes (Helm)](../kubernetes/). Without it,
 run the image as a StatefulSet with a persistent volume on `/var/lib/kairox`
 and a `terminationGracePeriodSeconds` of at least 60 so the WAL can flush.

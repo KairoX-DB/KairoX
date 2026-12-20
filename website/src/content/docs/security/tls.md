@@ -122,7 +122,7 @@ openssl x509 -req -in server.csr -CA ca.pem -CAkey ca.key -CAcreateserial \
   -extfile <(printf "subjectAltName=DNS:historian.local,IP:127.0.0.1")
 ```
 
-## Coming later
+## Servers and clients
 
-Node-to-node mutual TLS arrives with clustering in phase 3, and
-client-certificate login in phase 4.
+Servers in a cluster talk to each other over mutual TLS. Users can also sign
+in with a client certificate: see [Authentication](../../api/auth/#client-certificates).

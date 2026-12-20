@@ -89,7 +89,12 @@ curl -u admin:"$ADMIN_PASSWORD" -X POST localhost:8080/api/v1/acl/check \
 - Rules are cached on every node and reloaded every 30 seconds, so checks
   stay off the hot path and a change reaches every node within 30 seconds.
 
-## Later
+## Tag conditions
 
-Phase 4 adds tag conditions to rules (for example, `site=north` only) and
-client-certificate login.
+A rule can also name tags (for example, only `site=north`). It then covers
+only series that carry one of the listed values for every listed tag key:
+AND across keys, OR within a key, like a query's tag filter. A rule
+without tag conditions covers every series of its metrics. A rule takes at
+most 16 tag keys with up to 100 values each.
+
+Client-certificate login is described in [Authentication](../../api/auth/#client-certificates).

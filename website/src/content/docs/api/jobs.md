@@ -289,5 +289,4 @@ passphrase.
 
 ## Not yet
 
-Files in S3, Azure or GCS, encrypted exports,
-and Cassandra snapshot backups (phase 3) are planned.
+Encrypted exports are planned.

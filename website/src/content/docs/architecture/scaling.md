@@ -47,7 +47,8 @@ ingest nodes ──LOCAL_QUORUM──> dc_write ══replication══> dc_read
 Ingest writes to `dc_write`; queries read from `dc_read`. Heavy dashboards
 never slow ingest, and each datacenter can be sized for its job.
 `read_consistency` picks LOCAL_QUORUM (default) or LOCAL_ONE for queries.
-Reading unflushed WAL tails from ingest nodes is planned for phase 4.
+Query nodes also read points that ingest nodes still hold in their WAL,
+so new points show up before they reach Cassandra.
 
 ## Beyond 10 million points per second
 
@@ -66,7 +67,7 @@ sync state.
 
 ## Other scale features
 
-- Deadband and swinging-door compression for process data (phase 3)
-- ISA-95 asset hierarchy (phase 3)
-- WAL replication to a peer node (phase 4)
+- Deadband and swinging-door compression for process data
+- ISA-95 asset hierarchy
+- WAL replication to a peer node, so a dead disk loses no points
 - Helm chart for Kubernetes: see [Kubernetes (Helm)](../../install/kubernetes/)

@@ -98,7 +98,7 @@ Changes, sign-ins and refused requests go to the [audit log](../../security/audi
 - A hardened systemd unit with no capabilities (see [systemd](../../install/systemd/))
 - Ingest limits on name lengths and tag counts
 
-## What comes next
+## Added by phase
 
 | Phase | Feature |
 |---|---|

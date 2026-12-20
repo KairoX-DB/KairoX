@@ -16,7 +16,7 @@ All storage access goes through three async traits in `kairox-storage`:
 Every backend must pass the shared conformance suite
 (`kairox_storage::conformance::run_all`), which defines "done" for a backend.
 Ingest, query and UI code never mention Cassandra, so a Postgres backend can
-follow in phase 4.
+follow in V2.
 
 ## Cassandra schema
 

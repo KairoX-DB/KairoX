@@ -14,7 +14,7 @@ In phase 2 every setting will also be editable in the web UI.
 
 | Key | Default | Meaning |
 |---|---|---|
-| `role` | `"all"` | `ingest`, `query`, `coordinator` or `all`. Roles take effect with clustering in phase 3. |
+| `role` | `"all"` | `ingest`, `query`, `coordinator` or `all`. Roles take effect in a cluster. |
 | `data_dir` | `"/var/lib/kairox"` | WAL and local state. Must be a local disk, not NFS. |
 
 ## `[http]`
