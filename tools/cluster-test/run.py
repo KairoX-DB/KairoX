@@ -108,11 +108,14 @@ class Env:
         r = subprocess.run(
             ["ssh", "-i", self.key, "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new",
              f"{self.user}@{host}", cmd],
-            capture_output=True, text=True, timeout=timeout, input=stdin,
+            capture_output=True, timeout=timeout,
+            # Bytes, not text: on Windows text mode would send CRLF line endings.
+            input=None if stdin is None else stdin.replace("\r\n", "\n").encode(),
         )
+        out, err = r.stdout.decode(errors="replace"), r.stderr.decode(errors="replace")
         if check and r.returncode != 0:
-            raise RuntimeError(f"{host}: {cmd[:80]}: {r.stderr.strip()[-400:]}")
-        return r.stdout
+            raise RuntimeError(f"{host}: {cmd[:80]}: {err.strip()[-400:]}")
+        return out
 
     def url(self, n: dict, path: str) -> str:
         return f"http://{n['host']}:{http_port(n)}{path}"

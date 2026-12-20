@@ -93,6 +93,38 @@ The same gate at 150,000 points/s on a single Cassandra node with a 2 GB
 heap (the first setup) also stored every point, but that Cassandra ran out
 of memory at 280,000 points/s.
 
+## Phase 4: hardening
+
+*Run on 15 December 2026 on the phase 4 code (PR 41, commit `39be1a7`),
+installed fresh with the release bundle on three servers with 16 GB of
+memory, mutual TLS between servers, and the suite started with
+`tools/cluster-test/run.py --rf 2 phase4`.*
+
+| Test | Result |
+|---|---|
+| P1 WAL copy on a peer, server killed under load | Pass: the peer replayed 1,462 points once; 2.4M sent, 2.4M stored |
+| P2 Cassandra stopped under load | Pass: 18 of 18 queries answered from the WAL; 4.5M accepted, 4.5M stored |
+| P3 Compressing stored data into point blocks | Pass: identical query results before and after |
+| P4 Snapshot on kx1, download from kx2, restore | Pass: checksum matches; 600,000 points restored |
+| P5 Audit signature column on upgrade | Pass |
+| P6 Security policy set on one server | Pass: enforced on every server within 19 s |
+| P7 Client-certificate login over HTTPS | Pass |
+| P8 IQ and OQ on every server | Pass: IQ 6 pass, 2 skipped; OQ 14 pass, 1 skipped |
+| P9 In-app alerts | Pass: raised once in the cluster |
+| Gate: 280,000 points/s for 30 min, kx3 killed at minute 10 | 504,000,000 points at 279,984/s, 0 refused, 0 errors; every point stored exactly once |
+
+Cassandra needed about 40 minutes after the load to catch up (38 minutes
+with 3 copies, 40 with 2), because each KairoX server writes its backlog into
+Cassandra at about 4 MB/s. Points waited safely in the write-ahead log (up
+to 4.5 GB per server) and queries included them meanwhile. This is accepted
+as a known limit for phase 4; faster writing into Cassandra comes later.
+
+Bugs found by these runs and fixed before the final run: queries failed
+while Cassandra was down; the signature switches were per server; a snapshot
+could not be restored on a fresh install; the data folder was readable by
+everyone; a Cassandra timeout was reported as a partial answer; cluster
+setup advertised the wrong network address.
+
 ## Bugs found and fixed
 
 1. **A server stopping cleanly kept its newest points to itself.** Points it

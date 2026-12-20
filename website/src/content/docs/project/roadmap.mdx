@@ -21,7 +21,7 @@ Live status is tracked in GitHub
 | 1 | Compatible core | <span class="kx-ok">Done</span> | An existing KairosDB client and dashboard work unchanged |
 | 2 | Full parity | <span class="kx-ok">Done</span> | All KairosDB 1.3 golden tests pass |
 | 3 | Scale-out | <span class="kx-ok">Done</span> | 280,000 points/s with one node down |
-| 4 | Hardening | <span class="kx-wip">In progress</span> | Security review and compliance checklist; 280,000 points/s on 16 GB servers |
+| 4 | Hardening | <span class="kx-ok">Done</span> | Security review and compliance checklist; 280,000 points/s on 16 GB servers |
 | V2 | After 1.0 | <span class="kx-plan">Planned</span> | — |
 
 ## What has been achieved
@@ -106,48 +106,61 @@ multi-server tests and the gate pass on real servers.
 
 ## What comes next
 
-### Phase 4: Hardening <Badge text="In progress" variant="caution" />
+### Phase 4: Hardening <Badge text="Done" variant="success" />
 
 **Goal:** ready for regulated and critical sites. Built in three tracks that
 run side by side.
 
 | Item | Track | Status |
 |---|---|---|
-| WAL replication to a peer node, so a dead disk loses no points even without Kafka | A Durability | <span class="kx-ok">Built</span> |
-| Query nodes reading points still in the WAL | A Durability | <span class="kx-ok">Built</span> |
-| Compressed point blocks (Gorilla), with migration of stored data | A Durability | <span class="kx-ok">Built</span> |
-| Cassandra snapshot backup and restore from the UI | A Durability | <span class="kx-ok">Built</span> |
-| Tag conditions in access rules (for example only `site=plant1`) | B Security | <span class="kx-ok">Built</span> |
-| Client-certificate login | B Security | <span class="kx-ok">Built</span> |
-| Query and ingest limits per user and per API key | B Security | <span class="kx-ok">Built</span> |
-| TLS and SASL for the Kafka tier | B Security | <span class="kx-ok">Built</span> |
-| Automatic self-signed HTTPS certificate: one switch in Settings, renewed by KairoX, fingerprint shown in the UI | B Security | <span class="kx-ok">Built</span> |
-| Electronic signatures (21 CFR Part 11 / EU GMP Annex 11) | C Compliance | <span class="kx-ok">Built</span> |
-| Validation package: test evidence and requirement traceability | C Compliance | <span class="kx-ok">Built</span> |
-| IEC 62443 SL2 readiness review: threat model, fuzzing, CodeQL findings fixed | C Compliance | <span class="kx-ok">Built</span> (CodeQL review open) |
-| IEC 62443 gaps G1-G4, G7: sign-in notice, API key expiry, account lockout, browser headers and Origin check, audit-safe changes | C Compliance | <span class="kx-ok">Built</span> |
-| Alerts on the Monitor page (in the app; no email or webhook) | C Compliance | <span class="kx-ok">Built</span> |
-| KairosDB bucketing verified by golden tests | C Compliance | <span class="kx-ok">Built</span> |
+| WAL replication to a peer node, so a dead disk loses no points even without Kafka | A Durability | <span class="kx-ok">Done</span> |
+| Query nodes reading points still in the WAL | A Durability | <span class="kx-ok">Done</span> |
+| Compressed point blocks (Gorilla), with migration of stored data | A Durability | <span class="kx-ok">Done</span> |
+| Cassandra snapshot backup and restore from the UI | A Durability | <span class="kx-ok">Done</span> |
+| Tag conditions in access rules (for example only `site=plant1`) | B Security | <span class="kx-ok">Done</span> |
+| Client-certificate login | B Security | <span class="kx-ok">Done</span> |
+| Query and ingest limits per user and per API key | B Security | <span class="kx-ok">Done</span> |
+| TLS and SASL for the Kafka tier | B Security | <span class="kx-ok">Done</span> |
+| Automatic self-signed HTTPS certificate: one switch in Settings, renewed by KairoX, fingerprint shown in the UI | B Security | <span class="kx-ok">Done</span> |
+| Electronic signatures (21 CFR Part 11 / EU GMP Annex 11) | C Compliance | <span class="kx-ok">Done</span> |
+| Validation package: test evidence and requirement traceability | C Compliance | <span class="kx-ok">Done</span> |
+| IEC 62443 SL2 readiness review: threat model, fuzzing, CodeQL findings fixed | C Compliance | <span class="kx-ok">Done</span> (CodeQL review open) |
+| IEC 62443 gaps G1-G4, G7: sign-in notice, API key expiry, account lockout, browser headers and Origin check, audit-safe changes | C Compliance | <span class="kx-ok">Done</span> |
+| Alerts on the Monitor page (in the app; no email or webhook) | C Compliance | <span class="kx-ok">Done</span> |
+| KairosDB bucketing verified by golden tests | C Compliance | <span class="kx-ok">Done</span> |
 
-"Built" means the feature works and passes its automated tests (313 Rust
-tests and 31 UI tests on the merged branch, including Cassandra 5.0.7 and
-209 golden cases from KairosDB 1.3). The phase is done after the multi-server
-tests and the gate pass on real servers.
+Tested with 360 Rust tests and 34 UI tests, including Cassandra 5.0.7 and
+209 golden cases from KairosDB 1.3, then on three real servers with mutual
+TLS ([report](../../benchmarks/cluster-test-report/#phase-4-hardening)).
+
+| Server test | Result |
+|---|---|
+| P1 WAL copy on a peer, server killed under load | Pass: peer replayed the copy once, nothing lost or doubled |
+| P2 Cassandra stopped under load | Pass: 18 of 18 queries answered from the WAL; 4.5M accepted, 4.5M stored |
+| P3 Compressing stored data | Pass: identical query results before and after |
+| P4 Snapshot taken on one server, downloaded from another, restored | Pass: checksum matches, 600,000 points restored |
+| P5 Audit signature column added on upgrade | Pass |
+| P6 Security policy set on one server | Pass: enforced on every server within 19 s |
+| P7 Client-certificate login over HTTPS | Pass |
+| P8 Installation and operational qualification (IQ/OQ) | Pass on all three servers |
+| P9 In-app alerts in a cluster | Pass: raised once, same on every server |
 
 Highlights: compressed point blocks store about 12 times less on disk
 (0.67 bytes per point instead of 7.9); fuzz tests found and fixed three
 crash or hang bugs in query and WAL parsing.
 
-Multi-server tests on real servers: P1, P3, P4, P5, P7 and P9 passed;
-fixes for the P2 and P6 findings are made and wait for a re-test. Field
-fixes from those runs: queries answer from the WAL while Cassandra is down
-(marked partial), the security policy (including signature switches) is
-cluster-wide, snapshot files can be uploaded to restore on another install,
-the data folder is created 0750, and the Snapshots page names the server
-holding each file when job storage is local.
+**Gate:** security review and compliance checklist pass, and 280,000
+points/s on servers with 16 GB of memory. Result: 504,000,000 points
+accepted in 30 minutes at 279,984 points/s, none refused, with one server
+killed at minute 10, and every point stored exactly once.
 
-**Gate:** security review and compliance checklist pass, and the 280,000
-points/s gate is repeated on servers with 16 GB of memory.
+<Aside type="note" title="Known limit">
+At the full 280,000 points/s on three servers, Cassandra takes about
+40 minutes after the load to catch up (with 2 or 3 copies of the data).
+Points wait safely in each server's write-ahead log until then and queries
+already include them. Faster writing into Cassandra is planned for a later
+release.
+</Aside>
 
 ### V2 (after 1.0)
 
