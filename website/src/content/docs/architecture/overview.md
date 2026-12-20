@@ -7,7 +7,7 @@ description: How a KairoX node is built, and how data flows on writes and querie
 
 The `kairox` binary runs as `ingest`, `query`, `coordinator` or `all`. Small
 installs run one or a few `all` nodes; large installs split the roles so
-ingest and dashboards scale independently (phase 3).
+ingest and dashboards scale independently.
 
 ```
                   load balancer (HTTP)

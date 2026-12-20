@@ -47,7 +47,7 @@ description: Every planned KairoX feature with its phase and current status.
 
 | Feature | Phase | Status |
 |---|---|---|
-| App shell (React, Vite, Tabler, light and dark) | 0 | <span class="kx-wip">In progress</span> |
+| App shell (React, Vite, Tabler, light and dark) | 0 | <span class="kx-ok">Done</span> |
 | Query explorer | 1 | <span class="kx-ok">Done</span> |
 | Setup, login, API key and password pages | 1 | <span class="kx-ok">Done</span> |
 | Jobs page: export, import, backup, progress, downloads | 2 | <span class="kx-ok">Done</span> |
