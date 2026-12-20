@@ -8,8 +8,8 @@ description: Run KairoX from the ghcr.io image or with Docker Compose.
 Releases push a multi-architecture image to the GitHub Container Registry:
 
 ```sh
-docker pull ghcr.io/bisudw/kairox:latest      # latest stable release
-docker pull ghcr.io/bisudw/kairox:0.1.0       # a specific version
+docker pull ghcr.io/kairox-db/kairox:latest      # latest stable release
+docker pull ghcr.io/kairox-db/kairox:0.1.0       # a specific version
 ```
 
 The image is based on Debian slim, runs as the non-root user `kairox`
@@ -29,7 +29,7 @@ docker run -d --name kairox \
   -p 8080:8080 \
   -v kairox-data:/var/lib/kairox \
   -e KAIROX_CASSANDRA=cassandra-1:9042,cassandra-2:9042 \
-  ghcr.io/bisudw/kairox:latest
+  ghcr.io/kairox-db/kairox:latest
 ```
 
 `KAIROX_CASSANDRA` selects the Cassandra backend and sets its contact points.
@@ -37,7 +37,7 @@ Without it the container uses the in-memory backend. For a full config, mount
 a file:
 
 ```sh
-docker run -d -v $PWD/kairox.toml:/etc/kairox/kairox.toml:ro ... ghcr.io/bisudw/kairox:latest
+docker run -d -v $PWD/kairox.toml:/etc/kairox/kairox.toml:ro ... ghcr.io/kairox-db/kairox:latest
 ```
 
 Get the first-start setup token from the log:

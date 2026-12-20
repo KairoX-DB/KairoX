@@ -6,7 +6,7 @@
 mode: all
 
 image:
-  repository: ghcr.io/bisudw/kairox
+  repository: ghcr.io/kairox-db/kairox
   # Default: the chart's appVersion.
   tag: ""
   pullPolicy: IfNotPresent

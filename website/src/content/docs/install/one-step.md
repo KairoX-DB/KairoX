@@ -4,7 +4,7 @@ description: Install KairoX and Cassandra on one Linux server with a single scri
 ---
 
 The easiest way to run KairoX. Every release has a zip per CPU type on
-[GitHub Releases](https://github.com/bisudw/KairoX/releases):
+[GitHub Releases](https://github.com/KairoX-DB/KairoX/releases):
 
 | File | For |
 |---|---|
@@ -14,6 +14,33 @@ The easiest way to run KairoX. Every release has a zip per CPU type on
 Each has a `.tar.gz` twin and `.sha256` checksums. The zip holds the KairoX
 Docker image, a Compose file and the installer.
 
+## Step by step
+
+1. **Download** the zip for your server's CPU (check with `uname -m`:
+   `x86_64` is amd64, `aarch64` is arm64) and its checksum:
+
+   ```sh
+   VERSION=1.0.0
+   BASE=https://github.com/KairoX-DB/KairoX/releases/download/v$VERSION
+   curl -LO $BASE/kairox-$VERSION-linux-amd64.zip
+   curl -LO $BASE/kairox-$VERSION-linux-amd64.zip.sha256
+   sha256sum -c kairox-$VERSION-linux-amd64.zip.sha256
+   ```
+
+   Download the zip from the release's *Assets*, not *Source code*: the
+   source archives cannot be installed.
+2. **Copy** it to the server if you downloaded it elsewhere:
+   `scp kairox-1.0.0-linux-amd64.zip user@server:`
+3. **Install**: unzip it and run `sudo ./install.sh` (below). Answer the
+   questions for the data folder, port and login; Enter keeps a default.
+4. **Check**: the installer prints the web address, admin password and API
+   key. Open the address in a browser and sign in as `admin`, or run:
+
+   ```sh
+   kairoxctl status                               # both containers healthy
+   curl -s http://localhost:8080/api/v1/health/check   # answers 204
+   ```
+
 ## Install
 
 ```sh
@@ -22,12 +49,21 @@ cd kairox-*-linux-amd64
 sudo ./install.sh
 ```
 
-The installer:
+On a first install it asks three questions; press Enter to keep a default:
+
+- the **data folder** (default `/var/lib/kairox`; put it on your largest disk),
+- the **port** for the web UI and API (default 8080),
+- whether every data request needs a **login or API key** (default no, like KairosDB).
+
+It shows the answers and installs only after you confirm. Options given on
+the command line are not asked again; `--yes` asks nothing (for scripts).
+
+The installer then:
 
 1. checks memory, disk and that the port is free,
 2. installs Docker and Docker Compose if they are missing (from get.docker.com),
 3. loads the KairoX image and downloads Cassandra 5.0 (5.0.7 or newer),
-4. puts the program in `/opt/kairox`, settings in `/etc/kairox` and data in `/var/lib/kairox`,
+4. puts the program in `/opt/kairox`, settings in `/etc/kairox` and data in the data folder,
 5. starts both containers and waits until they report healthy,
 6. sets a generated admin password and creates a read-write API key,
 7. prints the web address, admin login, API key and where everything lives.
@@ -40,6 +76,7 @@ readable by root only. Show them again with `kairoxctl info`.
 | `--port 8081` | Serve the web UI and API on another port (default 8080). |
 | `--secure` | Every data request needs a login or the API key. The default is open access, like KairosDB. |
 | `--data /mnt/disk/kairox` | Keep the data on another disk. |
+| `--yes` | Ask nothing; use the options given and the defaults. |
 | `--cassandra-image cassandra:5.0.7` | Pin the Cassandra image (default `cassandra:5.0`). |
 
 Cassandra listens only on a private Docker network, so only the KairoX port
