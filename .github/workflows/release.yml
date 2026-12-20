@@ -147,6 +147,11 @@ jobs:
       - name: Push image ghcr.io/<owner>/kairox:${{ env.VERSION }}-${{ matrix.arch }}
         run: |
           IMAGE="ghcr.io/${OWNER,,}/kairox"
+          # The smoke test's uninstall removes kairox:$VERSION; push the image
+          # from the bundle, the same one users install.
+          if ! docker image inspect "kairox:$VERSION" >/dev/null 2>&1; then
+            tar -xzOf "dist/kairox-$VERSION-linux-${{ matrix.arch }}.tar.gz" --wildcards '*/kairox-image.tar.gz' | docker load
+          fi
           docker tag "kairox:$VERSION" "$IMAGE:$VERSION-${{ matrix.arch }}"
           docker push "$IMAGE:$VERSION-${{ matrix.arch }}"
 
