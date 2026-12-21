@@ -89,7 +89,7 @@ level), 🚧 in progress, ⏳ planned.
 | Leader election (Cassandra lease) for roll-ups and schedules | 3 | ✅ |
 | Separate read datacenter with its own consistency | 3 | ✅ |
 | Cassandra topology and scaling advice: snitch, datacenters, racks, replication, disk use per server (`/api/v1/cluster/storage`, Cluster > Storage) | 3 | ✅ |
-| Multi-server and failure tests on real servers ([report](https://bisudw.github.io/KairoX/project/test-report/)) | 3 | ✅ |
+| Multi-server and failure tests on real servers ([report](https://kairox-db.github.io/KairoX/project/test-report/)) | 3 | ✅ |
 | Query nodes reading unflushed WAL tails | 4 | ✅ |
 | Optional Kafka / Redpanda tier (`[kafka]`: produce, consume or both; pure-Rust client; ack after the brokers, offsets committed after the store write; `kairox_kafka_*` metrics; [ADR 0015](adr/0015-kafka-tier.md)) | 3 | ✅ (broker TLS and SASL since phase 4; static partition assignment) |
 | WAL replication to a peer | 4 | ✅ |
