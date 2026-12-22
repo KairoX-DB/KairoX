@@ -20,7 +20,8 @@ Docker image, a Compose file and the installer.
    `x86_64` is amd64, `aarch64` is arm64) and its checksum:
 
    ```sh
-   VERSION=1.0.2
+   # the latest release; or set a version by hand, e.g. VERSION=X.Y.Z
+   VERSION=$(curl -fsSLo /dev/null -w '%{url_effective}' https://github.com/KairoX-DB/KairoX/releases/latest | sed 's/.*v//')
    BASE=https://github.com/KairoX-DB/KairoX/releases/download/v$VERSION
    curl -LO $BASE/kairox-$VERSION-linux-amd64.zip
    curl -LO $BASE/kairox-$VERSION-linux-amd64.zip.sha256
@@ -30,7 +31,7 @@ Docker image, a Compose file and the installer.
    Download the zip from the release's *Assets*, not *Source code*: the
    source archives cannot be installed.
 2. **Copy** it to the server if you downloaded it elsewhere:
-   `scp kairox-1.0.2-linux-amd64.zip user@server:`
+   `scp kairox-*-linux-amd64.zip user@server:`
 3. **Install**: unzip it and run `sudo ./install.sh` (below). Answer the
    questions for the data folder, port and login; Enter keeps a default.
 4. **Check**: the installer prints the web address, admin password and API

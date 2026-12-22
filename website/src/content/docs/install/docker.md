@@ -9,7 +9,7 @@ Releases push a multi-architecture image to the GitHub Container Registry:
 
 ```sh
 docker pull ghcr.io/kairox-db/kairox:latest      # latest stable release
-docker pull ghcr.io/kairox-db/kairox:0.1.0       # a specific version
+docker pull ghcr.io/kairox-db/kairox:<version>   # a specific version, without the v
 ```
 
 The image is based on Debian slim, runs as the non-root user `kairox`
