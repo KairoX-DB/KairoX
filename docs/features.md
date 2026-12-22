@@ -52,6 +52,7 @@ level), 🚧 in progress, ⏳ planned.
 | Jobs page: export, import, backup, progress, downloads | 2 | ✅ |
 | Settings page: every server setting, generated from the schema (search, help, defaults, reset, validation, restart banner, test connection) | 2 | ✅ |
 | Connectors page | V2 | ⏳ |
+| Cassandra storage page: free space per data folder, browse a node's disks and add a data folder | V2 | ⏳ |
 | Cluster pages: overview, servers, shard map | 3 | ✅ |
 
 ## Security

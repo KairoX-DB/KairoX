@@ -54,6 +54,7 @@ description: Every planned KairoX feature with its phase and current status.
 | Rollups pages | 2 | <span class="kx-ok">Done</span> |
 | Settings page | 2 | <span class="kx-ok">Done</span> |
 | Connectors page | V2 | <span class="kx-plan">Planned</span> |
+| Cassandra storage page: free space per data folder, browse a node's disks and add a data folder | V2 | <span class="kx-plan">Planned</span> |
 | Cluster pages (servers, shards, backlogs, Cassandra storage) | 3 | <span class="kx-ok">Done</span> |
 
 ## Security

@@ -158,12 +158,20 @@ Built in three independent tracks:
 
 ### V2 (after 1.0)
 
-Moved out of phase 4 on 2026-12-13.
+Moved out of phase 4 on 2026-12-13, except the Cassandra storage page,
+added on 2026-12-22.
 
 - [ ] Postgres backend
 - [ ] Webhook alerts, as an alert connector (alert emails are dropped)
 - [ ] Full Cassandra `nodetool` coverage in the UI
 - [ ] Connectors page in the UI
+- [ ] Cassandra storage page in the UI: see the free space of every Cassandra
+  data folder on each node, browse a node's disks and add a folder on
+  another disk as an extra data folder. Admins only. KairoX makes the change
+  through the bundle's helper container and restarts Cassandra one node at
+  a time. The disk must already be mounted in the operating system, and
+  existing data is not moved onto it: new data spreads over all folders, and
+  old data follows gradually as Cassandra compacts
 
 ### Connectors
 
