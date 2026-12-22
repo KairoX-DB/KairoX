@@ -2,7 +2,9 @@ import { useQuery } from '@tanstack/react-query'
 import { useId, useMemo, useState } from 'react'
 import { Link, Navigate, useSearchParams } from 'react-router'
 import { api, type StatsSample } from '../api/client.ts'
+import { useAuth } from '../auth.tsx'
 import TimeChart, { type SeriesStyle } from '../components/TimeChart.tsx'
+import { type Health, nodeHealth, parseStatus } from '../nodeHealth.ts'
 import { palette, useThemeName } from '../theme.ts'
 
 const RANGES = ['15m', '1h', '6h', '24h', '7d'] as const
@@ -74,12 +76,23 @@ function Bar({ label, pct, color }: { label: string; pct: number; color: string 
   )
 }
 
-/** Status lines from /health/status, such as "WAL: OK (backlog 0 records, ...)". */
-function parseStatus(line: string) {
-  const [name, rest = ''] = line.split(/:\s(.*)/s)
-  const ok = rest.startsWith('OK')
-  const detail = rest.replace(/^\w+\s*/, '').replace(/^\(|\)$/g, '')
-  return { name: name.replace('Datastore-Query', 'Storage'), ok, state: rest.split(/\s/)[0] || 'unknown', detail }
+const HEALTH_COLOR: Record<Health, string> = {
+  healthy: 'var(--kx-ok)',
+  warning: 'var(--kx-warn)',
+  down: 'var(--kx-bad)',
+}
+
+function HealthDot({ health }: { health: Health }) {
+  const c = HEALTH_COLOR[health]
+  return <span className="kx-dot" style={{ background: c, boxShadow: `0 0 0 3px color-mix(in srgb, ${c} 22%, transparent)` }} />
+}
+
+function HealthState({ health, children }: { health: Health; children: string }) {
+  return (
+    <span className="ms-auto fw-semibold" style={{ fontSize: 12, color: HEALTH_COLOR[health] }}>
+      {children}
+    </span>
+  )
 }
 
 export default function Overview() {
@@ -91,6 +104,9 @@ export default function Overview() {
   const metrics = useQuery({ queryKey: ['server-metrics'], queryFn: api.serverMetrics, refetchInterval: 10_000 })
   const names = useQuery({ queryKey: ['metricnames'], queryFn: api.metricNames })
   const health = useQuery({ queryKey: ['health-status'], queryFn: api.healthStatus, refetchInterval: 15_000 })
+  // The other servers of a cluster; admins only, as on the Cluster page.
+  const { isAdmin } = useAuth()
+  const cluster = useQuery({ queryKey: ['cluster'], queryFn: api.cluster, enabled: isAdmin, refetchInterval: 15_000 })
   const version = useQuery({ queryKey: ['version'], queryFn: api.version })
 
   const samples = useMemo<StatsSample[]>(() => stats.data?.samples ?? [], [stats.data])
@@ -118,8 +134,10 @@ export default function Overview() {
   const last = samples.at(-1)
   const host = stats.data?.host
   const m = metrics.data ?? {}
-  const lines = (health.data ?? []).map(parseStatus)
-  const okCount = lines.filter((l) => l.ok).length
+  const checks = health.isError ? [] : (health.data ?? []).map(parseStatus)
+  const nodes = nodeHealth(checks, health.isError, cluster.isError ? undefined : cluster.data)
+  const healthLoading = health.isPending || (isAdmin && cluster.isPending && !health.isError)
+  const nodeCount = (h: Health) => (healthLoading ? '…' : nodes.filter((n) => n.health === h).length)
   const backlog = m.kairox_wal_backlog_records ?? 0
   const latency = (() => {
     const q = samples.reduce((n, s) => n + s.queries, 0)
@@ -250,60 +268,69 @@ export default function Overview() {
           <div className="kx-health-counts">
             <div className="kx-chip">
               <div className="kx-count" style={{ color: 'var(--kx-ok)' }}>
-                {okCount}
+                {nodeCount('healthy')}
               </div>
               <div className="kx-sub">Healthy</div>
             </div>
             <div className="kx-chip">
               <div className="kx-count" style={{ color: 'var(--kx-warn)' }}>
-                {lines.length - okCount}
+                {nodeCount('warning')}
               </div>
               <div className="kx-sub">Warning</div>
             </div>
             <div className="kx-chip">
-              <div className="kx-count">{health.isError ? 1 : 0}</div>
+              <div className="kx-count">{nodeCount('down')}</div>
               <div className="kx-sub">Down</div>
             </div>
           </div>
+          {!isAdmin && (
+            <div className="kx-sub px-1" style={{ fontSize: 12 }}>
+              Counts this server only. Administrators see every server of a cluster.
+            </div>
+          )}
+          {cluster.isError && !health.isError && (
+            <div className="kx-sub px-1" style={{ fontSize: 12 }}>
+              Counts this server only. Could not load the others: {cluster.error.message}
+            </div>
+          )}
           <ul className="kx-node-list">
-            <li className="kx-chip kx-node">
-              <div className="d-flex align-items-center gap-2">
-                <span
-                  className="kx-dot"
-                  style={{
-                    background: health.isError ? 'var(--kx-bad)' : 'var(--kx-ok)',
-                    boxShadow: '0 0 0 3px rgba(61,220,151,.2)',
-                  }}
-                />
-                <span className="fw-semibold">This node</span>
-                <span className="kx-role">KairoX</span>
-                <span className="ms-auto fw-semibold" style={{ fontSize: 12, color: health.isError ? 'var(--kx-bad)' : 'var(--kx-ok)' }}>
-                  {health.isError ? 'Unreachable' : 'Running'}
-                </span>
-              </div>
-              <div className="d-flex gap-3">
-                <Bar label="CPU" pct={host?.cpu ?? 0} color={p.series[0]} />
-                <Bar label="RAM" pct={memPct} color={p.series[1]} />
-              </div>
-            </li>
-            {lines.map((l) => (
-              <li key={l.name} className="kx-chip kx-node">
-                <div className="d-flex align-items-center gap-2">
-                  <span
-                    className="kx-dot"
-                    style={{
-                      background: l.ok ? 'var(--kx-ok)' : 'var(--kx-warn)',
-                      boxShadow: l.ok ? '0 0 0 3px rgba(61,220,151,.2)' : '0 0 0 3px rgba(255,194,102,.25)',
-                    }}
-                  />
-                  <span className="fw-semibold">{l.name}</span>
-                  <span className="ms-auto fw-semibold" style={{ fontSize: 12, color: l.ok ? 'var(--kx-ok)' : 'var(--kx-warn)' }}>
-                    {l.ok ? 'Healthy' : l.state}
-                  </span>
-                </div>
-                {l.detail && <div className="kx-sub" style={{ fontSize: 12 }}>{l.detail}</div>}
-              </li>
-            ))}
+            {!healthLoading &&
+              nodes.map((n) => (
+                <li key={n.id} className="kx-chip kx-node">
+                  <div className="d-flex align-items-center gap-2">
+                    <HealthDot health={n.health} />
+                    <span className="fw-semibold text-truncate">{n.id}</span>
+                    {n.self && n.id !== 'This node' && <span className="kx-sub">(this server)</span>}
+                    <HealthState health={n.health}>{n.state}</HealthState>
+                  </div>
+                  {n.self && (
+                    <>
+                      <div className="d-flex gap-3">
+                        <Bar label="CPU" pct={host?.cpu ?? 0} color={p.series[0]} />
+                        <Bar label="RAM" pct={memPct} color={p.series[1]} />
+                      </div>
+                      {checks.length > 0 && (
+                        <ul className="kx-node-checks" aria-label="Checks">
+                          {checks.map((c) => (
+                            <li key={c.name}>
+                              <div className="d-flex align-items-center gap-2">
+                                <HealthDot health={c.ok ? 'healthy' : 'warning'} />
+                                <span className="fw-semibold">{c.name}</span>
+                                <HealthState health={c.ok ? 'healthy' : 'warning'}>{c.state}</HealthState>
+                              </div>
+                              {c.detail && (
+                                <div className="kx-sub" style={{ fontSize: 12 }}>
+                                  {c.detail}
+                                </div>
+                              )}
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </>
+                  )}
+                </li>
+              ))}
           </ul>
         </section>
 

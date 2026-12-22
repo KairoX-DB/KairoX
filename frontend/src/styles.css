@@ -1191,6 +1191,22 @@ pre {
   flex-direction: column;
   gap: 7px;
   padding: 10px 12px;
+  flex: none;
+}
+.kx-node-checks {
+  list-style: none;
+  margin: 3px 0 0;
+  padding: 0;
+}
+.kx-node-checks > li {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 0;
+  border-top: 1px solid var(--kx-line-soft);
+}
+.kx-node-checks > li:last-child {
+  padding-bottom: 0;
 }
 .kx-role {
   font-size: 11px;
