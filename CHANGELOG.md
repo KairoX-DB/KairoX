@@ -18,6 +18,10 @@ All notable changes to KairoX are recorded here. The format follows
 
 ### Fixed
 
+- The Overview page's Node health counts servers, not health checks: a
+  single server shows 1 Healthy (it showed 2, one each for Storage and
+  WAL), and a cluster counts every member. Storage and WAL are listed as
+  checks under this server.
 - A job file (database snapshot, export) on one server's disk now downloads
   and restores from any server in the cluster: the server you use fetches
   it from the holder over the cluster gRPC port (new `ReadJobFile` call,
