@@ -35,7 +35,8 @@ node scripts/github/seed-planning.mjs # safe to re-run
 
 ## Cutting a release
 
-The git tag is the version. Nothing in the repository needs a version bump:
+The git tag is the version. Nothing in the repository needs a version bump,
+the README and website included (their commands look up the latest release):
 the release workflow stamps the tag's version into `Cargo.toml`,
 `Cargo.lock` and `frontend/package.json` before it builds.
 

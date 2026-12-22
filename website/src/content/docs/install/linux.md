@@ -17,7 +17,8 @@ and can be on another machine.
 ## Get the program
 
 ```sh
-VERSION=1.0.2
+# the latest release; or set a version by hand, e.g. VERSION=X.Y.Z
+VERSION=$(curl -fsSLo /dev/null -w '%{url_effective}' https://github.com/KairoX-DB/KairoX/releases/latest | sed 's/.*v//')
 ARCH=amd64                         # or arm64 (uname -m says aarch64)
 BASE=https://github.com/KairoX-DB/KairoX/releases/download/v$VERSION
 
@@ -52,7 +53,7 @@ Then edit `/etc/kairox/kairox.toml` (at least the `[storage]` section; see
 
 ```sh
 curl -s localhost:8080/api/v1/version
-# {"version":"KairoX 1.0.2"}
+# {"version":"KairoX <version>"}
 curl -si localhost:8080/api/v1/health/check | head -1
 # HTTP/1.1 204 No Content
 ```

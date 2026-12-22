@@ -74,7 +74,7 @@ so one certificate serves every pod.
 | Key | Default | Meaning |
 |---|---|---|
 | `mode` | `all` | `all` or `cluster` |
-| `image.repository`, `image.tag` | `ghcr.io/kairox-db/kairox`, appVersion | Image |
+| `image.repository`, `image.tag` | `ghcr.io/kairox-db/kairox`, `latest` | Image. Pin `image.tag` to a version in production, so every node runs the same one |
 | `cassandra.contactPoints` | `[]` | Cassandra nodes, `host:port` |
 | `cassandra.keyspace`, `securityKeyspace` | `kairox`, `kairos_security` | Keyspaces |
 | `cassandra.writeDatacenter`, `readDatacenter` | `dc_write`, same | Datacenters for writes and queries |

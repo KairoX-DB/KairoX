@@ -61,7 +61,8 @@ Install KairoX and Cassandra on one Linux server (amd64 or arm64). The zip
 includes the Docker image, so it also works offline.
 
 ```sh
-VERSION=1.0.2
+# the latest release; or set a version by hand, e.g. VERSION=X.Y.Z
+VERSION=$(curl -fsSLo /dev/null -w '%{url_effective}' https://github.com/KairoX-DB/KairoX/releases/latest | sed 's/.*v//')
 curl -LO https://github.com/KairoX-DB/KairoX/releases/download/v$VERSION/kairox-$VERSION-linux-amd64.zip
 unzip kairox-$VERSION-linux-amd64.zip && cd kairox-$VERSION-linux-amd64
 sudo ./install.sh

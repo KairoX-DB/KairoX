@@ -85,7 +85,7 @@ can draw their forms. `GET /api/v1/features/aggregators` and
 
 ```sh
 curl localhost:8080/api/v1/version
-# {"version":"KairoX 0.1.0"}
+# {"version":"KairoX <version>"}
 ```
 
 ## Health

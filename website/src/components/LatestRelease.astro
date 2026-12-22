@@ -1,7 +1,7 @@
 ---
 // Shows the latest GitHub Release and its assets, fetched in the browser so
 // the page stays current without rebuilding the site.
-const repo = 'bisudw/KairoX';
+const repo = 'KairoX-DB/KairoX';
 ---
 
 <div class="kx-release" data-repo={repo}>
@@ -29,7 +29,7 @@ const repo = 'bisudw/KairoX';
       const releases: Release[] = await res.json();
       if (!releases.length) {
         status.innerHTML =
-          'No release has been published yet. The first one, <strong>v0.1.0</strong>, will appear here automatically. ' +
+          'No release has been published yet. The first one will appear here automatically. ' +
           'Until then, use <a href="../../install/docker/">Docker Compose</a> or <a href="../../install/from-source/">build from source</a>.';
         return;
       }

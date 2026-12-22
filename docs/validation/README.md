@@ -47,8 +47,9 @@ To add a requirement: add a row with the next free ID, name the tests
    Cassandra, at the release tag:
 
    ```sh
-   git checkout v1.0.0
-   KAIROX_TEST_CASSANDRA=127.0.0.1:9042 scripts/validation/evidence.sh evidence/v1.0.0
+   VERSION=<version>          # the release under test, without the v
+   git checkout v$VERSION
+   KAIROX_TEST_CASSANDRA=127.0.0.1:9042 scripts/validation/evidence.sh evidence/v$VERSION
    ```
 
    It keeps the raw output of every test run (`cargo-test.txt`,
@@ -66,7 +67,8 @@ To add a requirement: add a row with the next free ID, name the tests
 On the server, after installing (as root or the kairox user):
 
 ```sh
-scripts/validation/iq.sh --expect-version 1.0.0 --sha256-file kairox-1.0.0-x86_64-unknown-linux-gnu.tar.gz.sha256 \
+VERSION=<version>             # the version your IQ protocol specifies
+scripts/validation/iq.sh --expect-version $VERSION --sha256-file kairox-$VERSION-linux-amd64.zip.sha256 \
   | tee iq-$(hostname)-$(date +%F).txt
 ```
 
@@ -88,7 +90,7 @@ failure; signed and dated printouts or the saved files are the executed
 protocol. Feed them to the matrix to tie the steps to requirements:
 
 ```sh
-python3 scripts/validation/trace.py --results evidence/v1.0.0/*.txt iq-*.txt oq-*.txt > traceability-site.md
+python3 scripts/validation/trace.py --results evidence/v$VERSION/*.txt iq-*.txt oq-*.txt > traceability-site.md
 ```
 
 Needs only `bash`, `curl`, `openssl`, `python3` (standard library), which

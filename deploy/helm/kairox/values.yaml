@@ -7,7 +7,8 @@ mode: all
 
 image:
   repository: ghcr.io/kairox-db/kairox
-  # Default: the chart's appVersion.
+  # Default: the chart's appVersion (`latest`, the newest stable release).
+  # Pin a version in production, so every node runs the same one.
   tag: ""
   pullPolicy: IfNotPresent
 imagePullSecrets: []
