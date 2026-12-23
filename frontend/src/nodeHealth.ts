@@ -17,6 +17,8 @@ export interface NodeHealth {
   health: Health
   /** What to show next to the name, such as "Running" or "Storage down". */
   state: string
+  /** What the cluster knows about it; not set on a server that works alone. */
+  member?: ClusterMember
 }
 
 /** Status lines from /health/status, such as "WAL: OK (backlog 0 records, ...)". */
@@ -32,14 +34,16 @@ export function parseStatus(line: string): Check {
 
 function memberHealth(m: ClusterMember): Pick<NodeHealth, 'health' | 'state'> {
   // Same order as the State badge on Cluster > Servers.
-  if (m.leaving) return { health: 'warning', state: 'Leaving' }
+  // A stopped server keeps the leaving mark it set on its way out.
   if (!m.alive) return { health: 'down', state: 'Down' }
+  if (m.leaving) return { health: 'warning', state: 'Leaving' }
   if (!m.stats.storage_ok) return { health: 'warning', state: 'Storage down' }
   return { health: 'healthy', state: 'Running' }
 }
 
 /**
- * Every server and its health, this one first. `cluster` is undefined when it
+ * Every server and its health: down first, then warnings, then healthy ones,
+ * and this one first among equals. `cluster` is undefined when it
  * is not known (not an administrator, or it could not be loaded). When this
  * server does not answer, what it last said about the others is out of date,
  * so only this server is listed.
@@ -52,6 +56,9 @@ export function nodeHealth(checks: Check[], unreachable: boolean, cluster?: Clus
   if (own.health === 'healthy' && checks.some((c) => !c.ok)) own = { health: 'warning', state: 'Needs attention' }
   const others = (cluster?.members ?? [])
     .filter((m) => m !== me)
-    .map((m) => ({ id: m.id, self: false, ...memberHealth(m) }))
-  return [{ ...self, ...own }, ...others]
+    .map((m) => ({ id: m.id, self: false, ...memberHealth(m), member: m }))
+  const rank: Record<Health, number> = { down: 0, warning: 1, healthy: 2 }
+  return [{ ...self, ...own, member: cluster?.enabled ? me : undefined }, ...others].sort(
+    (a, b) => rank[a.health] - rank[b.health],
+  )
 }

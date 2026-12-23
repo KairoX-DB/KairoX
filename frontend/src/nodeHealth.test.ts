@@ -30,7 +30,7 @@ describe('nodeHealth', () => {
     expect(healths(nodeHealth(BUFFERING, false, view(false, member('local'))))).toEqual(['warning'])
   })
 
-  it('counts every server of a cluster', () => {
+  it('counts every server of a cluster, the ones with a problem first', () => {
     const v = view(
       true,
       member('n1'),
@@ -38,10 +38,12 @@ describe('nodeHealth', () => {
       member('n3', { storage_ok: false }),
       member('n4', { leaving: true }),
       member('n5', { alive: false, storage_ok: false }),
+      member('n6', { alive: false, leaving: true }),
     )
     const nodes = nodeHealth(OK, false, v)
-    expect(healths(nodes)).toEqual(['healthy', 'healthy', 'warning', 'warning', 'down'])
-    expect(nodes[0]).toMatchObject({ id: 'n1', self: true })
+    expect(healths(nodes)).toEqual(['down', 'down', 'warning', 'warning', 'healthy', 'healthy'])
+    expect(nodes[4]).toMatchObject({ id: 'n1', self: true })
+    expect(nodes.map((n) => n.member?.id)).toEqual(['n5', 'n6', 'n3', 'n4', 'n1', 'n2'])
   })
 
   it('lists only this server, as down, when it does not answer', () => {
