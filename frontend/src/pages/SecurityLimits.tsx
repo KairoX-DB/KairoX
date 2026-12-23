@@ -165,7 +165,7 @@ export default function LimitsPage() {
     r.target.kind === 'api_key' ? (keys.data?.find((k) => k.id === r.target.name)?.name ?? r.target.name) : r.target.name
   return (
     <AdminOnly>
-      <SubPageHeader title="Limits">
+      <SubPageHeader title="Limits" help="securityLimits">
         Keep one user, group or API key from slowing down everyone else. Nothing is limited until you set a value.
         A user's own value wins; otherwise the most generous value of its groups applies. Each server enforces the
         limits on its own traffic. The built-in admin is never limited. Refusals are counted in the{' '}

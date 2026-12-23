@@ -602,6 +602,26 @@ mod tests {
         assert_eq!(run(&c, &pts), [(0, 0.0), (10, 10.0), (20, 10.0)]);
     }
 
+    /// The worked examples of website/src/content/docs/guides/compression.md
+    /// and the UI's help (frontend/src/help): change them together.
+    #[test]
+    fn the_examples_in_the_docs() {
+        let kept = |mode, deviation, values: &[f64]| -> Vec<i64> {
+            let pts: Vec<(i64, f64)> = values.iter().enumerate().map(|(i, v)| (i as i64, *v)).collect();
+            run(&compressor(rule(mode, deviation, 0)), &pts).into_iter().map(|(t, _)| t).collect()
+        };
+        let oven = [180.0, 180.2, 179.9, 180.1, 180.0, 182.0, 184.1, 186.0, 187.9, 190.0, 190.2, 189.9, 190.1];
+        assert_eq!(kept(Mode::SwingingDoor, 0.5, &oven), [0, 4, 9, 12]);
+        assert_eq!(kept(Mode::Deadband, 0.5, &oven), [0, 5, 6, 7, 8, 9]);
+        let stored = |deviation| {
+            (kept(Mode::Deadband, deviation, &oven).len(), kept(Mode::SwingingDoor, deviation, &oven).len())
+        };
+        assert_eq!([stored(0.0), stored(0.5), stored(2.5)], [(13, 12), (6, 4), (3, 4)]);
+        let set_point = [60.0, 60.0, 60.0, 60.0, 75.0, 75.0, 75.0, 75.0, 75.0, 60.0, 60.0, 60.0];
+        assert_eq!(kept(Mode::Deadband, 0.5, &set_point), [0, 4, 9]);
+        assert_eq!(kept(Mode::SwingingDoor, 0.5, &set_point).len(), 6);
+    }
+
     #[test]
     fn swinging_door_holds_the_newest_value() {
         let c = compressor(rule(Mode::SwingingDoor, 1.0, 0));

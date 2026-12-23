@@ -15,7 +15,7 @@ KairosDB clients: a client that never uses a feature sees no difference.
 | [Source and server timestamps](#source-and-server-timestamps) | Yes; stamping by the server is opt-in | Write API, `[http] stamp_server_time` |
 | [Booleans, text and states](#booleans-text-and-states) | Yes | Write API, Query Explorer |
 | [Audited corrections](#audited-corrections) | Yes | `POST /api/v1/datapoints/corrections` |
-| [Historian aggregates](#historian-aggregates) (`twa`, `interpolate`, `at_time`, `duration_in_state`) | Yes | Query API, Query Explorer |
+| [Historian aggregates](#historian-aggregates) (`twa`, `interpolate`, `at_time`, `duration_in_state`) | Yes | Query API |
 | [ISA-95 asset hierarchy](../assets/) | Yes (empty until you add assets) | **Assets** in the web UI |
 | [Deadband and swinging-door compression](../compression/) | Switched on, but does nothing until you add a rule | **Assets → Compression** |
 | [Clock drift check](#clock-drift) | Yes, warns at 5 minutes | `[http] max_clock_drift_secs` |
@@ -115,8 +115,8 @@ time:
 | `at_time` | The last value at or before each bucket start (sample and hold); works for text | Shift-start state of every machine |
 | `duration_in_state` | How long the value equalled `state` in each bucket | Minutes a pump was `RUNNING` per shift (availability, OEE) |
 
-**Use it.** In the Query Explorer, pick the aggregator from the list. In
-the API:
+**Use it** in the query API (the Query Explorer's list does not have these
+four yet):
 
 ```json
 {

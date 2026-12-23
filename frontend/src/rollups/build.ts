@@ -31,7 +31,8 @@ export function buildTask(f: {
             {
               name: f.metric.trim(),
               ...(tags.length ? { group_by: [{ name: 'tag', tags }] } : {}),
-              aggregators: [{ name: f.aggregator, sampling }],
+              // The server refuses a percentile without its value; the task's JSON can change it.
+              aggregators: [{ name: f.aggregator, sampling, ...(f.aggregator === 'percentile' && { percentile: 0.95 }) }],
             },
           ],
         },

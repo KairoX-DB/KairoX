@@ -4,6 +4,7 @@ import { useState } from 'react'
 import { Alert as Notice, Badge, Button, Card, Form, Table } from 'react-bootstrap'
 import { api, ApiError, type Alert, type AlertReading, type AlertRule } from '../api/client.ts'
 import { useAuth } from '../auth.tsx'
+import { Help } from '../components/Help.tsx'
 
 const errorText = (e: unknown) => (e instanceof ApiError ? e.errors.join('; ') || e.message : String(e))
 const when = (ms?: number | null) => (ms ? new Date(ms).toLocaleString() : '')
@@ -340,7 +341,10 @@ export default function Monitor() {
     <>
       <header className="kx-header">
         <div className="d-flex flex-column gap-1">
-          <h1 className="kx-title">Monitor</h1>
+          <div className="kx-help-label mb-0">
+            <h1 className="kx-title">Monitor</h1>
+            <Help topic="monitor" />
+          </div>
           <span className="kx-sub">Alerts on disk, memory, CPU, stored-data backlog, the database and cluster servers</span>
         </div>
       </header>

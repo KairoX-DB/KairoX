@@ -26,6 +26,21 @@ describe('buildTask', () => {
     })
   })
 
+  it('gives a percentile its value', () => {
+    const t = buildTask({
+      name: 'p',
+      intervalValue: 1,
+      intervalUnit: 'hours',
+      metric: 'm',
+      saveAs: 'm.p95',
+      aggregator: 'percentile',
+      groupTags: '',
+    })
+    expect(t.rollups[0].query.metrics[0].aggregators).toEqual([
+      { name: 'percentile', sampling: { value: 1, unit: 'hours' }, percentile: 0.95 },
+    ])
+  })
+
   it('leaves out group_by without tags', () => {
     const t = buildTask({
       name: 'd',

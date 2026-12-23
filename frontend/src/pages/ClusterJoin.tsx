@@ -72,7 +72,7 @@ export function AddServerPage() {
   if (!auth.isAdmin) return <div className="text-secondary p-3">Adding servers needs an administrator.</div>
   return (
     <>
-      <SubPageHeader title="Add a server">
+      <SubPageHeader title="Add a server" help="clusterAdd">
         Bring another KairoX server into this cluster. It needs the one-time key below; nothing joins without it.
       </SubPageHeader>
       {/* While this server restarts into its new cluster the last answer stays on screen. */}
@@ -565,7 +565,7 @@ export function JoinClusterPage() {
   if (!auth.isAdmin) return <div className="text-secondary p-3">Joining a cluster needs an administrator.</div>
   return (
     <>
-      <SubPageHeader title="Join a cluster">
+      <SubPageHeader title="Join a cluster" help="clusterJoin">
         Add this server to a cluster that already runs. Choose the cluster, then type its join key.
       </SubPageHeader>
       <Card className="kx-join-card">

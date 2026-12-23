@@ -116,7 +116,7 @@ export function SecurityOverview() {
   const mode = MODE_TEXT[auth.status.access_mode]
   return (
     <>
-      <SubPageHeader title="Security">Who may sign in, and who may read or write which metrics.</SubPageHeader>
+      <SubPageHeader title="Security" help="security">Who may sign in, and who may read or write which metrics.</SubPageHeader>
       <Card className="mb-3">
         <Card.Body>
           <div className="text-secondary small text-uppercase">Access mode</div>
@@ -476,7 +476,7 @@ export function UsersPage() {
   const admin = locked.get('admin')
   return (
     <AdminOnly>
-      <SubPageHeader title="Users">
+      <SubPageHeader title="Users" help="securityUsers">
         People who sign in with a user name and password. Click a user to change them. The built-in{' '}
         <code>admin</code> account is not listed. After too many wrong passwords an account is locked for a while
         (Settings, Security); unlock it here.
@@ -580,7 +580,7 @@ export function GroupsPage() {
   const remove = useMutation({ mutationFn: api.deleteGroup, onSuccess: refresh })
   return (
     <AdminOnly>
-      <SubPageHeader title="Groups">
+      <SubPageHeader title="Groups" help="securityGroups">
         Give a group access once, and every member gets it. Add people to groups on the Users page.
       </SubPageHeader>
       <Split
@@ -954,7 +954,7 @@ export function RulesPage() {
   const mode = auth.status?.access_mode
   return (
     <AdminOnly>
-      <SubPageHeader title="Metric access">{mode && MODE_TEXT[mode].rules}</SubPageHeader>
+      <SubPageHeader title="Metric access" help="securityRules">{mode && MODE_TEXT[mode].rules}</SubPageHeader>
       <datalist id="kx-metric-names">
         {names.data?.slice(0, 500).map((n) => (
           <option key={n} value={n} />
@@ -1279,7 +1279,7 @@ export function KeysPage() {
           <option key={n} value={n} />
         ))}
       </datalist>
-      <SubPageHeader title="API keys">
+      <SubPageHeader title="API keys" help="securityKeys">
         For applications and collectors. Send a key as <code>Authorization: Bearer &lt;key&gt;</code> or as the
         password of HTTP Basic auth.
       </SubPageHeader>
@@ -1505,7 +1505,7 @@ export function AuditPage() {
   }
   return (
     <AdminOnly>
-      <SubPageHeader title="Audit log">
+      <SubPageHeader title="Audit log" help="securityAudit">
         Every change to security, data deletions, jobs, roll-ups and settings, every sign-in, and refused requests.
       </SubPageHeader>
       <Card>

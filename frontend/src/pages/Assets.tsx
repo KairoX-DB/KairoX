@@ -31,6 +31,8 @@ import { useAuth } from '../auth.tsx'
 import { SubPageHeader } from '../components/SectionLayout.tsx'
 import TimeChart from '../components/TimeChart.tsx'
 import { DEFAULT_STATE, encodeState } from '../query/build.ts'
+import { Help, HelpLabel } from '../components/Help.tsx'
+import type { HelpTopic } from '../help/topics.tsx'
 import { Select } from '../components/Select.tsx'
 
 const errorText = (e: unknown) => (e instanceof ApiError ? e.errors.join('; ') || e.message : String(e))
@@ -259,7 +261,7 @@ export function AssetTreePage() {
 
   return (
     <>
-      <SubPageHeader title="Asset tree">
+      <SubPageHeader title="Asset tree" help="assets">
         The plant as ISA-95 levels, from enterprise down to control modules. Bind each asset to the series that
         measure it to see its live values here.
       </SubPageHeader>
@@ -625,7 +627,7 @@ function AssetForm({
               <Form.Control value={name} onChange={(e) => setName(e.target.value)} required maxLength={256} />
             </Form.Group>
             <Form.Group controlId="kx-asset-f2">
-              <Form.Label>ISA-95 level</Form.Label>
+              <HelpLabel topic="assetLevel">ISA-95 level</HelpLabel>
               <Select value={level} onChange={(e) => setLevel(e.target.value)}>
                 {levels.list.map((l) => (
                   <option key={l.id} value={l.id} disabled={!allowed.includes(l.id)}>
@@ -682,6 +684,7 @@ function AssetForm({
 
           <FormList
             title="Bound series"
+            help="boundSeries"
             hint="What measures this asset: a name such as temperature, the metric, and tags (zone=2) to pick its series."
             onAdd={() => setBindings((b) => [...b, { name: '', metric: '', tags: '', unit: '' }])}
           >
@@ -746,11 +749,26 @@ function AssetForm({
   )
 }
 
-function FormList({ title, hint, onAdd, children }: { title: string; hint: string; onAdd: () => void; children: ReactNode }) {
+function FormList({
+  title,
+  help,
+  hint,
+  onAdd,
+  children,
+}: {
+  title: string
+  help?: HelpTopic
+  hint: string
+  onAdd: () => void
+  children: ReactNode
+}) {
   return (
     <fieldset className="mb-3">
       <div className="d-flex align-items-center">
-        <legend className="form-label mb-0 me-auto">{title}</legend>
+        <div className="kx-help-label mb-0 me-auto">
+          <legend className="form-label mb-0">{title}</legend>
+          {help && <Help topic={help} />}
+        </div>
         <Button size="sm" variant="ghost-primary" onClick={onAdd}>
           <IconPlus size={14} className="me-1" />
           Add
@@ -782,7 +800,7 @@ export function BindingsPage() {
   }, [assets.data, filter])
   return (
     <>
-      <SubPageHeader title="Bound series">
+      <SubPageHeader title="Bound series" help="boundSeries">
         Every metric bound to an asset. Find which equipment a metric belongs to, or which series describe an asset.
       </SubPageHeader>
       <Card>
@@ -851,10 +869,12 @@ function interval(ms?: number | null) {
 
 const ratio = (r?: number | null) => (r == null ? '–' : `${r.toFixed(r >= 10 ? 0 : 1)} : 1`)
 
-function Kpi({ label, value, note }: { label: string; value: ReactNode; note?: ReactNode }) {
+function Kpi({ label, help, value, note }: { label: string; help?: HelpTopic; value: ReactNode; note?: ReactNode }) {
   return (
     <div className="kx-glass kx-panel kx-kpi-sm">
-      <div className="kx-kpi-label">{label}</div>
+      <div className="kx-kpi-label d-flex align-items-center gap-2">
+        {label} {help && <Help topic={help} />}
+      </div>
       <div className="kx-display kx-num kx-kpi-sm-value">{value}</div>
       {note && <div className="kx-kpi-note">{note}</div>}
     </div>
@@ -877,14 +897,14 @@ export function CompressionPage() {
   const perMetric = new Map((s?.metrics ?? []).map((m) => [m.metric, m]))
   return (
     <>
-      <SubPageHeader title="Compression rules">
+      <SubPageHeader title="Compression rules" help="compression">
         Drop values that add nothing within an error band you choose, as they arrive. Deadband keeps a value when it
         moves more than the deviation; swinging door keeps the corners of the curve.
       </SubPageHeader>
       <div className="kx-kpi-row">
         <Kpi label="Received" value={s?.received.toLocaleString() ?? '–'} note="since the server started" />
         <Kpi label="Stored" value={s?.stored.toLocaleString() ?? '–'} />
-        <Kpi label="Ratio" value={ratio(s?.ratio)} note="received : stored" />
+        <Kpi label="Ratio" help="compressionStats" value={ratio(s?.ratio)} note="received : stored" />
         <Kpi label="Held in memory" value={s?.held.toLocaleString() ?? '–'} note={`${s?.series ?? 0} series tracked`} />
         <Kpi
           label="Status"
@@ -1023,7 +1043,9 @@ function CompressExisting({ rules }: { rules: CompressionRule[] }) {
   if (!rules.length) return null
   return (
     <Card>
-      <Card.Header>Compress existing data</Card.Header>
+      <Card.Header className="gap-2">
+        Compress existing data <Help topic="compressionExisting" />
+      </Card.Header>
       <Card.Body className="d-flex flex-column gap-2">
         <div className="small text-secondary">
           Apply a rule to points already stored. Only points between two kept ones are deleted, so stopping early leaves
@@ -1123,7 +1145,7 @@ function RuleForm({
           }}
         >
           <Form.Group controlId="kx-asset-f5" className="mb-2">
-            <Form.Label>Metric or prefix</Form.Label>
+            <HelpLabel topic="compressionMetric">Metric or prefix</HelpLabel>
             <Form.Control
               className="font-monospace"
               placeholder="line1.oven.temp or line1.*"
@@ -1134,14 +1156,19 @@ function RuleForm({
             />
           </Form.Group>
           <Form.Group controlId="kx-asset-f6" className="mb-2">
-            <Form.Label>Mode</Form.Label>
+            <HelpLabel topic="compressionMode">Mode</HelpLabel>
             <Select value={mode} onChange={(e) => setMode(e.target.value as CompressionMode)}>
               <option value="swinging_door">Swinging door (read back as lines)</option>
               <option value="deadband">Deadband (read back as steps)</option>
             </Select>
+            <Form.Text>
+              {mode === 'deadband'
+                ? 'For values that jump and then stay: set points, speeds, valve positions.'
+                : 'For values that drift: temperature, level, pressure, flow.'}
+            </Form.Text>
           </Form.Group>
           <Form.Group controlId="kx-asset-f7" className="mb-2">
-            <Form.Label>Deviation</Form.Label>
+            <HelpLabel topic="compressionDeviation">Deviation</HelpLabel>
             <Form.Control
               type="number"
               step="any"
@@ -1153,7 +1180,7 @@ function RuleForm({
             <Form.Text>In the metric's own unit; often the sensor's accuracy.</Form.Text>
           </Form.Group>
           <Form.Group controlId="kx-asset-f8" className="mb-2">
-            <Form.Label>Store at least every</Form.Label>
+            <HelpLabel topic="compressionInterval">Store at least every</HelpLabel>
             <InputGroup>
               <Form.Control type="number" min={0} step="any" value={maxMin} onChange={(e) => setMaxMin(e.target.value)} />
               <InputGroup.Text>minutes</InputGroup.Text>
@@ -1215,7 +1242,7 @@ export function PreviewPage() {
   })
   return (
     <>
-      <SubPageHeader title="Try a rule">
+      <SubPageHeader title="Try a rule" help="compressionTry">
         Run a rule over data already stored and see what it would keep. Nothing is changed.
       </SubPageHeader>
       <Card className="kx-preview-form">
@@ -1245,14 +1272,14 @@ export function PreviewPage() {
               <Form.Control placeholder="tag=value, ..." value={tags} onChange={(e) => setTags(e.target.value)} />
             </Form.Group>
             <Form.Group controlId="kx-asset-f12">
-              <Form.Label>Mode</Form.Label>
+              <HelpLabel topic="compressionMode">Mode</HelpLabel>
               <Select value={mode} onChange={(e) => setMode(e.target.value as CompressionMode)}>
                 <option value="swinging_door">Swinging door</option>
                 <option value="deadband">Deadband</option>
               </Select>
             </Form.Group>
             <Form.Group controlId="kx-asset-f13">
-              <Form.Label>Deviation</Form.Label>
+              <HelpLabel topic="compressionDeviation">Deviation</HelpLabel>
               <Form.Control type="number" step="any" min={0} value={deviation} onChange={(e) => setDeviation(e.target.value)} />
             </Form.Group>
             <Form.Group controlId="kx-asset-f14">
@@ -1333,7 +1360,7 @@ export function LevelsPage() {
   const levels = useLevels()
   return (
     <>
-      <SubPageHeader title="ISA-95 levels">
+      <SubPageHeader title="ISA-95 levels" help="assetLevel">
         The equipment hierarchy of ISA-95 (IEC 62264), with the ISA-88 modules below the work units. A child is always
         a deeper level; levels may be skipped.
       </SubPageHeader>

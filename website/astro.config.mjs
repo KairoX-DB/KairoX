@@ -87,9 +87,11 @@ export default defineConfig({
         {
           label: 'Using KairoX',
           items: [
-            { label: 'Historian features', slug: 'guides/historian' },
-            { label: 'ISA-95 asset hierarchy', slug: 'guides/assets' },
+            { label: 'Query Explorer', slug: 'guides/query-explorer' },
             { label: 'Compression', slug: 'guides/compression' },
+            { label: 'Roll-ups', slug: 'guides/rollups' },
+            { label: 'Assets and bound series', slug: 'guides/assets' },
+            { label: 'Historian features', slug: 'guides/historian' },
           ],
         },
         {

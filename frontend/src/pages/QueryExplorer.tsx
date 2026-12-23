@@ -17,6 +17,7 @@ import { Alert, Button, Form, Modal } from 'react-bootstrap'
 import { useSearchParams } from 'react-router'
 import { api, type PointValue } from '../api/client.ts'
 import { Combobox, MultiCombobox } from '../components/Combobox.tsx'
+import { Help } from '../components/Help.tsx'
 import TimeChart, { type Mark, type SeriesStyle } from '../components/TimeChart.tsx'
 import {
   AGGREGATORS,
@@ -39,6 +40,7 @@ import {
   type Unit,
   UNITS,
 } from '../query/build.ts'
+import type { HelpTopic } from '../help/topics.tsx'
 import { aggChain, aggDetail, BY_NAME, CATALOG } from '../query/catalog.ts'
 
 const PRESETS: { value: number; unit: Unit }[] = [
@@ -89,6 +91,7 @@ function Section({
   title,
   count,
   hint,
+  help,
   onAdd,
   addLabel,
   children,
@@ -96,6 +99,7 @@ function Section({
   title: string
   count?: number
   hint?: string
+  help?: HelpTopic
   onAdd?: () => void
   addLabel?: string
   children: ReactNode
@@ -104,6 +108,7 @@ function Section({
     <div className="kx-q-section">
       <div className="kx-q-head">
         <span className="kx-q-label">{title}</span>
+        {help && <Help topic={help} />}
         {count !== undefined && <span className="kx-badge">{count}</span>}
         {hint && <span className="kx-q-hint">{hint}</span>}
         <span className="flex-fill" />
@@ -705,7 +710,10 @@ export default function QueryExplorer() {
           </div>
           <div className="kx-q-scroll">
             <div className="kx-q-section position-relative" style={{ zIndex: 5 }}>
-              <span className="kx-q-label">Metric</span>
+              <div className="kx-help-label mb-0">
+                <span className="kx-q-label">Metric</span>
+                <Help topic="queryMetric" />
+              </div>
               <Combobox
                 value={state.metric}
                 free
@@ -723,6 +731,7 @@ export default function QueryExplorer() {
 
             <Section
               title="Group by"
+              help="queryGroupBy"
               count={state.groups.length}
               onAdd={() => update({ groups: [...state.groups, newGroup()] })}
               addLabel="Add group by"
@@ -741,6 +750,7 @@ export default function QueryExplorer() {
 
             <Section
               title="Aggregators"
+              help="queryAggregators"
               count={state.aggregators.length}
               hint="top to bottom"
               onAdd={() => setDialog({ idx: -1, row: newAggregator() })}
@@ -806,6 +816,7 @@ export default function QueryExplorer() {
 
             <Section
               title="Tags"
+              help="queryTags"
               count={filters}
               hint="only matching series"
               onAdd={() => update({ tags: [...state.tags, { key: '', values: [] }] })}

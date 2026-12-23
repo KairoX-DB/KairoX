@@ -1139,7 +1139,7 @@ function Schedules() {
 export function JobsPage() {
   return (
     <>
-      <SubPageHeader title="Jobs">
+      <SubPageHeader title="Jobs" help="jobs">
         Exports, imports and backups run in the background at low priority. Leave this page and come back later;
         finished files can be downloaded for 7 days.
       </SubPageHeader>
@@ -1151,7 +1151,7 @@ export function JobsPage() {
 export function ExportPage() {
   return (
     <>
-      <SubPageHeader title="Export data">Write metrics to a file you can download or import elsewhere.</SubPageHeader>
+      <SubPageHeader title="Export data" help="jobExport">Write metrics to a file you can download or import elsewhere.</SubPageHeader>
       <ExportForm />
     </>
   )
@@ -1160,7 +1160,7 @@ export function ExportPage() {
 export function ImportPage() {
   return (
     <>
-      <SubPageHeader title="Import data">Load points from a file. Try a dry run first.</SubPageHeader>
+      <SubPageHeader title="Import data" help="jobImport">Load points from a file. Try a dry run first.</SubPageHeader>
       <ImportForm />
     </>
   )
@@ -1169,7 +1169,7 @@ export function ImportPage() {
 export function KairosDbPage() {
   return (
     <>
-      <SubPageHeader title="Import from KairosDB">Copy data straight from an existing KairosDB keyspace.</SubPageHeader>
+      <SubPageHeader title="Import from KairosDB" help="jobKairosDb">Copy data straight from an existing KairosDB keyspace.</SubPageHeader>
       <KairosDbImport />
     </>
   )
@@ -1178,7 +1178,7 @@ export function KairosDbPage() {
 export function SchedulesPage() {
   return (
     <>
-      <SubPageHeader title="Schedules">Run backups and exports on a timer.</SubPageHeader>
+      <SubPageHeader title="Schedules" help="jobSchedules">Run backups and exports on a timer.</SubPageHeader>
       <Schedules />
     </>
   )
@@ -1187,7 +1187,7 @@ export function SchedulesPage() {
 export function BackupPage() {
   return (
     <>
-      <SubPageHeader title="Backup and restore">Save or restore the configuration and security records.</SubPageHeader>
+      <SubPageHeader title="Backup and restore" help="jobBackup">Save or restore the configuration and security records.</SubPageHeader>
       <Backup />
     </>
   )
@@ -1196,7 +1196,7 @@ export function BackupPage() {
 export function PackPage() {
   return (
     <>
-      <SubPageHeader title="Compress stored history">Store finished hours in compressed blocks to save disk.</SubPageHeader>
+      <SubPageHeader title="Compress stored history" help="jobPack">Store finished hours in compressed blocks to save disk.</SubPageHeader>
       <PackBlocks />
     </>
   )
@@ -1205,7 +1205,7 @@ export function PackPage() {
 export function SnapshotsPage() {
   return (
     <>
-      <SubPageHeader title="Database snapshots">Save all stored data to a file, and put it back.</SubPageHeader>
+      <SubPageHeader title="Database snapshots" help="jobSnapshots">Save all stored data to a file, and put it back.</SubPageHeader>
       <Snapshots />
     </>
   )

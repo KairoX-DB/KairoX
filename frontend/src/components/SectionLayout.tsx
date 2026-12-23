@@ -2,6 +2,8 @@ import type { Icon } from '@tabler/icons-react'
 import { Fragment, type ReactNode } from 'react'
 import { NavLink, Outlet } from 'react-router'
 import { useAuth } from '../auth.tsx'
+import type { HelpTopic } from '../help/topics.tsx'
+import { Help } from './Help.tsx'
 
 export interface SectionItem {
   /** Path relative to the section, '' for the section's first page. */
@@ -64,11 +66,14 @@ export default function SectionLayout({
   )
 }
 
-/** Header for one sub-page of a section. */
-export function SubPageHeader({ title, children }: { title: string; children?: ReactNode }) {
+/** Header for one sub-page of a section, with a "?" when it has a help topic. */
+export function SubPageHeader({ title, help, children }: { title: string; help?: HelpTopic; children?: ReactNode }) {
   return (
     <div className="page-header mb-3">
-      <h2 className="page-title">{title}</h2>
+      <div className="kx-help-label mb-0">
+        <h2 className="page-title">{title}</h2>
+        {help && <Help topic={help} />}
+      </div>
       {children && <div className="text-secondary">{children}</div>}
     </div>
   )
