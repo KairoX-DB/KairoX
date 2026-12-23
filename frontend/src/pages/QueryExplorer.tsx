@@ -17,7 +17,7 @@ import { Alert, Button, Form, Modal } from 'react-bootstrap'
 import { useSearchParams } from 'react-router'
 import { api, type PointValue } from '../api/client.ts'
 import { Combobox, MultiCombobox } from '../components/Combobox.tsx'
-import { Help } from '../components/Help.tsx'
+import { Help, HelpLabel } from '../components/Help.tsx'
 import TimeChart, { type Mark, type SeriesStyle } from '../components/TimeChart.tsx'
 import {
   AGGREGATORS,
@@ -42,6 +42,12 @@ import {
 } from '../query/build.ts'
 import type { HelpTopic } from '../help/topics.tsx'
 import { aggChain, aggDetail, BY_NAME, CATALOG } from '../query/catalog.ts'
+
+/** How twa joins two readings: AggRow.param. */
+const TWA_BETWEEN = [
+  { param: 0, label: 'Straight line' },
+  { param: 1, label: 'Steps' },
+]
 
 const PRESETS: { value: number; unit: Unit }[] = [
   { value: 15, unit: 'minutes' },
@@ -75,6 +81,8 @@ function useOutside(ref: React.RefObject<HTMLElement | null>, on: boolean, close
   useEffect(() => {
     if (!on) return
     const h = (e: MouseEvent) => {
+      // The ? help is drawn outside the box it explains.
+      if (e.target instanceof Element && e.target.closest('.popover')) return
       if (ref.current && !ref.current.contains(e.target as Node)) close()
     }
     const k = (e: KeyboardEvent) => e.key === 'Escape' && close()
@@ -406,7 +414,7 @@ function AggDialog({
                 />
               </label>
             )}
-            {(kind === 'range' || kind === 'percentile') && (
+            {(kind === 'range' || kind === 'percentile' || kind === 'twa') && (
               <>
                 <div className="d-flex flex-column gap-2">
                   <label htmlFor="kx-every" className="kx-set-label m-0">
@@ -425,21 +433,39 @@ function AggDialog({
                     {unitPills(row.unit, (unit) => setRow({ ...row, unit }))}
                   </div>
                 </div>
-                <div className="d-flex flex-column gap-2">
-                  <span className="kx-set-label">Slot timestamps</span>
-                  <div role="group" aria-label="Slot timestamps" className="kx-seg wrap">
-                    {ALIGN.map((a) => (
-                      <button
-                        key={a.value}
-                        type="button"
-                        className={row.align === a.value ? 'on' : ''}
-                        onClick={() => setRow({ ...row, align: a.value })}
-                      >
-                        {a.label}
-                      </button>
-                    ))}
+                {kind === 'twa' ? (
+                  <div className="d-flex flex-column gap-2">
+                    <HelpLabel topic="queryTwaBetween">Between two readings</HelpLabel>
+                    <div role="group" aria-label="Between two readings" className="kx-seg wrap">
+                      {TWA_BETWEEN.map((b) => (
+                        <button
+                          key={b.param}
+                          type="button"
+                          className={row.param === b.param ? 'on' : ''}
+                          onClick={() => setRow({ ...row, param: b.param })}
+                        >
+                          {b.label}
+                        </button>
+                      ))}
+                    </div>
                   </div>
-                </div>
+                ) : (
+                  <div className="d-flex flex-column gap-2">
+                    <span className="kx-set-label">Slot timestamps</span>
+                    <div role="group" aria-label="Slot timestamps" className="kx-seg wrap">
+                      {ALIGN.map((a) => (
+                        <button
+                          key={a.value}
+                          type="button"
+                          className={row.align === a.value ? 'on' : ''}
+                          onClick={() => setRow({ ...row, align: a.value })}
+                        >
+                          {a.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </>
             )}
             {kind === 'unit' && (
@@ -643,7 +669,7 @@ export default function QueryExplorer() {
     ;[a[i], a[i + d]] = [a[i + d], a[i]]
     update({ aggregators: a })
   }
-  const usesSlots = state.aggregators.some((a) => ['range', 'percentile'].includes(AGGREGATORS[a.name]))
+  const usesSlots = state.aggregators.some((a) => ['range', 'percentile', 'twa'].includes(AGGREGATORS[a.name]))
   const filters = state.tags.filter((t) => t.key && t.values.length).length
 
   return (

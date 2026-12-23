@@ -33,6 +33,8 @@ export interface Aggregator {
   factor?: number
   unit?: RelativeTime['unit']
   size?: number
+  /** twa: how a value moves to the next one; linear when left out. */
+  interpolation?: 'linear' | 'step'
 }
 
 export interface MetricQuery {

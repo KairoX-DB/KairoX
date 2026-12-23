@@ -53,6 +53,7 @@ see the raw readings: fine for an hour, slow for a year.
 | I want to know | Aggregator |
 |---|---|
 | The typical value per hour | Average, every 1 hour |
+| The same for a [compressed metric](../compression/#averages-of-compressed-data) | Time-weighted average, every 1 hour |
 | The peak of each day | Maximum, every 1 day |
 | How fast it changes | Rate of change |
 | A smoother line | Moving average |

@@ -68,6 +68,7 @@ For the values 40, 50 and 60 in one hour:
 | Aggregator | Gives | Use it for |
 |---|---|---|
 | `avg` | 50 | The typical level: temperature, power |
+| `twa` | 50 (steps) | The typical level of a [compressed metric](#compressed-metrics), or of values that arrive unevenly |
 | `max` | 60 | Peaks: highest demand, highest pressure |
 | `min` | 40 | Dips: lowest level, lowest voltage |
 | `sum` | 150 | Totals of amounts: pieces made in each minute. Not for a level such as a temperature |
@@ -114,9 +115,12 @@ that is already over, are not added.
 If the metric has a [compression rule](../compression/), `avg` counts only
 the stored points and can be wrong
 ([why](../compression/#averages-of-compressed-data)). Use the time-weighted
-average `twa` instead. The form does not offer it, so create the roll-up with
-`avg` and then edit its JSON. A roll-up needs one ordinary aggregator, so put
-`last` after `twa`; it passes the value on unchanged:
+average instead: choose `twa (straight lines)` for swinging door, or
+`twa (steps)` for deadband.
+
+In the task's JSON you will see two aggregators. A roll-up needs one ordinary
+aggregator, so the form puts `last` after `twa`; it passes the value on
+unchanged:
 
 ```json
 "aggregators": [
@@ -125,7 +129,7 @@ average `twa` instead. The form does not offer it, so create the roll-up with
 ]
 ```
 
-For a metric compressed with deadband, add `"interpolation": "step"` to `twa`.
+`twa (steps)` adds `"interpolation": "step"` to `twa`.
 
 ## Good to know
 

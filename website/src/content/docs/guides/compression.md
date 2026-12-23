@@ -134,13 +134,14 @@ point in the evening and nothing until morning, and could not tell a quiet
 tank from a broken sensor. With 60 minutes you get about one point per hour,
 so a longer silence means something is wrong.
 
-:::caution[Swinging door and live charts]
+:::note[Live charts show the newest reading]
 Swinging door has to wait for the next readings before it knows whether a
-point is a corner, so the newest reading waits in memory and is not on charts
-or under **Live values** yet. While a value is steady or keeps rising at the
-same rate, the newest stored point can be as old as *store at least every*.
-If operators watch the metric live, set it low, such as 1 to 5 minutes, or
-use deadband.
+point is a corner, so the newest reading waits in memory. Charts, **Live
+values** and roll-ups add it to the stored points, so it shows at once.
+
+**Example.** A tank fills evenly from 08:00 and it is now 08:40. Only the
+08:00 point is stored, but the chart shows two: 08:00 and 08:40. A minute
+later it shows 08:00 and 08:41. Exports read stored points only.
 :::
 
 ## One metric or many
@@ -175,14 +176,19 @@ hour, 60 and 90:
 | Aggregator | Result |
 |---|---|
 | `avg` | 75, wrong: (60 + 90) / 2 |
-| `twa` with `"interpolation": "step"` | 65, right: (60 × 50 + 90 × 10) / 60 |
+| `twa`, steps | 65, right: (60 × 50 + 90 × 10) / 60 |
 
-Use the time-weighted average, [`twa`](../../reference/aggregators/historian/#twa),
-for compressed metrics: as it is for swinging door, and with
-`"interpolation": "step"` for deadband. `sum` and `count` also work on the
-stored points only. `twa` is in the query API and in the JSON of a
-[roll-up](../rollups/#compressed-metrics); the Query Explorer's list does not
-have it yet.
+For compressed metrics use the time-weighted average,
+[`twa`](../../reference/aggregators/historian/#twa), and tell it what the value
+did between two stored points:
+
+| Rule | Query Explorer: **Time-weighted average** | Roll-up form | Query API |
+|---|---|---|---|
+| Swinging door | Straight line | `twa (straight lines)` | `twa` |
+| Deadband | Steps | `twa (steps)` | `twa` with `"interpolation": "step"` |
+
+`sum` and `count` also work on the stored points only, and have no such
+replacement.
 
 ## What is always stored
 
@@ -292,7 +298,8 @@ max_series = 1000000  # series compressed at once; values of more series are sto
 ```
 
 Swinging door holds the newest value of each series in memory until the next
-one decides whether it is a corner. When a series sends nothing new for
+one decides whether it is a corner; queries on every server of a cluster
+include it. When a series sends nothing new for
 `hold_secs`, its held value is stored. A clean stop stores every held value;
 a crash loses at most the newest value of each series.
 

@@ -28,6 +28,31 @@ service Cluster {
   // the user's rights on its HTTP side; this call trusts only the cluster
   // secret (and mutual TLS with [cluster.tls]).
   rpc ReadJobFile(ReadJobFileRequest) returns (stream JobFileChunk);
+  // The newest readings of a metric that swinging-door compression on this
+  // node keeps in memory, so a query answered by another node shows them.
+  // With `discard`, they are being deleted: drop them instead. The asking
+  // node checks the user's rights.
+  rpc Held(HeldRequest) returns (HeldReply);
+}
+
+message HeldRequest {
+  string metric = 1;
+  // Time range in ms since the epoch, both ends included.
+  int64 start = 2;
+  int64 end = 3;
+  // Only series that carry one of the values of every tag listed.
+  repeated TagValues tags = 4;
+  bool discard = 5;
+}
+
+message TagValues {
+  string name = 1;
+  repeated string values = 2;
+}
+
+message HeldReply {
+  // Write batches in the write-ahead log encoding (kairox-wal codec).
+  bytes batches = 1;
 }
 
 message ReadJobFileRequest {

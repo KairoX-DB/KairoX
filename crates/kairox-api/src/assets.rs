@@ -217,7 +217,7 @@ pub async fn values(
     let end = now_ms();
     let start = end - lookback * 1000;
     // Rules with tag conditions: only the series the caller may read.
-    let store = auth::store_for(&access, &api.store);
+    let store = auth::store_for(&access, &crate::live::store(&api));
     let mut out = Vec::new();
     // One read per (metric, tags) even if several bindings share it.
     let mut seen: HashMap<(String, Vec<(String, String)>), J> = HashMap::new();

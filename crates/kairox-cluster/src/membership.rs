@@ -4,7 +4,8 @@ use crate::proto::MemberState;
 use crate::rpc::Peers;
 use crate::{ClusterConfig, Discovery, Member, NodeRole, NodeStats, ShardMap, discovery, shard_of};
 use async_trait::async_trait;
-use kairox_core::{Error, Result, WriteBatch};
+use kairox_core::{Error, Result, Timestamp, WriteBatch};
+use kairox_storage::TagFilter;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, OnceLock, RwLock, Weak};
@@ -37,7 +38,31 @@ pub trait LocalWriter: Send + Sync {
     async fn write_replayed(&self, batches: Vec<WriteBatch>) -> Result<usize> {
         self.write_local(batches).await
     }
+
+    /// Values compression keeps in this node's memory, or with
+    /// `discard`, drop them (nothing is returned).
+    fn held(&self, _q: &HeldQuery) -> Vec<WriteBatch> {
+        Vec::new()
+    }
 }
+
+/// Which held values: a metric, a time range (both ends included) and tags.
+#[derive(Debug, Clone)]
+pub struct HeldQuery {
+    pub metric: String,
+    pub start: Timestamp,
+    pub end: Timestamp,
+    pub filter: TagFilter,
+    /// The points are being deleted: drop the held values.
+    pub discard: bool,
+}
+
+/// Longest wait for other nodes' held values: a query goes on without them.
+const HELD_TIMEOUT: Duration = Duration::from_millis(500);
+/// The same for a delete, which should reach every node.
+const DISCARD_TIMEOUT: Duration = Duration::from_secs(5);
+/// Queries do not ask a node again for this long after it failed to answer.
+const HELD_RETRY: Duration = Duration::from_secs(5);
 
 type StatsSource = Box<dyn Fn() -> NodeStats + Send + Sync>;
 /// Finds a finished job's file on this node's disk: job id and file name.
@@ -91,6 +116,8 @@ pub struct Cluster {
     table: Mutex<HashMap<String, Entry>>,
     routing: RwLock<Arc<Routing>>,
     down_until: Mutex<HashMap<String, Instant>>,
+    /// Nodes that did not answer for held values, and until when not to ask.
+    held_skip: Mutex<HashMap<String, Instant>>,
     pub(crate) peers: Peers,
     writer: OnceLock<Weak<dyn LocalWriter>>,
     stats_source: OnceLock<StatsSource>,
@@ -149,6 +176,7 @@ impl Cluster {
             table: Mutex::new(HashMap::new()),
             routing: RwLock::new(Arc::new(Routing { map: ShardMap::new(Vec::<String>::new()), rpc: HashMap::new() })),
             down_until: Mutex::new(HashMap::new()),
+            held_skip: Mutex::new(HashMap::new()),
             peers,
             writer: OnceLock::new(),
             stats_source: OnceLock::new(),
@@ -701,6 +729,54 @@ impl Cluster {
             stored += writer.write_local(local).await?;
         }
         Ok(stored)
+    }
+
+    /// Held values of this node ([`LocalWriter::held`]).
+    pub(crate) fn held_here(&self, q: &HeldQuery) -> Result<Vec<WriteBatch>> {
+        Ok(self.writer()?.held(q))
+    }
+
+    /// Held values of every other live node. A node that does not answer in
+    /// time is left out: its values show once they are stored.
+    pub async fn held(&self, q: &HeldQuery) -> Vec<WriteBatch> {
+        let mut peers = self.alive_peers();
+        if !q.discard {
+            let mut skip = self.held_skip.lock().unwrap_or_else(|e| e.into_inner());
+            skip.retain(|_, until| *until > Instant::now());
+            peers.retain(|(id, _)| !skip.contains_key(id));
+        }
+        let req = crate::proto::HeldRequest {
+            metric: q.metric.clone(),
+            start: q.start,
+            end: q.end,
+            tags: q
+                .filter
+                .tags
+                .iter()
+                .map(|(k, v)| crate::proto::TagValues { name: k.clone(), values: v.clone() })
+                .collect(),
+            discard: q.discard,
+        };
+        let wait = if q.discard { DISCARD_TIMEOUT } else { HELD_TIMEOUT };
+        let calls = peers.iter().map(|(id, rpc)| {
+            let req = req.clone();
+            async move {
+                let e = match tokio::time::timeout(wait, self.peers.held(rpc, req)).await {
+                    Ok(Ok(b)) => return b,
+                    Ok(Err(e)) => e,
+                    Err(_) => "timed out".to_string(),
+                };
+                if q.discard {
+                    tracing::warn!(node = %id, metric = %q.metric, "cluster: a delete could not drop the newest reading: {e}");
+                } else {
+                    tracing::debug!(node = %id, "cluster: no held values: {e}");
+                    let mut skip = self.held_skip.lock().unwrap_or_else(|e| e.into_inner());
+                    skip.insert(id.clone(), Instant::now() + HELD_RETRY);
+                }
+                Vec::new()
+            }
+        });
+        futures::future::join_all(calls).await.into_iter().flatten().collect()
     }
 
     /// Points another node forwarded here.

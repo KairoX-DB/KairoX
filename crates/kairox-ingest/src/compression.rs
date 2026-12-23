@@ -24,7 +24,9 @@
 //! the next value shows whether it is needed ("held"). [`Compressor::flush_due`]
 //! stores held values that waited longer than the hold time, and
 //! [`Compressor::flush_all`] stores every held value (shutdown, rule
-//! changes). A crash loses at most the held value of each series.
+//! changes). A crash loses at most the held value of each series. Queries
+//! add held values to what storage returns ([`Compressor::held`]), so the
+//! newest reading shows at once although it is not stored yet.
 //!
 //! State is per node: route a series through one ingest node for the best
 //! ratio. Compression applies to the write API and connectors, not to
@@ -32,10 +34,10 @@
 
 use kairox_core::{Point, Quality, Tags, Timestamp, Value, WriteBatch};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::hash::BuildHasher;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed};
-use std::sync::{Mutex, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
 
 /// How a rule compresses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -281,7 +283,9 @@ pub struct Compressor {
     enabled: AtomicBool,
     any_rule: AtomicBool,
     rules: RwLock<Rules>,
-    shards: Vec<Mutex<HashMap<String, State>>>,
+    shards: Vec<Mutex<HashMap<Arc<str>, State>>>,
+    /// Keys of the series with state, by metric. Locked after a shard, never before one.
+    by_metric: Mutex<HashMap<String, HashSet<Arc<str>>>>,
     hasher: std::collections::hash_map::RandomState,
     series: AtomicUsize,
     max_series: AtomicUsize,
@@ -319,6 +323,7 @@ impl Compressor {
             any_rule: AtomicBool::new(false),
             rules: RwLock::new(Rules::default()),
             shards: (0..SHARDS).map(|_| Mutex::new(HashMap::new())).collect(),
+            by_metric: Mutex::new(HashMap::new()),
             hasher: Default::default(),
             series: AtomicUsize::new(0),
             max_series: AtomicUsize::new(max_series),
@@ -364,7 +369,7 @@ impl Compressor {
         self.rules.read().unwrap_or_else(|e| e.into_inner()).find(metric).cloned()
     }
 
-    fn shard(&self, key: &str) -> &Mutex<HashMap<String, State>> {
+    fn shard(&self, key: &str) -> &Mutex<HashMap<Arc<str>, State>> {
         &self.shards[(self.hasher.hash_one(key) as usize) % SHARDS]
     }
 
@@ -409,7 +414,10 @@ impl Compressor {
         let key = series_key(name, tags);
         let mut shard = self.shard(&key).lock().unwrap_or_else(|e| e.into_inner());
         let mut out = Vec::with_capacity(points.len().min(16));
-        let mut state = shard.remove(&key);
+        let (key, mut state): (Arc<str>, _) = match shard.remove_entry(key.as_str()) {
+            Some((k, s)) => (k, Some(s)),
+            None => (key.into(), None),
+        };
         let had = state.is_some();
         let held_before = state.as_ref().is_some_and(|s| s.held.is_some());
         if !had && self.series.load(Relaxed) >= self.max_series.load(Relaxed) {
@@ -459,12 +467,12 @@ impl Compressor {
             (_, Some(s)) => {
                 if !had {
                     self.series.fetch_add(1, Relaxed);
+                    let mut index = self.by_metric.lock().unwrap_or_else(|e| e.into_inner());
+                    index.entry(name.to_string()).or_default().insert(key.clone());
                 }
                 shard.insert(key, s);
             }
-            (true, None) => {
-                self.series.fetch_sub(1, Relaxed);
-            }
+            (true, None) => self.forgotten(name, &key),
             (false, None) => {}
         }
         // A released held value may come before values out of order.
@@ -490,7 +498,7 @@ impl Compressor {
         let mut per_metric: HashMap<String, u64> = HashMap::new();
         for shard in &self.shards {
             let mut shard = shard.lock().unwrap_or_else(|e| e.into_inner());
-            shard.retain(|_, s| {
+            shard.retain(|key, s| {
                 if release(s) {
                     let mut points = Vec::with_capacity(1);
                     s.release(&mut points);
@@ -500,7 +508,7 @@ impl Compressor {
                 }
                 let keep = s.held.is_some() || !forget(s);
                 if !keep {
-                    self.series.fetch_sub(1, Relaxed);
+                    self.forgotten(&s.name, key);
                 }
                 keep
             });
@@ -513,6 +521,69 @@ impl Compressor {
             }
         }
         out
+    }
+
+    /// Bookkeeping for a series whose state was dropped.
+    fn forgotten(&self, name: &str, key: &str) {
+        self.series.fetch_sub(1, Relaxed);
+        let mut index = self.by_metric.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(keys) = index.get_mut(name) {
+            keys.remove(key);
+            if keys.is_empty() {
+                index.remove(name);
+            }
+        }
+    }
+
+    fn keys_of(&self, metric: &str) -> Vec<Arc<str>> {
+        let index = self.by_metric.lock().unwrap_or_else(|e| e.into_inner());
+        index.get(metric).map(|k| k.iter().cloned().collect()).unwrap_or_default()
+    }
+
+    /// The held values of `metric` in `[start, end]`, of the series `wanted`
+    /// passes: the newest readings, which storage does not have yet. They
+    /// stay held.
+    pub fn held(
+        &self,
+        metric: &str,
+        start: Timestamp,
+        end: Timestamp,
+        wanted: impl Fn(&Tags) -> bool,
+    ) -> Vec<WriteBatch> {
+        if self.held.load(Relaxed) == 0 {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        for key in self.keys_of(metric) {
+            let shard = self.shard(&key).lock().unwrap_or_else(|e| e.into_inner());
+            let Some(s) = shard.get(&key) else { continue };
+            if let Some((p, _)) = &s.held
+                && (start..=end).contains(&p.ts)
+                && wanted(&s.tags)
+            {
+                out.push(WriteBatch { name: s.name.clone(), tags: s.tags.clone(), points: vec![p.clone()] });
+            }
+        }
+        out
+    }
+
+    /// The points of `metric` in `[start, end]` of the `wanted` series are
+    /// being deleted: drop their held values, and start series again whose
+    /// newest value is deleted, so the next value is stored.
+    pub fn discard(&self, metric: &str, start: Timestamp, end: Timestamp, wanted: impl Fn(&Tags) -> bool) {
+        for key in self.keys_of(metric) {
+            let mut shard = self.shard(&key).lock().unwrap_or_else(|e| e.into_inner());
+            let Some(s) = shard.get(&key) else { continue };
+            let newest = s.held.as_ref().map_or(s.stored.0, |(p, _)| p.ts);
+            if !(start..=end).contains(&newest) || !wanted(&s.tags) {
+                continue;
+            }
+            if s.held.is_some() {
+                self.held.fetch_sub(1, Relaxed);
+            }
+            shard.remove(&key);
+            self.forgotten(metric, &key);
+        }
     }
 
     pub fn stats(&self) -> Stats {
@@ -635,6 +706,32 @@ mod tests {
         assert_eq!(due[0].points[0].ts, 2);
         assert_eq!(due[0].tags["k"], "v");
         assert_eq!(c.stats().held, 0);
+    }
+
+    #[test]
+    fn held_values_can_be_read_and_discarded() {
+        let c = compressor(rule(Mode::SwingingDoor, 1.0, 0));
+        // A steady ramp: only the first value is stored.
+        for i in 0..50 {
+            c.apply(&mut batch(&[(i, i as f64)]), i);
+        }
+        let read = |start, end| c.held("m", start, end, |t| t["k"] == "v");
+        assert_eq!(read(0, 100), batch(&[(49, 49.0)]));
+        assert_eq!(read(0, 100), batch(&[(49, 49.0)]), "reading leaves it held");
+        assert!(read(0, 48).is_empty() && read(50, 100).is_empty(), "outside the range");
+        assert!(c.held("m", 0, 100, |_| false).is_empty(), "other series");
+        assert!(c.held("other", 0, 100, |_| true).is_empty());
+
+        c.discard("m", 0, 48, |_| true);
+        c.discard("m", 0, 100, |_| false);
+        assert_eq!(c.stats().held, 1, "not in the deleted range or series");
+        c.discard("m", 0, 100, |_| true);
+        let s = c.stats();
+        assert_eq!((s.held, s.series), (0, 0));
+        assert!(c.keys_of("m").is_empty() && c.flush_all().is_empty());
+        let mut b = batch(&[(50, 50.0)]);
+        c.apply(&mut b, 50);
+        assert_eq!(b, batch(&[(50, 50.0)]), "the next value is stored again");
     }
 
     /// The bound the module promises: every dropped value is within the

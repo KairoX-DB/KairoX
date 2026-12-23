@@ -43,6 +43,7 @@ pub mod esign;
 pub mod features;
 pub mod jobs;
 pub mod join;
+pub mod live;
 pub mod metrics;
 pub mod openapi;
 pub mod quota;
@@ -739,7 +740,7 @@ async fn query(
     // A caller limited to some series reads through its rules, past the
     // query cache (which holds what other callers read).
     let by_series = access.as_ref().is_some_and(|a| a.by_series());
-    let store = auth::store_for(&access, &api.store);
+    let store = auth::store_for(&access, &live::store(&api));
     let mut env = if by_series { kairox_query::QueryEnv::default() } else { api.env() };
     env.max_points = info.limits.max_points_per_query;
     let run = run_query(&api, info, kairox_query::execute_with(store.as_ref(), req, now_ms(), env));
@@ -771,7 +772,7 @@ async fn query_tags(State(api): State<Ctx>, caller: Caller, access: AccessExt, b
         return r;
     }
     let info = QueryInfo::new("query_tags", &req, caller, &access);
-    let store = auth::store_for(&access, &api.store);
+    let store = auth::store_for(&access, &live::store(&api));
     let run = run_query(&api, info, kairox_query::query_tags(store.as_ref(), req, now_ms()));
     match kairox_storage::partial::scope(run).await {
         (Ok(v), partial) => partial_header(Json(v).into_response(), partial),
@@ -794,7 +795,7 @@ async fn delete_points(State(api): State<Ctx>, caller: Caller, access: AccessExt
     let names: Vec<String> = req.metrics.iter().map(|m| m.name.clone()).collect();
     let info = QueryInfo::new("delete", &req, caller, &access);
     // Rules with tag conditions: only the series they allow are deleted.
-    let store = auth::store_for(&access, &api.store);
+    let store = auth::store_for(&access, &live::store(&api));
     match run_query(&api, info, kairox_query::delete_with(store.as_ref(), req, now_ms(), api.env())).await {
         Ok(()) => auth::noted(StatusCode::NO_CONTENT.into_response(), Some(names.join(", ")), ""),
         Err(r) => r,
@@ -815,7 +816,7 @@ async fn delete_metric(State(api): State<Ctx>, access: AccessExt, Path(name): Pa
             )],
         );
     }
-    match api.store.delete_metric(&name).await {
+    match live::store(&api).delete_metric(&name).await {
         Ok(()) => {
             api.cache.invalidate(&name);
             StatusCode::NO_CONTENT.into_response()

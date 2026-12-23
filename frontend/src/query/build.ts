@@ -27,6 +27,7 @@ export const AGGREGATORS = {
   min: 'range',
   percentile: 'percentile',
   sum: 'range',
+  twa: 'twa',
   diff: 'none',
   div: 'divisor',
   rate: 'unit',
@@ -34,7 +35,7 @@ export const AGGREGATORS = {
   scale: 'factor',
   gaps: 'range',
   sma: 'size',
-} as const satisfies Record<string, 'range' | 'percentile' | 'divisor' | 'factor' | 'unit' | 'size' | 'none'>
+} as const satisfies Record<string, 'range' | 'percentile' | 'divisor' | 'factor' | 'unit' | 'size' | 'twa' | 'none'>
 
 export type AggName = keyof typeof AGGREGATORS
 export type Align = 'none' | 'sampling' | 'start' | 'end'
@@ -44,7 +45,7 @@ export interface AggRow {
   value: number
   unit: Unit
   align: Align
-  /** percentile (0..1], divisor or factor, depending on the aggregator. */
+  /** percentile (0..1], divisor or factor, depending on the aggregator; twa: 1 for steps, 0 for straight lines. */
   param: number
 }
 
@@ -133,6 +134,12 @@ function aggregator(row: AggRow, timeZone: string): Aggregator {
     if (row.align === 'sampling') a.align_sampling = true
     if (row.align === 'start') a.align_start_time = true
     if (row.align === 'end') a.align_end_time = true
+    if (timeZone) a.time_zone = timeZone
+  }
+  if (kind === 'twa') {
+    // Its slots always start on whole units, so there is no alignment to choose.
+    a.sampling = { value: row.value, unit: row.unit }
+    if (row.param === 1) a.interpolation = 'step'
     if (timeZone) a.time_zone = timeZone
   }
   if (kind === 'percentile') a.percentile = row.param

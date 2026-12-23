@@ -74,6 +74,14 @@ describe('buildQuery', () => {
     })
   })
 
+  it('gives twa its slot, and steps when chosen', () => {
+    const of = (param: number) =>
+      buildQuery({ ...DEFAULT_STATE, metric: 'm', aggregators: [{ ...newAggregator('twa'), unit: 'hours', param }] })
+        .metrics[0].aggregators
+    expect(of(0)).toEqual([{ name: 'twa', sampling: { value: 1, unit: 'hours' } }])
+    expect(of(1)).toEqual([{ name: 'twa', sampling: { value: 1, unit: 'hours' }, interpolation: 'step' }])
+  })
+
   it('converts absolute local times to epoch ms', () => {
     const q = buildQuery({ ...DEFAULT_STATE, metric: 'm', range: { mode: 'absolute', start: '2026-01-02T03:04', end: '' } })
     expect(q.start_absolute).toBe(new Date('2026-01-02T03:04').getTime())

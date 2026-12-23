@@ -11,7 +11,8 @@ import { HelpLabel } from '../components/Help.tsx'
 import { Select } from '../components/Select.tsx'
 
 const UNITS: Unit[] = ['minutes', 'hours', 'days', 'weeks', 'months']
-const AGGREGATORS = ['avg', 'sum', 'min', 'max', 'count', 'first', 'last', 'dev', 'percentile']
+const AGGREGATORS = ['avg', 'twa', 'twa_step', 'sum', 'min', 'max', 'count', 'first', 'last', 'dev', 'percentile']
+const LABELS: Record<string, string> = { twa: 'twa (straight lines)', twa_step: 'twa (steps)' }
 
 const errorText = (e: unknown) => (e instanceof ApiError ? e.errors.join('; ') || e.message : String(e))
 const every = ({ execution_interval: { value, unit } }: RollupTask) =>
@@ -255,7 +256,9 @@ function CreateForm() {
               <HelpLabel topic="rollupAggregator">Aggregator</HelpLabel>
               <Select value={f.aggregator} onChange={set('aggregator')}>
                 {AGGREGATORS.map((a) => (
-                  <option key={a}>{a}</option>
+                  <option key={a} value={a}>
+                    {LABELS[a] ?? a}
+                  </option>
                 ))}
               </Select>
             </Col>

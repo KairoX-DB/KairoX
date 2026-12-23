@@ -1,6 +1,19 @@
-import type { RollupTask } from '../api/client.ts'
+import type { Aggregator, RollupTask } from '../api/client.ts'
 
 export type Unit = RollupTask['execution_interval']['unit']
+
+/** The aggregators of a roll-up; `twa_step` is the form's name for twa with steps. */
+function aggregators(name: string, sampling: Aggregator['sampling']): Aggregator[] {
+  if (name === 'twa' || name === 'twa_step') {
+    // The server wants an ordinary aggregator in every roll-up: `last` passes twa's one value per slot on.
+    return [
+      { name: 'twa', sampling, ...(name === 'twa_step' && { interpolation: 'step' as const }) },
+      { name: 'last', sampling },
+    ]
+  }
+  // The server refuses a percentile without its value; the task's JSON can change it.
+  return [{ name, sampling, ...(name === 'percentile' && { percentile: 0.95 }) }]
+}
 
 /** A roll-up task from the Rollups page form. */
 export function buildTask(f: {
@@ -31,8 +44,7 @@ export function buildTask(f: {
             {
               name: f.metric.trim(),
               ...(tags.length ? { group_by: [{ name: 'tag', tags }] } : {}),
-              // The server refuses a percentile without its value; the task's JSON can change it.
-              aggregators: [{ name: f.aggregator, sampling, ...(f.aggregator === 'percentile' && { percentile: 0.95 }) }],
+              aggregators: aggregators(f.aggregator, sampling),
             },
           ],
         },

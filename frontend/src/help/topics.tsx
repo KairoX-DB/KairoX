@@ -155,8 +155,8 @@ const topics = {
     title: 'Store at least every',
     body: (
       <p>
-        Stores a value after this long even when nothing changed. It shows that the sensor is still alive, and limits how
-        far a live chart can lag behind with swinging door. 0 means no limit.
+        Stores a value after this long even when nothing changed. It shows that the sensor is still alive, and live
+        charts show the newest reading either way. 0 means no limit.
       </p>
     ),
     example: (
@@ -253,7 +253,8 @@ const topics = {
       <>
         <p>How the values of each hour, day or other interval become one value.</p>
         <p>
-          <strong>avg</strong> typical value · <strong>max</strong>, <strong>min</strong> peaks and dips ·{' '}
+          <strong>avg</strong> typical value · <strong>twa</strong> the average to use for a compressed metric:{' '}
+          <em>straight lines</em> for swinging door, <em>steps</em> for deadband · <strong>max</strong>, <strong>min</strong> peaks and dips ·{' '}
           <strong>sum</strong> totals of amounts · <strong>count</strong> how many values · <strong>last</strong> the
           reading at the end · <strong>dev</strong> how much it varies · <strong>percentile</strong> 95 % of
           the values are below it (change 0.95 in the task's JSON)
@@ -341,6 +342,26 @@ const topics = {
       </p>
     ),
     doc: 'guides/query-explorer/#aggregators',
+  },
+  queryTwaBetween: {
+    title: 'Between two readings',
+    body: (
+      <>
+        <p>A time-weighted average needs to know what the value did between two readings.</p>
+        <p>
+          <strong>Straight line</strong>: it moved evenly from one to the next. Use it for temperature, level or
+          pressure, and for swinging door. <strong>Steps</strong>: it stayed until the next reading. Use it for
+          set points and on/off signals, and for deadband.
+        </p>
+      </>
+    ),
+    example: (
+      <p>
+        A set point is 60 for 50 minutes, then 90 for 10. Only the two changes are stored. <strong>Steps</strong>{' '}
+        gives 65, which is right. A plain average gives 75.
+      </p>
+    ),
+    doc: 'guides/compression/#averages-of-compressed-data',
   },
   queryTags: {
     title: 'Tags',
