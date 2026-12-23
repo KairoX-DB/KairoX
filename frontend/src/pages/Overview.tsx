@@ -1,8 +1,9 @@
 import { useQuery } from '@tanstack/react-query'
 import { useId, useMemo, useState } from 'react'
 import { Link, Navigate, useSearchParams } from 'react-router'
-import { api, type StatsSample } from '../api/client.ts'
+import { api, type ClusterMember, type ClusterView, type StatsSample } from '../api/client.ts'
 import { useAuth } from '../auth.tsx'
+import { ROLE_PLAIN, ago, rate } from '../cluster.ts'
 import TimeChart, { type SeriesStyle } from '../components/TimeChart.tsx'
 import { type Health, nodeHealth, parseStatus } from '../nodeHealth.ts'
 import { palette, useThemeName } from '../theme.ts'
@@ -95,6 +96,36 @@ function HealthState({ health, children }: { health: Health; children: string })
   )
 }
 
+/** Name, size, leader and total load of the cluster this server is in. */
+function ClusterSummary({ v }: { v: ClusterView }) {
+  const alive = v.members.filter((m) => m.alive)
+  const facts = [
+    { label: 'Cluster', value: v.cluster_id },
+    { label: 'Nodes up', value: `${alive.length} of ${v.members.length}` },
+    { label: 'Leader', value: v.leader ?? 'none yet' },
+    { label: 'Total ingest', value: rate(alive.reduce((a, m) => a + m.stats.points_per_sec, 0)) },
+  ]
+  return (
+    <dl className="kx-chip kx-cluster-facts">
+      {facts.map((f) => (
+        <div key={f.label}>
+          <dt className="kx-sub">{f.label}</dt>
+          <dd className="kx-num text-truncate" title={f.value}>
+            {f.value}
+          </dd>
+        </div>
+      ))}
+    </dl>
+  )
+}
+
+/** Role, address and load of one cluster member, or when it was last heard. */
+function memberLine(m: ClusterMember) {
+  const role = ROLE_PLAIN[m.role] ?? m.role
+  const load = m.alive ? `${rate(m.stats.points_per_sec)} ingest` : `last heard ${ago(m.last_seen_ms)}`
+  return [m.alive && m.stats.leader && 'Leader', role, m.http || m.rpc, load].filter(Boolean).join(' · ')
+}
+
 export default function Overview() {
   const [params] = useSearchParams()
   const [range, setRange] = useState<Range>('1h')
@@ -136,6 +167,8 @@ export default function Overview() {
   const m = metrics.data ?? {}
   const checks = health.isError ? [] : (health.data ?? []).map(parseStatus)
   const nodes = nodeHealth(checks, health.isError, cluster.isError ? undefined : cluster.data)
+  // Set only while this server is in a cluster and answers.
+  const inCluster = !health.isError && !cluster.isError && cluster.data?.enabled ? cluster.data : undefined
   const healthLoading = health.isPending || (isAdmin && cluster.isPending && !health.isError)
   const nodeCount = (h: Health) => (healthLoading ? '…' : nodes.filter((n) => n.health === h).length)
   const backlog = m.kairox_wal_backlog_records ?? 0
@@ -150,6 +183,7 @@ export default function Overview() {
   const kpis = [
     {
       label: 'Ingest rate',
+      own: true,
       value: fmt(last?.ingest ?? 0),
       unit: 'points/s',
       note: `${fmt(m.kairox_points_received_total ?? 0)} points since start`,
@@ -157,6 +191,7 @@ export default function Overview() {
     },
     {
       label: 'Query rate',
+      own: true,
       value: fmt(last?.queries ?? 0),
       unit: 'queries/s',
       note: latency ? `Mean query time ${latency.toFixed(0)} ms` : 'No queries in this range',
@@ -164,6 +199,7 @@ export default function Overview() {
     },
     {
       label: 'Metrics',
+      own: false,
       value: names.data ? names.data.length.toLocaleString() : '…',
       unit: names.data?.length === 1 ? 'name' : 'names',
       note: `${fmt(m.kairox_flushed_points_total ?? 0)} points written to storage`,
@@ -171,6 +207,7 @@ export default function Overview() {
     },
     {
       label: 'Write buffer',
+      own: true,
       value: backlog.toLocaleString(),
       unit: 'records waiting',
       note: m.kairox_backend_up === 0 ? 'Storage is not accepting writes' : 'Storage reachable',
@@ -230,6 +267,11 @@ export default function Overview() {
             <div className="kx-kpi-label">
               <span aria-hidden="true" style={{ width: 10, height: 10, borderRadius: 3, background: k.color }} />
               {k.label}
+              {inCluster && k.own && (
+                <span className="ms-auto fw-normal" style={{ fontSize: 12 }}>
+                  this server
+                </span>
+              )}
             </div>
             <div className="d-flex align-items-baseline gap-2">
               <span className="kx-kpi-value kx-num">{k.value}</span>
@@ -243,7 +285,7 @@ export default function Overview() {
       <div className="kx-ov-grid">
         <section className="kx-glass kx-panel kx-ov-load" aria-label="Ingest and query rate">
           <div className="d-flex flex-wrap align-items-center gap-3">
-            <h2 className="kx-panel-title me-auto">Load · ingest and query rate</h2>
+            <h2 className="kx-panel-title me-auto">Load · ingest and query rate{inCluster && ' · this server'}</h2>
             {stats.isError && <span className="kx-sub">Could not load: {stats.error.message}</span>}
           </div>
           {samples.length > 1 ? (
@@ -265,7 +307,8 @@ export default function Overview() {
               Open Cluster
             </Link>
           </div>
-          <div className="kx-health-counts">
+          {inCluster && <ClusterSummary v={inCluster} />}
+          <div className={`kx-health-counts${inCluster ? ' compact' : ''}`}>
             <div className="kx-chip">
               <div className="kx-count" style={{ color: 'var(--kx-ok)' }}>
                 {nodeCount('healthy')}
@@ -303,13 +346,38 @@ export default function Overview() {
                     {n.self && n.id !== 'This node' && <span className="kx-sub">(this server)</span>}
                     <HealthState health={n.health}>{n.state}</HealthState>
                   </div>
+                  {n.member && (
+                    <div className="kx-sub text-truncate" style={{ fontSize: 12 }} title={memberLine(n.member)}>
+                      {memberLine(n.member)}
+                    </div>
+                  )}
+                  {/* An older version does not report its memory. */}
+                  {!n.self && n.member?.alive && !!n.member.stats.memory && (
+                    <div className="d-flex gap-3">
+                      <Bar label="CPU" pct={n.member.stats.cpu ?? 0} color={p.series[0]} />
+                      <Bar label="RAM" pct={n.member.stats.memory} color={p.series[1]} />
+                    </div>
+                  )}
                   {n.self && (
                     <>
                       <div className="d-flex gap-3">
                         <Bar label="CPU" pct={host?.cpu ?? 0} color={p.series[0]} />
                         <Bar label="RAM" pct={memPct} color={p.series[1]} />
                       </div>
-                      {checks.length > 0 && (
+                      {/* In a cluster only what is wrong, so the other nodes stay in view. */}
+                      {inCluster && checks.some((c) => !c.ok) && (
+                        <div className="d-flex flex-wrap gap-3" style={{ fontSize: 12 }}>
+                          {checks
+                            .filter((c) => !c.ok)
+                            .map((c) => (
+                              <span key={c.name} className="d-inline-flex align-items-center gap-2" title={c.detail}>
+                                <HealthDot health="warning" />
+                                {c.name}: {c.state}
+                              </span>
+                            ))}
+                        </div>
+                      )}
+                      {!inCluster && checks.length > 0 && (
                         <ul className="kx-node-checks" aria-label="Checks">
                           {checks.map((c) => (
                             <li key={c.name}>

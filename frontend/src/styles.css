@@ -1161,6 +1161,29 @@ pre {
   width: 100%;
   min-height: 24px;
 }
+.kx-cluster-facts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px 12px;
+  margin: 0;
+  padding: 10px 12px;
+  flex: none;
+}
+.kx-cluster-facts > div {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+.kx-cluster-facts dt {
+  flex: none;
+  font-size: 12px;
+  font-weight: 400;
+}
+.kx-cluster-facts dd {
+  margin: 0;
+  font-weight: 600;
+}
 .kx-health-counts {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -1170,6 +1193,13 @@ pre {
   padding: 10px;
   text-align: center;
   border-radius: 14px;
+}
+.kx-health-counts.compact > div {
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 6px;
+  padding: 5px 8px;
 }
 .kx-count {
   font-size: 22px;

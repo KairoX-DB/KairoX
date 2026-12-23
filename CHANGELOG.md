@@ -15,6 +15,11 @@ All notable changes to KairoX are recorded here. The format follows
   search on UDP 8093, and `GET /api/v1/cluster/about`, with the cluster's
   name and its servers' names and addresses, without a sign-in.
 - **Start a cluster here** asks for the cluster's name.
+- In a cluster, the Overview shows the cluster's name, how many nodes are up,
+  the leader and the ingest rate of all nodes. Each node is listed with its
+  state, role, address, ingest, CPU and memory, or when it was last heard
+  if it is down; nodes with a problem come first. A server that was stopped now shows as Down instead of
+  staying on Leaving, here and on Cluster > Servers.
 - The install bundle's `install.sh` asks on a first install for the data
   folder, the port and whether a login is required, shows the answers and
   installs after you confirm. `--yes` skips the questions.
