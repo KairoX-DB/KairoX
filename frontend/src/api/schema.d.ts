@@ -484,6 +484,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/cluster/about": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["about"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/cluster/add": {
         parameters: {
             query?: never;
@@ -516,6 +532,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/cluster/join": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["join"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/cluster/join-key": {
         parameters: {
             query?: never;
@@ -526,6 +558,22 @@ export interface paths {
         get: operations["get_key"];
         put?: never;
         post: operations["issue_key"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/cluster/join-request": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["join_request"];
         delete?: never;
         options?: never;
         head?: never;
@@ -606,6 +654,22 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["change_role"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/cluster/nearby": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["nearby"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2211,6 +2275,26 @@ export interface components {
             /** @description User name or key id; leave out for anonymous. */
             name?: string | null;
         };
+        /** @description What a cluster member tells anyone who asks: enough to choose a cluster. */
+        ClusterAbout: {
+            /** @description The cluster's name. */
+            cluster: string;
+            /** @description Tells clusters of the same name apart; equal on every member. */
+            id: string;
+            /** @description The member that answers. */
+            server: string;
+            /**
+             * Format: int32
+             * @description Port of its web API.
+             */
+            http_port: number;
+            /** @description Its web API uses HTTPS. */
+            https: boolean;
+            version: string;
+            /** @description Members that are up (at most 12 are named). */
+            servers: components["schemas"]["NearbyServer"][];
+            server_count: number;
+        };
         /** @description Routing and gossip counters of the answering node. */
         ClusterCounters: {
             /** Format: int64 */
@@ -2585,6 +2669,16 @@ export interface components {
         };
         /** @enum {string} */
         JobStatus: "queued" | "running" | "succeeded" | "failed" | "cancelled";
+        JoinBody: {
+            /** @description The chosen cluster's name. */
+            cluster: string;
+            /** @description Its servers' addresses, from the search. The one that issued the key adds this server. */
+            addresses: string[];
+            /** @description The join key from Add a server on one of them. */
+            key: string;
+            /** @description `all` (Full), `ingest` (Write-only) or `query` (Read-only). */
+            role: string;
+        };
         /** @description The join key in force on this server. */
         JoinKey: {
             /** @description As `ABCD-EFGH`; type it on the new server. */
@@ -2594,6 +2688,15 @@ export interface components {
              * @description When it stops working, ms since the epoch.
              */
             expires_ms: number;
+        };
+        JoinRequest: {
+            /**
+             * Format: int32
+             * @description Port of the new server's web API, on the address the request comes from.
+             */
+            http_port: number;
+            /** @description `all`, `ingest` or `query`. */
+            role: string;
         };
         /** @description This server's joining state. */
         JoiningView: {
@@ -2606,8 +2709,14 @@ export interface components {
             joined_as?: string | null;
             /** @description Storage backend; a cluster needs Cassandra on the server that adds this one. */
             storage: string;
-            /** @description Data stored here so far, in bytes of the data folder's disk (a hint). */
+            /** @description This server's name. */
             name: string;
+            /** @description The cluster it asked to join, when one was chosen. */
+            cluster?: string | null;
+            /** @description Asking that cluster now. */
+            asking: boolean;
+            /** @description Why the last join did not go through, or what is left to do. */
+            problem?: string | null;
         };
         KeyList: {
             keys: components["schemas"]["ApiKey"][];
@@ -2847,6 +2956,27 @@ export interface components {
              */
             sample_size: number;
             results: components["schemas"]["SeriesResult"][];
+        };
+        /** @description A cluster this server could join. */
+        NearbyCluster: {
+            name: string;
+            /** @description Tells clusters of the same name apart. */
+            id: string;
+            version: string;
+            https: boolean;
+            servers: components["schemas"]["NearbyServer"][];
+            /** @description Servers in the cluster; `servers` may name fewer. */
+            server_count: number;
+        };
+        NearbyResult: {
+            clusters: components["schemas"]["NearbyCluster"][];
+            /** @description What went wrong asking a typed address. */
+            problem?: string | null;
+        };
+        NearbyServer: {
+            name: string;
+            /** @description Where its web API answers, `host:port`. */
+            address: string;
         };
         /**
          * @description A note on a moment or a span (at most 31 days), on one metric or all.
@@ -3600,6 +3730,8 @@ export interface components {
              *     host's address on its default route).
              */
             source: string;
+            /** @description The "Cluster name" setting. */
+            name: string;
         };
         /** @description Optional body of `POST /api/v1/cluster/start`. */
         StartBody: {
@@ -3608,6 +3740,11 @@ export interface components {
              *     Empty: the one `GET /api/v1/cluster/start` suggests.
              */
             rpc?: string | null;
+            /**
+             * @description The cluster's name, shown to servers looking for one to join.
+             *     Empty: the "Cluster name" setting.
+             */
+            name?: string | null;
         };
         StartResult: {
             node_id: string;
@@ -4819,6 +4956,33 @@ export interface operations {
             };
         };
     };
+    about: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The cluster's name and servers, for a server choosing one to join */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClusterAbout"];
+                };
+            };
+            /** @description This server is not in a cluster */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     add: {
         parameters: {
             query?: never;
@@ -4888,6 +5052,44 @@ export interface operations {
             };
         };
     };
+    join: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["JoinBody"];
+            };
+        };
+        responses: {
+            /** @description Asking the cluster; follow it with GET /api/v1/cluster/joining */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JoiningView"];
+                };
+            };
+            /** @description Not a join key, no address or no such role */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Already in a cluster */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     get_key: {
         parameters: {
             query?: never;
@@ -4935,6 +5137,65 @@ export interface operations {
             };
             /** @description This server is not in a cluster yet */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    join_request: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["JoinRequest"];
+            };
+        };
+        responses: {
+            /** @description The caller waited with the key in force and has the cluster's settings */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AddResult"];
+                };
+            };
+            /** @description The caller waits with another key */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Another server is being added, or this one cannot be */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No join key in force here */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Too many wrong keys from this address */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The caller could not be reached back */
+            502: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -5163,6 +5424,29 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    nearby: {
+        parameters: {
+            query?: {
+                /** @description Ask this address (`host` or `host:port`) instead of searching the local network. */
+                address?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Clusters this server could join */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NearbyResult"];
+                };
             };
         };
     };

@@ -8,6 +8,13 @@ All notable changes to KairoX are recorded here. The format follows
 
 ### Changed
 
+- **Cluster → Join a cluster** lists every cluster on the network, with its
+  name and servers. Choose one, type its join key, pick the role and join;
+  nothing is left to do on the other server. Before, the page asked for a
+  key without saying which cluster it was for. Cluster members answer the
+  search on UDP 8093, and `GET /api/v1/cluster/about`, with the cluster's
+  name and its servers' names and addresses, without a sign-in.
+- **Start a cluster here** asks for the cluster's name.
 - The install bundle's `install.sh` asks on a first install for the data
   folder, the port and whether a login is required, shows the answers and
   installs after you confirm. `--yes` skips the questions.
@@ -18,6 +25,11 @@ All notable changes to KairoX are recorded here. The format follows
 
 ### Fixed
 
+- Starting a cluster no longer signs you out: the join key appears once the
+  server has restarted. It showed "authentication required" until you
+  reloaded the page and signed in again. Changing a server's role keeps
+  sign-ins too.
+- A page whose sign-in has ended shows the sign-in screen, not an error.
 - The Overview page's Node health counts servers, not health checks: a
   single server shows 1 Healthy (it showed 2, one each for Storage and
   WAL), and a cluster counts every member. Storage and WAL are listed as

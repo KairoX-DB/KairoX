@@ -286,6 +286,25 @@ pub(crate) struct Session {
 
 type Sessions = HashMap<[u8; 32], Session>;
 
+/// A [`Session`] on disk between two processes, times in ms since the epoch.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct SavedSession {
+    hash: [u8; 32],
+    user: String,
+    created_ms: u64,
+    active_ms: u64,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct SavedSessions {
+    saved_ms: u64,
+    sessions: Vec<SavedSession>,
+}
+
+fn unix_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
+}
+
 pub struct Security {
     pub(crate) mode: AccessMode,
     pub(crate) store: Arc<dyn SecretStore>,
@@ -789,6 +808,55 @@ impl Security {
         let now = Instant::now();
         s.insert(sha(token.as_bytes()), Session { user: user.to_string(), created: now, active: now });
         Ok(token)
+    }
+
+    /// Write the sessions to `path`, for the process that replaces this one
+    /// after a restart it asked for itself. Holds hashes of the tokens, not
+    /// the tokens; [`Security::resume_sessions`] deletes the file.
+    pub fn save_sessions(&self, path: &std::path::Path) -> std::io::Result<()> {
+        let now = unix_ms();
+        let ago = |t: Instant| now.saturating_sub(t.elapsed().as_millis() as u64);
+        let sessions = lock(&self.sessions)
+            .iter()
+            .filter(|(_, s)| self.session_valid(s))
+            .map(|(hash, s)| SavedSession {
+                hash: *hash,
+                user: s.user.clone(),
+                created_ms: ago(s.created),
+                active_ms: ago(s.active),
+            })
+            .collect();
+        let text = serde_json::to_vec(&SavedSessions { saved_ms: now, sessions })?;
+        let _ = std::fs::remove_file(path);
+        let mut o = std::fs::OpenOptions::new();
+        o.write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+        std::io::Write::write_all(&mut o.open(path)?, &text)
+    }
+
+    /// Take over the sessions a previous process left at `path` within the
+    /// last 5 minutes, and delete the file. Returns how many.
+    pub fn resume_sessions(&self, path: &std::path::Path) -> usize {
+        let Ok(text) = std::fs::read(path) else { return 0 };
+        // Used once: a file that cannot be deleted is not trusted.
+        if std::fs::remove_file(path).is_err() {
+            return 0;
+        }
+        let Ok(saved) = serde_json::from_slice::<SavedSessions>(&text) else { return 0 };
+        let now = unix_ms();
+        if now.saturating_sub(saved.saved_ms) > 5 * 60 * 1000 {
+            return 0;
+        }
+        let at = |ms: u64| Instant::now().checked_sub(Duration::from_millis(now.saturating_sub(ms)));
+        let mut sessions = lock(&self.sessions);
+        let before = sessions.len();
+        for s in saved.sessions {
+            if let (Some(created), Some(active)) = (at(s.created_ms), at(s.active_ms)) {
+                sessions.insert(s.hash, Session { user: s.user, created, active });
+            }
+        }
+        sessions.len() - before
     }
 
     pub fn logout(&self, session: &str) {
@@ -1393,6 +1461,32 @@ mod tests {
 
     async fn sec(mode: AccessMode) -> Security {
         Security::open(mode, Arc::new(MemorySecretStore::default())).await
+    }
+
+    #[tokio::test]
+    async fn sessions_survive_a_restart_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("sessions");
+        let store = Arc::new(MemorySecretStore::default());
+        let old = Security::open(AccessMode::Authenticated, store.clone()).await;
+        old.setup(&old.setup_token().unwrap(), "correct horse battery").await.unwrap();
+        let session = old.login("admin", "correct horse battery").await.unwrap();
+        old.save_sessions(&file).unwrap();
+        assert!(!std::fs::read_to_string(&file).unwrap().contains(&session), "the token itself is not written");
+
+        let new = Security::open(AccessMode::Authenticated, store.clone()).await;
+        assert_eq!(new.resume_sessions(&file), 1);
+        assert_eq!(new.authenticate(None, Some(&session)).await.unwrap(), Principal::Admin);
+        assert!(!file.exists());
+        assert_eq!(new.resume_sessions(&file), 0, "used once");
+
+        // Left behind long ago: not taken.
+        old.save_sessions(&file).unwrap();
+        let mut v: serde_json::Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        v["saved_ms"] = (unix_ms() - 6 * 60 * 1000).into();
+        std::fs::write(&file, v.to_string()).unwrap();
+        let late = Security::open(AccessMode::Authenticated, store).await;
+        assert_eq!(late.resume_sessions(&file), 0);
     }
 
     #[tokio::test]
