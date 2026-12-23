@@ -182,7 +182,8 @@ async fn compression_rules_apply_at_ingest() {
                    {"name": "other", "tags": {"p": "1"}, "datapoints": [[1000, 1], [1001, 1]]}]);
     assert_eq!(post_json(&app, "/api/v1/datapoints", w).await.0, 204);
     assert_eq!(raw(&app, "flow").await, [json!([1000, 10.0]), json!([1003, 11.0]), json!([1005, 9.0])]);
-    assert_eq!(raw(&app, "line.speed").await, [json!([1000, 0])], "the end of the ramp is held");
+    let ramp_ends = [json!([1000, 0]), json!([1049, 98])];
+    assert_eq!(raw(&app, "line.speed").await, ramp_ends, "queries show the end of the ramp while it is held");
     assert_eq!(raw(&app, "other").await.len(), 2, "no rule: unchanged");
 
     let (_, st) = get(&app, "/api/v1/compression/stats").await;
@@ -194,7 +195,9 @@ async fn compression_rules_apply_at_ingest() {
 
     // Removing the rule stores the held value.
     assert_eq!(as_admin(&app, "DELETE", "/api/v1/compression/rules/line.*", None).await.0, 204);
-    assert_eq!(raw(&app, "line.speed").await, [json!([1000, 0]), json!([1049, 98])]);
+    let (_, st) = get(&app, "/api/v1/compression/stats").await;
+    assert_eq!((&st["stored"], &st["held"]), (&json!(5), &json!(0)));
+    assert_eq!(raw(&app, "line.speed").await, ramp_ends, "stored once");
     assert_eq!(as_admin(&app, "DELETE", "/api/v1/compression/rules/line.*", None).await.0, 404);
 
     // Preview on stored data changes nothing.
