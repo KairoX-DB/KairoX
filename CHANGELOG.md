@@ -15,6 +15,8 @@ All notable changes to KairoX are recorded here. The format follows
   search on UDP 8093, and `GET /api/v1/cluster/about`, with the cluster's
   name and its servers' names and addresses, without a sign-in.
 - **Start a cluster here** asks for the cluster's name.
+- The join page and the sign-in page of a server in a cluster say which
+  username and password to use: those of the cluster's other servers.
 - In a cluster, the Overview shows the cluster's name, how many nodes are up,
   the leader and the ingest rate of all nodes. Each node is listed with its
   state, role, address, ingest, CPU and memory, or when it was last heard

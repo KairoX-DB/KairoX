@@ -585,8 +585,8 @@ export function JoinClusterPage() {
               <IconLoader2 className="kx-spin" size={20} />
               <span>
                 Joined {s.cluster ? <strong>{s.cluster}</strong> : 'the cluster'} as <strong>{s.joined_as}</strong>.
-                Restarting into the cluster; this page reloads by itself. Then sign in with the cluster’s user name and
-                password.
+                Restarting into the cluster; this page reloads by itself. Then sign in here with the same
+                username and password you use on the cluster’s other servers.
               </span>
             </div>
           ) : s.waiting ? (
@@ -792,8 +792,9 @@ function KeyStep({
         </div>
       )}
       <div className="text-secondary small">
-        This server takes the cluster’s users, passwords and storage. {memory && 'It switches to the cluster’s database. '}
-        Data it stored alone is not moved into the cluster.
+        This server restarts when it joins, and you sign in again with the username and password you use on{' '}
+        {any ? 'the cluster’s servers' : cluster.servers[0].name}. This server’s own users and passwords stop working.{' '}
+        {memory && 'It switches to the cluster’s database. '}Data it stored alone is not moved into the cluster.
       </div>
       {join.error ? (
         <Alert variant="danger">{errorText(join.error)}</Alert>

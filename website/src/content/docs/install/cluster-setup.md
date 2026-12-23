@@ -76,8 +76,10 @@ Type the join key of that cluster and pick what the new server does:
 Choose **Join**. The new server gets the cluster's name, secret, logins and
 API keys, so the same users and keys work everywhere. The first time, the
 first server's Cassandra restarts once so the other Cassandras can reach
-it. Then the new server restarts into the cluster. Sign in there with the
-cluster's user name and password.
+it. Then the new server restarts into the cluster. You are signed out
+of it: sign in again with the **same username and password you use on the
+first server**. There is no separate cluster password. The users and
+passwords the new server had on its own no longer work.
 
 The first server says when the new one has joined. **Cluster → Sync** and
 **Cluster → Storage** show it catching up; copying the stored data takes
@@ -127,6 +129,53 @@ Every server then copies the existing data to match, in the background.
 The Storage page shows the progress until it is done.
 
 ![Copying in the background](../../../assets/cluster/14-copying.jpg)
+
+## 6. One address for all servers (optional)
+
+The cluster needs no load balancer to work. Send data and queries to any
+server: a write goes on to the server that owns the series, and every
+server answers queries for all the data.
+
+A load balancer such as nginx or HAProxy gives collectors, Grafana and
+people **one address** that keeps working when a server stops. Without
+one, a client that knows only one server's address stops when that server
+does. If your collectors can take a list of addresses, give them all the
+servers instead.
+
+An nginx example, with three servers:
+
+```nginx
+upstream kairox {
+    ip_hash;                      # a browser stays on one server
+    server 10.0.0.11:8080 max_fails=2 fail_timeout=10s;
+    server 10.0.0.12:8080 max_fails=2 fail_timeout=10s;
+    server 10.0.0.13:8080 max_fails=2 fail_timeout=10s;
+}
+
+server {
+    listen 80;
+    client_max_body_size 64m;     # large write batches
+
+    location / {
+        proxy_pass http://kairox;
+        proxy_set_header Host $http_host;
+        proxy_connect_timeout 2s;
+        proxy_read_timeout 300s;  # long queries
+    }
+}
+```
+
+- **Keep a browser on one server** (`ip_hash`). Each server keeps its own
+  sign-ins, so a browser that moves to another server must sign in again.
+  API keys work on every server.
+- **Pass the Host header.** The web UI refuses changes when it does not
+  match the address in the browser.
+- A load balancer that checks servers itself can use
+  `GET /api/v1/health/check`: 204 when healthy, 503 when not. It needs no
+  sign-in.
+- One load balancer is itself a single point of failure. Run two with a
+  shared address (keepalived) if that matters.
+- To start or join a cluster, open each server at its own address.
 
 ## Change or remove a server later
 

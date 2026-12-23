@@ -151,6 +151,7 @@ export type HelperStatus = {
 export type StorageControl = { helper: boolean; status: HelperStatus | null; problem: string | null }
 export type FindResult = Schemas['FindResult']
 export type JoiningView = Schemas['JoiningView']
+export type ClusterAbout = Schemas['ClusterAbout']
 export type NearbyCluster = Schemas['NearbyCluster']
 export type NearbyResult = Schemas['NearbyResult']
 export type Annotation = Schemas['Annotation']
@@ -271,6 +272,12 @@ export const api = {
   /** Join a cluster with its key; follow it with `joining`. */
   joinCluster: (b: { cluster: string; addresses: string[]; key: string; role: string }) =>
     request<JoiningView>('/api/v1/cluster/join', post(b)),
+  /** This server's cluster, without a sign-in; none (404) when it works alone. */
+  clusterAbout: () =>
+    request<ClusterAbout>('/api/v1/cluster/about').catch((e: unknown) => {
+      if (e instanceof ApiError && e.status === 404) return null
+      throw e
+    }),
   joining: () => request<JoiningView>('/api/v1/cluster/joining'),
   waitToJoin: (key: string) => request<JoiningView>('/api/v1/cluster/joining', post({ key })),
   stopWaiting: () => request<JoiningView>('/api/v1/cluster/joining', { method: 'DELETE' }),

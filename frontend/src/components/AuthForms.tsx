@@ -114,6 +114,27 @@ function StorageLine() {
   )
 }
 
+/** On a server of a cluster: whose password it takes. A server that joined no longer knows its old users. */
+function ClusterLine() {
+  const about = useQuery({
+    queryKey: ['cluster-about'],
+    queryFn: api.clusterAbout,
+    retry: false,
+    // Just after a restart it has not heard from the others yet.
+    refetchInterval: (q) => (q.state.data && q.state.data.server_count < 2 ? 3000 : false),
+  })
+  const a = about.data
+  const others = a?.servers.map((s) => s.name).filter((n) => n !== a.server) ?? []
+  if (!a || others.length === 0) return null
+  const named = others.slice(0, 3).join(', ') + (others.length > 3 ? ' and the others' : '')
+  return (
+    <div className="kx-auth-banner" role="note">
+      This server is part of the cluster <strong>{a.cluster}</strong>. Use the same username and password as on{' '}
+      <strong>{named}</strong>.
+    </div>
+  )
+}
+
 /** Sign in as admin or a local user. Every page needs a sign-in, so this stands in for the page asked for until then. */
 export function LoginScreen() {
   const { refresh, status } = useAuth()
@@ -144,6 +165,7 @@ export function LoginScreen() {
           </h2>
           <p className="m-0 text-secondary">Sign in to your KairoX server</p>
         </div>
+        <ClusterLine />
         {banner && (
           <div className="kx-auth-banner" role="note" aria-label="System use notice">
             {banner}
