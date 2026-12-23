@@ -29,7 +29,7 @@
     { "title": "Phase 3: Scale-out", "description": "Node roles, 4,096-shard routing, gossip and discovery, dc_write/dc_read split, cluster UI, Kafka tier, mTLS, 1B points/hour load test, ISA-95, compression. Gate: 280k points/s with one node down." },
     { "title": "Phase 4: Hardening", "description": "Three tracks. A durability: WAL peer replication, WAL tail reads, Gorilla point blocks, Cassandra snapshot backup from the UI. B security: ACL tag conditions, client-certificate login, per-user and per-key limits, Kafka TLS/SASL. C compliance: e-signatures, validation package, IEC 62443 SL2 review, in-app alerts, golden bucketing check. Gate: security review and compliance checklist; 280k points/s on 16 GB servers." },
     { "title": "Connectors", "description": "Separately released connectors over the gRPC plugin interface." },
-    { "title": "V2", "description": "After 1.0: Postgres backend, webhook alert connector, full nodetool coverage in the UI, Connectors page, Cassandra storage page." }
+    { "title": "V2", "description": "After 1.0: extension SDK, keystore compatibility, Postgres backend, webhook alert connector, full nodetool coverage in the UI, Connectors page, Cassandra storage page." }
   ],
   "issues": [
     { "m": 0, "title": "Golden-test harness against KairosDB 1.3 in Docker", "labels": ["area:compat", "type:feature"], "body": "Record responses from a real KairosDB 1.3 (on Cassandra, in Docker) and compare KairoX output in CI. Layout in tests/golden/README.md." },
@@ -99,6 +99,8 @@
     { "m": 5, "title": "Edge store-and-forward agent", "labels": ["area:connectors", "type:feature"], "body": "" },
     { "m": 5, "title": "OPC UA Historical Access server", "labels": ["area:connectors", "type:feature"], "body": "" },
     { "m": 5, "title": "Modbus TCP connector", "labels": ["area:connectors", "type:feature"], "body": "tokio-modbus" },
+    { "m": 6, "title": "Provide an extension SDK to preserve KairosDB's extensibility (custom data types, aggregators, storage backends, services...)", "labels": ["area:ops", "type:feature"], "body": "GitHub issue #55. Add aggregators, data types, storage backends and HTTP services without forking. Order and loading mechanism to be decided." },
+    { "m": 6, "title": "Service Keystore is missing: persistent key/value store with REST API", "labels": ["area:compat", "type:feature"], "body": "GitHub issue #56. Empty 200 for a missing key, KairosDB error texts, golden tests." },
     { "m": 6, "title": "Postgres backend", "labels": ["area:storage", "type:feature"], "body": "Must pass kairox_storage::conformance." },
     { "m": 6, "title": "Webhook alert connector", "labels": ["area:ops", "type:feature"], "body": "Alert notifications to webhooks as a connector. Alert emails are dropped." },
     { "m": 6, "title": "Full nodetool coverage in the UI", "labels": ["area:ui", "type:feature"], "body": "Cassandra tools page." },

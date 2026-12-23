@@ -167,6 +167,12 @@ writes into Cassandra are planned for a later release.
 
 Mostly items moved out of phase 4 to keep it focused:
 
+- Extension SDK ([#55](https://github.com/KairoX-DB/KairoX/issues/55)): add aggregators, data types, storage
+  backends and HTTP services without forking KairoX. Which of these come
+  first, and how extensions are loaded, is still to be decided
+- KairosDB keystore compatibility ([#56](https://github.com/KairoX-DB/KairoX/issues/56)): the metadata API is
+  there; still to do are an empty `200` for a missing key (KairoX answers
+  `404`), KairosDB's error texts, and golden tests
 - Postgres backend
 - Webhook alerts, as an alert connector (alert emails are dropped)
 - Full Cassandra `nodetool` coverage in the UI
