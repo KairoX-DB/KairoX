@@ -119,7 +119,9 @@ pub fn need_for(method: &Method, path: &str) -> Need {
     }
     // A server waiting to join answers these to anyone: the answers are
     // proved and sealed with the join key, and nothing else is reachable.
-    if api == "cluster/joining/hello" || api == "cluster/joining/accept" {
+    // So does a cluster member asked for its cluster's name and servers, or
+    // to add the caller, which must prove that it holds the join key.
+    if matches!(api, "cluster/joining/hello" | "cluster/joining/accept" | "cluster/about" | "cluster/join-request") {
         return Need::Nothing;
     }
     if api.starts_with("auth/") {

@@ -15,8 +15,9 @@ nothing to type on the command line.
   [One-step install](../../install/one-step/)). Each server gets its own KairoX and its own
   Cassandra.
 - The servers must reach each other. KairoX uses TCP ports 8080 (web UI
-  and API) and 8091 (cluster), and UDP 8093 to find waiting servers on the
-  local network. Cassandra uses TCP 7000 between servers.
+  and API) and 8091 (cluster), and UDP 8093 to find clusters and waiting servers
+  on the local network. Any computer that reaches these ports can see a
+  cluster's name and its servers' names and addresses. Cassandra uses TCP 7000 between servers.
 - The clocks must agree within a second. Use NTP. The **Sync** page shows
   the difference.
 - Add servers **one at a time**. Wait until one is done before adding the
@@ -33,38 +34,36 @@ Sign in on the first server and open **Cluster → Add a server**. Choose
 
 ![Start a cluster here, or join one](../../../assets/cluster/01-start-a-cluster.jpg)
 
-Above the button is the **address the other servers use to reach this
-one**. It is **Settings → Cluster → Cluster address for others** when that
-is set; otherwise this server's address towards the seeds, or the address
-you opened the page on. If the server has more than one network, check it
-is the one the other servers are on, and change it if not.
+Type a **cluster name**, such as the plant or project. A new server lists
+the clusters on the network by name, so give each cluster its own.
 
-It shows a **join key**. The key works for one server and for 15 minutes.
+Below it is the **address the other servers use to reach this one**. It is
+**Settings → Cluster → Cluster address for others** when that is set;
+otherwise this server's address towards the seeds, or the address you
+opened the page on. If the server has more than one network, check it is
+the one the other servers are on, and change it if not.
+
+The server restarts, which takes a few seconds, and shows a **join key**.
+You stay signed in. The key works for one server and for 15 minutes.
 Choose **New key** for another one.
 
 ![The one-time join key](../../../assets/cluster/02-join-key.jpg)
 
-## 2. Type the key on the new server
+## 2. Choose the cluster on the new server
 
-Sign in on the new server, open **Cluster → Join a cluster**, type the key
-and choose **Wait to be added**.
+Sign in on the new server and open **Cluster → Join a cluster**. It lists
+every cluster on the local network, with its name and servers. Choose
+**Join** next to yours.
 
-![Type the key on the new server](../../../assets/cluster/03-type-the-key.jpg)
+![The clusters on the network](../../../assets/cluster/03-choose-cluster.jpg)
 
-The new server now waits until the first server adds it.
+Clusters with the same name are listed separately; tell them apart by
+their servers. If your cluster is on another network, type the IP address
+or host name of one of its servers and choose **Search**.
 
-![Waiting to be added](../../../assets/cluster/04-waiting.jpg)
+## 3. Type the key and join
 
-## 3. Find the server and pick its role
-
-Back on the first server, choose **The key is typed in: find the server**.
-KairoX searches the local network and lists the server that is waiting. If
-it is on another network, type its IP address or host name and choose
-**Search**.
-
-![The waiting server is found](../../../assets/cluster/05-find.jpg)
-
-Pick what the server does:
+Type the join key of that cluster and pick what the new server does:
 
 | Role | What it does |
 |---|---|
@@ -72,32 +71,37 @@ Pick what the server does:
 | **Write-only** | Takes writes from collectors and stores them. For heavy ingest. |
 | **Read-only** | Answers queries and runs the web UI, kept off the write path. For dashboards and reports. |
 
-![Pick the role](../../../assets/cluster/06-role.jpg)
+![Type the key and pick the role](../../../assets/cluster/04-key-and-role.jpg)
 
-## 4. Add it
+Choose **Join**. The new server gets the cluster's name, secret, logins and
+API keys, so the same users and keys work everywhere. The first time, the
+first server's Cassandra restarts once so the other Cassandras can reach
+it. Then the new server restarts into the cluster. Sign in there with the
+cluster's user name and password.
 
-Check the summary and choose **Add**. The new server gets the cluster's
-name, secret, logins and API keys, so the same users and keys work
-everywhere. The first time, its Cassandra restarts once so the other
-Cassandras can reach it.
+The first server says when the new one has joined. **Cluster → Sync** and
+**Cluster → Storage** show it catching up; copying the stored data takes
+longer when there is a lot of it.
 
-![Add the server](../../../assets/cluster/07-add.jpg)
+![The server has joined](../../../assets/cluster/05-joined.jpg)
 
-The page follows the new server while it restarts, connects, takes its
-share of the writes and its Cassandra copies its share of the stored data.
-
-![Catching up](../../../assets/cluster/08-catching-up.jpg)
-
-When every line has a tick, the server is in the cluster. Usually this
-takes under a minute; copying the stored data takes longer when there is a
-lot of it.
-
-![The server is in the cluster](../../../assets/cluster/09-joined.jpg)
-
-Repeat steps 1 to 4 for each server. **Cluster → Overview** shows all of
-them and how the writes are shared.
+Repeat this with a new key for each server. **Cluster → Overview** shows
+all of them and how the writes are shared.
 
 ![Three servers in the cluster](../../../assets/cluster/10-three-servers.jpg)
+
+## 4. If the new server cannot reach the cluster
+
+When the cluster cannot be asked from the new server (for example it uses
+HTTPS or runs an older KairoX), the new server shows **Waiting to be
+added**. For a cluster that is not listed at all, choose **I have a key,
+but the cluster cannot be found from here** and type the key.
+
+Then finish on the server that shows the key: choose **The new server says
+"Waiting to be added": find it**, pick the server and its role, and choose
+**Add**.
+
+![The waiting server is found](../../../assets/cluster/05-find.jpg)
 
 ## 5. Choose how many copies to keep
 

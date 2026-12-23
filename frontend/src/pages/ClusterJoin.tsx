@@ -1,16 +1,16 @@
 // Adding servers to a cluster, from both ends:
 //   /cluster/add    on a server in the cluster: the Add a server stepper (key, find, role, join and catch up);
 //                   on a server that works alone: start a cluster here, or join one
-//   /cluster/join   on a new server: type the join key and wait to be added
+//   /cluster/join   on a new server: choose a cluster found on the network, type its join key and join
 //
-// No server joins by itself: it needs the one-time key a cluster member issues, and an admin there choosing it.
+// No server joins without the one-time key a cluster member issues.
 
 import { IconCheck, IconCircleDashed, IconLoader2, IconSearch, IconServer2, IconX } from '@tabler/icons-react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { type ReactNode, useEffect, useState } from 'react'
 import { Alert, Button, Card, Form } from 'react-bootstrap'
 import { Link } from 'react-router'
-import { ApiError, type ClusterView, type HelperStatus, type JoinCandidate, api } from '../api/client.ts'
+import { ApiError, type ClusterView, type HelperStatus, type JoinCandidate, type NearbyCluster, api } from '../api/client.ts'
 import { useAuth } from '../auth.tsx'
 import { SubPageHeader } from '../components/SectionLayout.tsx'
 import { bytes } from '../jobs/util.ts'
@@ -29,26 +29,26 @@ function useClusterView() {
 }
 
 /** Wait for this server to answer again after a restart, then reload the page. */
-function useReloadAfterRestart(on: boolean) {
+function useReloadAfterRestart(on: boolean, to: string) {
   useEffect(() => {
     if (!on) return
     let gone = false
     const t = window.setInterval(async () => {
       try {
         const r = await fetch('/api/v1/version', { cache: 'no-store' })
-        if (r.ok && gone) window.location.assign('/cluster')
+        if (r.ok && gone) window.location.assign(to)
         if (!r.ok) gone = true
       } catch {
         gone = true
       }
     }, 1500)
     // A fast restart may never be seen as down: reload after 20 s anyway.
-    const late = window.setTimeout(() => window.location.assign('/cluster'), 20000)
+    const late = window.setTimeout(() => window.location.assign(to), 20000)
     return () => {
       window.clearInterval(t)
       window.clearTimeout(late)
     }
-  }, [on])
+  }, [on, to])
 }
 
 function Steps({ at, names }: { at: number; names: string[] }) {
@@ -75,10 +75,13 @@ export function AddServerPage() {
       <SubPageHeader title="Add a server">
         Bring another KairoX server into this cluster. It needs the one-time key below; nothing joins without it.
       </SubPageHeader>
-      {view.error ? (
-        <Alert variant="danger">{errorText(view.error)}</Alert>
-      ) : !view.data ? (
-        <div className="text-secondary">Loading…</div>
+      {/* While this server restarts into its new cluster the last answer stays on screen. */}
+      {!view.data ? (
+        view.error ? (
+          <Alert variant="danger">{errorText(view.error)}</Alert>
+        ) : (
+          <div className="text-secondary">Loading…</div>
+        )
       ) : view.data.enabled ? (
         <AddStepper v={view.data} />
       ) : (
@@ -94,11 +97,13 @@ function StartHere() {
   const suggested = useQuery({ queryKey: ['cluster-start-address'], queryFn: api.clusterStartAddress })
   const [address, setAddress] = useState<string | null>(null)
   const rpc = address ?? suggested.data?.rpc ?? ''
+  const [typedName, setTypedName] = useState<string | null>(null)
+  const name = typedName ?? suggested.data?.name ?? ''
   const start = useMutation({
-    mutationFn: () => api.clusterStart(rpc.trim() || undefined),
+    mutationFn: () => api.clusterStart({ rpc: rpc.trim() || undefined, name: name.trim() || undefined }),
     onSuccess: () => setRestarting(true),
   })
-  useReloadAfterRestart(restarting)
+  useReloadAfterRestart(restarting, '/cluster/add')
   return (
     <div className="kx-join-choices">
       <Card>
@@ -108,6 +113,19 @@ function StartHere() {
             This server becomes the cluster’s first member and keeps its data and settings. It restarts once, which
             takes a few seconds. Then you can add servers to it.
           </p>
+          <Form.Group className="mb-3" controlId="kx-start-name">
+            <Form.Label>Cluster name</Form.Label>
+            <Form.Control
+              value={name}
+              onChange={(e) => setTypedName(e.target.value)}
+              placeholder="Boiler house"
+              maxLength={64}
+              disabled={restarting || start.isPending}
+            />
+            <Form.Text>
+              New servers see this name when they look for a cluster to join. Give each cluster on your network its own.
+            </Form.Text>
+          </Form.Group>
           <Form.Group className="mb-3" controlId="kx-start-rpc">
             <Form.Label>Address the other servers use to reach this one</Form.Label>
             <Form.Control
@@ -139,8 +157,8 @@ function StartHere() {
         <Card.Body>
           <Card.Title>Join a cluster</Card.Title>
           <p className="text-secondary">
-            There is already a cluster: get a join key from Add a server on one of its servers, and add this server to
-            it.
+            There is already a cluster: choose it from the clusters on your network, and type the join key from Add a
+            server on one of its servers.
           </p>
           <Link to="/cluster/join" className="btn btn-secondary">
             Join a cluster
@@ -193,7 +211,34 @@ function AddStepper({ v }: { v: ClusterView }) {
     },
   })
 
+  // A server that chose this cluster and typed the key joins without the steps below.
+  const [known, setKnown] = useState(() => v.members.map((m) => m.id))
+  const newcomer = added ? undefined : v.members.find((m) => m.alive && !known.includes(m.id))
+  const another = () => {
+    setKnown(v.members.map((m) => m.id))
+    setPicked(null)
+    setStep(0)
+    fresh.mutate()
+  }
+
   const names = ['Key', 'Find', 'Role', 'Join']
+  if (newcomer)
+    return (
+      <Card className="kx-join-card">
+        <Card.Body className="kx-join-body">
+          <Alert variant="success" className="d-flex align-items-center gap-2">
+            <IconCheck size={18} />
+            <span>
+              <strong>{newcomer.id}</strong> joined the cluster. Watch it on the <Link to="/cluster/sync">Sync</Link>{' '}
+              page, and its share of the stored data under <Link to="/cluster/storage">Storage</Link>.
+            </span>
+          </Alert>
+          <Button className="align-self-start" onClick={another}>
+            Add another server
+          </Button>
+        </Card.Body>
+      </Card>
+    )
   return (
     <Card className="kx-join-card">
       <Card.Header>
@@ -203,8 +248,8 @@ function AddStepper({ v }: { v: ClusterView }) {
         {step === 0 && (
           <>
             <p>
-              On the new server, install KairoX, sign in, open <strong>Cluster → Join a cluster</strong> and type this
-              key:
+              On the new server, install KairoX, sign in and open <strong>Cluster → Join a cluster</strong>. Choose{' '}
+              <strong>{v.cluster_id}</strong> there and type this key:
             </p>
             {key.error && <Alert variant="danger">{errorText(key.error)}</Alert>}
             <div className="kx-join-key kx-num" aria-label="Join key">
@@ -216,8 +261,17 @@ function AddStepper({ v }: { v: ClusterView }) {
                 New key
               </Button>
             </div>
-            <Button onClick={() => setStep(1)} disabled={!key.data || expired}>
-              The key is typed in: find the server
+            <div className="text-secondary mb-3">
+              <IconLoader2 size={16} className="kx-spin me-2" />
+              This page tells you when the server has joined.
+            </div>
+            <Button
+              variant="secondary"
+              className="align-self-start"
+              onClick={() => setStep(1)}
+              disabled={!key.data || expired}
+            >
+              The new server says “Waiting to be added”: find it
             </Button>
           </>
         )}
@@ -497,25 +551,31 @@ function storageCheck(address: string, s: HelperStatus | null | undefined) {
 
 // ---------------------------------------------------------------- join a cluster (new server)
 
+const clusterKey = (c: NearbyCluster) => `${c.name}/${c.id}`
+
 export function JoinClusterPage() {
   const auth = useAuth()
   const qc = useQueryClient()
   const state = useQuery({ queryKey: ['joining'], queryFn: api.joining, refetchInterval: 2000, enabled: auth.isAdmin })
-  const [key, setKey] = useState('')
-  const wait = useMutation({ mutationFn: () => api.waitToJoin(key), onSuccess: (s) => qc.setQueryData(['joining'], s) })
+  // The chosen cluster; 'any' waits with a key for a cluster that cannot be asked from here.
+  const [chosen, setChosen] = useState<NearbyCluster | 'any' | null>(null)
   const stop = useMutation({ mutationFn: api.stopWaiting, onSuccess: (s) => qc.setQueryData(['joining'], s) })
   const s = state.data
-  useReloadAfterRestart(!!s?.joined_as)
+  useReloadAfterRestart(!!s?.joined_as, '/cluster')
   if (!auth.isAdmin) return <div className="text-secondary p-3">Joining a cluster needs an administrator.</div>
   return (
     <>
       <SubPageHeader title="Join a cluster">
-        Add this server to a cluster that already runs. You need the join key from Add a server on one of its servers.
+        Add this server to a cluster that already runs. Choose the cluster, then type its join key.
       </SubPageHeader>
       <Card className="kx-join-card">
         <Card.Body className="kx-join-body">
           {!s ? (
-            <div className="text-secondary">Loading…</div>
+            state.error ? (
+              <Alert variant="danger">{errorText(state.error)}</Alert>
+            ) : (
+              <div className="text-secondary">Loading…</div>
+            )
           ) : s.in_cluster ? (
             <Alert variant="info">
               This server is already in a cluster. Add more servers from <Link to="/cluster/add">Add a server</Link>.
@@ -524,63 +584,230 @@ export function JoinClusterPage() {
             <div className="d-flex align-items-center gap-2">
               <IconLoader2 className="kx-spin" size={20} />
               <span>
-                Joined as <strong>{s.joined_as}</strong>. Restarting into the cluster; this page reloads by itself.
+                Joined {s.cluster ? <strong>{s.cluster}</strong> : 'the cluster'} as <strong>{s.joined_as}</strong>.
+                Restarting into the cluster; this page reloads by itself. Then sign in with the cluster’s user name and
+                password.
               </span>
             </div>
           ) : s.waiting ? (
             <>
               <div className="kx-join-wait">
                 <IconLoader2 className="kx-spin" size={26} />
-                <div>
-                  <div className="h3 mb-1">Waiting to be added</div>
-                  <div className="text-secondary">
-                    On the server you got the key from, <strong>{s.name}</strong> now shows up under Find. Choose it
-                    there and pick its role. If it does not show up, search for this server’s address there.
+                {s.asking ? (
+                  <div>
+                    <div className="h3 mb-1">Joining {s.cluster}</div>
+                    <div className="text-secondary">
+                      The cluster checks the key and sends its settings. The first time, it also prepares its storage,
+                      which can take a few minutes.
+                    </div>
                   </div>
-                </div>
+                ) : (
+                  <div>
+                    <div className="h3 mb-1">Waiting to be added</div>
+                    <div className="text-secondary">
+                      {s.problem ?? (
+                        <>
+                          On the server you got the key from, <strong>{s.name}</strong> now shows up under Find. Choose
+                          it there and pick its role.
+                        </>
+                      )}{' '}
+                      If it does not show up, search for this server’s address there.
+                    </div>
+                  </div>
+                )}
               </div>
               <Button variant="secondary" className="align-self-start" onClick={() => stop.mutate()} disabled={stop.isPending}>
                 <IconX size={16} className="me-1" />
-                Stop waiting
+                {s.asking ? 'Cancel' : 'Stop waiting'}
               </Button>
             </>
-          ) : (
-            <Form
-              onSubmit={(e) => {
-                e.preventDefault()
-                wait.mutate()
+          ) : chosen ? (
+            <KeyStep
+              key={chosen === 'any' ? 'any' : clusterKey(chosen)}
+              cluster={chosen}
+              memory={s.storage === 'memory'}
+              problem={s.problem ?? null}
+              onBack={() => {
+                // Forget why the last try failed: it is about that cluster.
+                stop.mutate()
+                setChosen(null)
               }}
-              style={{ maxWidth: 460 }}
-            >
-              <Form.Group controlId="kx-join-key" className="mb-3">
-                <Form.Label>Join key</Form.Label>
-                <Form.Control
-                  value={key}
-                  onChange={(e) => setKey(e.target.value.toUpperCase())}
-                  placeholder="ABCD-EFGH"
-                  className="kx-num"
-                  style={{ fontSize: 22, letterSpacing: '0.15em' }}
-                  autoComplete="off"
-                  autoFocus
-                />
-                <Form.Text>
-                  From Cluster → Add a server, on a server already in the cluster. It works for 15 minutes and for one
-                  server.
-                </Form.Text>
-              </Form.Group>
-              {s.storage === 'memory' && (
-                <Alert variant="info">
-                  When it joins, this server switches to the cluster’s storage. Data it stored alone is not moved.
-                </Alert>
-              )}
-              {wait.error && <Alert variant="danger">{errorText(wait.error)}</Alert>}
-              <Button type="submit" disabled={key.replace(/[^A-Za-z0-9]/g, '').length !== 8 || wait.isPending}>
-                Wait to be added
-              </Button>
-            </Form>
+            />
+          ) : (
+            <ChooseCluster onChoose={setChosen} />
           )}
         </Card.Body>
       </Card>
     </>
+  )
+}
+
+/** The clusters on the network, each with a Join button. */
+function ChooseCluster({ onChoose }: { onChoose: (c: NearbyCluster | 'any') => void }) {
+  const [address, setAddress] = useState('')
+  const [typed, setTyped] = useState<NearbyCluster[]>([])
+  const scan = useQuery({ queryKey: ['nearby-clusters'], queryFn: () => api.nearbyClusters(), refetchInterval: 6000 })
+  const ask = useMutation({
+    mutationFn: () => api.nearbyClusters(address.trim()),
+    onSuccess: (r) =>
+      setTyped((t) => [...t.filter((c) => !r.clusters.some((x) => clusterKey(x) === clusterKey(c))), ...r.clusters]),
+  })
+  const found = scan.data?.clusters ?? []
+  const all = [...found, ...typed.filter((t) => !found.some((c) => clusterKey(c) === clusterKey(t)))]
+  return (
+    <div className="d-flex flex-column gap-3" style={{ minHeight: 0, flex: 1 }}>
+      <div className="d-flex align-items-center gap-2 text-secondary">
+        {scan.isFetching ? <IconLoader2 size={16} className="kx-spin" /> : <IconSearch size={16} />}
+        {all.length > 0 ? 'Clusters on your network' : 'Looking for clusters on your network…'}
+      </div>
+      {scan.error && <Alert variant="danger">{errorText(scan.error)}</Alert>}
+      <div className="kx-join-list kx-join-clusters">
+        {all.length === 0
+          ? scan.data && (
+              <div className="text-secondary py-3">
+                No cluster found yet. Clusters on another network, and those on an older KairoX, are not listed.
+              </div>
+            )
+          : all.map((c) => <ClusterItem key={clusterKey(c)} c={c} onJoin={() => onChoose(c)} />)}
+      </div>
+      <Form
+        className="d-flex gap-2 align-items-start"
+        onSubmit={(e) => {
+          e.preventDefault()
+          if (address.trim()) ask.mutate()
+        }}
+      >
+        <Form.Group controlId="kx-cluster-address" className="flex-fill">
+          <Form.Label className="small">Not listed? Enter the IP address or host name of one of its servers</Form.Label>
+          <Form.Control value={address} onChange={(e) => setAddress(e.target.value)} placeholder="10.0.0.21 or kx-1:8080" />
+        </Form.Group>
+        <Button type="submit" variant="secondary" style={{ marginTop: 26 }} disabled={!address.trim() || ask.isPending}>
+          {ask.isPending ? 'Searching…' : 'Search'}
+        </Button>
+      </Form>
+      {ask.error && <Alert variant="danger">{errorText(ask.error)}</Alert>}
+      {ask.data?.problem && <Alert variant="warning">{ask.data.problem}</Alert>}
+      <Button variant="link" size="sm" className="px-0 align-self-start" onClick={() => onChoose('any')}>
+        I have a key, but the cluster cannot be found from here
+      </Button>
+    </div>
+  )
+}
+
+function ClusterItem({ c, onJoin }: { c: NearbyCluster; onJoin?: () => void }) {
+  const more = c.server_count - Math.min(c.servers.length, 3)
+  return (
+    <div className="kx-join-item">
+      <IconServer2 size={22} />
+      <span className="flex-fill text-start">
+        <strong>{c.name}</strong>
+        <span className="text-secondary">
+          {' '}
+          · {c.server_count} server{c.server_count === 1 ? '' : 's'} · KairoX {c.version}
+        </span>
+        <span className="d-block small text-secondary">
+          {c.servers
+            .slice(0, 3)
+            .map((x) => `${x.name} (${x.address})`)
+            .join(', ')}
+          {more > 0 && ` and ${more} more`}
+        </span>
+      </span>
+      {onJoin && (
+        <Button size="sm" onClick={onJoin} aria-label={`Join ${c.name}, ${c.servers[0]?.address ?? ''}`}>
+          Join
+        </Button>
+      )}
+    </div>
+  )
+}
+
+/** Type the key of the chosen cluster, pick the role and join. */
+function KeyStep({
+  cluster,
+  memory,
+  problem,
+  onBack,
+}: {
+  cluster: NearbyCluster | 'any'
+  memory: boolean
+  problem: string | null
+  onBack: () => void
+}) {
+  const qc = useQueryClient()
+  const [key, setKey] = useState('')
+  const [role, setRole] = useState('all')
+  const any = cluster === 'any'
+  const join = useMutation({
+    mutationFn: () =>
+      any
+        ? api.waitToJoin(key)
+        : api.joinCluster({ cluster: cluster.name, addresses: cluster.servers.map((s) => s.address), key, role }),
+    onSuccess: (s) => qc.setQueryData(['joining'], s),
+  })
+  return (
+    <Form
+      className="kx-join-keyform"
+      onSubmit={(e) => {
+        e.preventDefault()
+        join.mutate()
+      }}
+    >
+      {!any && <ClusterItem c={cluster} />}
+      <Form.Group controlId="kx-join-key" style={{ maxWidth: 460 }}>
+        <Form.Label>{any ? 'Join key' : `Join key of ${cluster.name}`}</Form.Label>
+        <Form.Control
+          value={key}
+          onChange={(e) => setKey(e.target.value.toUpperCase())}
+          placeholder="ABCD-EFGH"
+          className="kx-num"
+          style={{ fontSize: 22, letterSpacing: '0.15em' }}
+          autoComplete="off"
+          autoFocus
+        />
+        <Form.Text>
+          {any
+            ? 'From Cluster → Add a server on a server of the cluster. Then find this server from there and add it.'
+            : `From Cluster → Add a server on a server of ${cluster.name}. It works for 15 minutes and for one server.`}
+        </Form.Text>
+      </Form.Group>
+      {!any && (
+        <div>
+          <div className="form-label">What this server does in the cluster</div>
+          <div className="kx-role-grid" role="radiogroup" aria-label="Role">
+            {ROLES.filter((r) => !r.disabled).map((r) => (
+              <button
+                key={r.id}
+                type="button"
+                role="radio"
+                aria-checked={role === r.id}
+                className={`kx-role ${role === r.id ? 'active' : ''}`}
+                onClick={() => setRole(r.id)}
+              >
+                <strong>{r.title}</strong>
+                <span className="text-secondary small">{r.text}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+      <div className="text-secondary small">
+        This server takes the cluster’s users, passwords and storage. {memory && 'It switches to the cluster’s database. '}
+        Data it stored alone is not moved into the cluster.
+      </div>
+      {join.error ? (
+        <Alert variant="danger">{errorText(join.error)}</Alert>
+      ) : (
+        problem && <Alert variant="danger">{problem}</Alert>
+      )}
+      <div className="d-flex gap-2">
+        <Button variant="secondary" onClick={onBack}>
+          Back
+        </Button>
+        <Button type="submit" disabled={key.replace(/[^A-Za-z0-9]/g, '').length !== 8 || join.isPending}>
+          {any ? 'Wait to be added' : `Join ${cluster.name}`}
+        </Button>
+      </div>
+    </Form>
   )
 }

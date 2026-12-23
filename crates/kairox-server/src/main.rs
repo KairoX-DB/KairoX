@@ -529,6 +529,11 @@ async fn main() -> ExitCode {
     let settings = Arc::new(settings);
     share_security_policy(&settings, &security);
     api.set_settings(settings);
+    kairox_api::join::spawn_announcer(&api);
+    let kept = security.resume_sessions(&cfg.node.data_dir.join(SESSIONS_FILE));
+    if kept > 0 {
+        tracing::info!(sessions = kept, "sign-ins kept over the restart");
+    }
     kairox_api::stats::spawn_sampler(api.clone(), cfg.node.data_dir.clone());
     // Alert rules are evaluated on one node: the coordinator lease holder.
     if coordinates {
@@ -674,6 +679,11 @@ async fn main() -> ExitCode {
         }
     }
     if ok && api.restart_requested() {
+        if api.restart_keeps_sessions()
+            && let Err(e) = security.save_sessions(&cfg.node.data_dir.join(SESSIONS_FILE))
+        {
+            tracing::warn!("sign-ins are not kept over the restart: {e}");
+        }
         restart_process();
     }
     if ok { ExitCode::SUCCESS } else { ExitCode::FAILURE }
@@ -748,6 +758,9 @@ async fn unlock_cli(cfg: &Config, user: &str) -> ExitCode {
     }
     ExitCode::SUCCESS
 }
+
+/// Sign-ins handed to the next process, in the data folder.
+const SESSIONS_FILE: &str = "sessions-restart.json";
 
 /// Start this program again in this process, with the same arguments, so a
 /// supervisor (systemd, Docker, a script) sees the same process. Only

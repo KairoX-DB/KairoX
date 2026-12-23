@@ -158,6 +158,8 @@ pub struct Api {
     join: join::JoinState,
     /// Set when the process should start again after shutting down.
     restart: std::sync::atomic::AtomicBool,
+    /// That restart keeps people signed in.
+    keep_sessions: std::sync::atomic::AtomicBool,
     restart_now: tokio::sync::Notify,
 }
 
@@ -179,6 +181,7 @@ impl Api {
             connectors: Default::default(),
             join: Default::default(),
             restart: Default::default(),
+            keep_sessions: Default::default(),
             restart_now: Default::default(),
             cluster: Default::default(),
             compressor: {
@@ -446,6 +449,10 @@ fn data_routes(api: Ctx) -> Router {
         .route("/api/v1/cluster/join-key", get(join::get_key).post(join::issue_key))
         .route("/api/v1/cluster/find", post(join::find))
         .route("/api/v1/cluster/add", post(join::add))
+        .route("/api/v1/cluster/about", get(join::about))
+        .route("/api/v1/cluster/join-request", post(join::join_request))
+        .route("/api/v1/cluster/nearby", get(join::nearby))
+        .route("/api/v1/cluster/join", post(join::join))
         .route("/api/v1/cluster/joining", get(join::joining).post(join::wait).delete(join::stop_waiting))
         .route("/api/v1/cluster/joining/hello", post(join::hello))
         .route("/api/v1/cluster/joining/accept", post(join::accept))

@@ -151,6 +151,8 @@ export type HelperStatus = {
 export type StorageControl = { helper: boolean; status: HelperStatus | null; problem: string | null }
 export type FindResult = Schemas['FindResult']
 export type JoiningView = Schemas['JoiningView']
+export type NearbyCluster = Schemas['NearbyCluster']
+export type NearbyResult = Schemas['NearbyResult']
 export type Annotation = Schemas['Annotation']
 
 // ISA-95 assets and compression (types from the OpenAPI spec, narrowed where the spec is loose).
@@ -244,10 +246,10 @@ export const api = {
   cluster: () => request<ClusterView>('/api/v1/cluster'),
   clusterStorage: () => request<StorageView>('/api/v1/cluster/storage'),
   /** Turn the cluster on with this server as its first member; it restarts. */
-  clusterStart: (rpc?: string) =>
-    request<{ node_id: string; rpc: string }>('/api/v1/cluster/start', post(rpc ? { rpc } : {})),
+  clusterStart: (b: { rpc?: string; name?: string }) =>
+    request<{ node_id: string; rpc: string }>('/api/v1/cluster/start', post(b)),
   /** The cluster address Start a cluster would use, and where it came from. */
-  clusterStartAddress: () => request<{ rpc: string; source: string }>('/api/v1/cluster/start'),
+  clusterStartAddress: () => request<{ rpc: string; source: string; name: string }>('/api/v1/cluster/start'),
   joinKey: () => request<JoinKey>('/api/v1/cluster/join-key'),
   newJoinKey: () => request<JoinKey>('/api/v1/cluster/join-key', post({})),
   /** Servers waiting with the key in force: a network search, or one address. */
@@ -263,6 +265,12 @@ export const api = {
     request<{ message: string }>(`/api/v1/cluster/members/${encodeURIComponent(id)}/remove`, post({})),
   changeRole: (id: string, role: string) =>
     request<{ message: string }>(`/api/v1/cluster/members/${encodeURIComponent(id)}/role`, post({ role })),
+  /** Clusters this server could join: a network search, or one address. */
+  nearbyClusters: (address?: string) =>
+    request<NearbyResult>(`/api/v1/cluster/nearby${address ? `?address=${encodeURIComponent(address)}` : ''}`),
+  /** Join a cluster with its key; follow it with `joining`. */
+  joinCluster: (b: { cluster: string; addresses: string[]; key: string; role: string }) =>
+    request<JoiningView>('/api/v1/cluster/join', post(b)),
   joining: () => request<JoiningView>('/api/v1/cluster/joining'),
   waitToJoin: (key: string) => request<JoiningView>('/api/v1/cluster/joining', post({ key })),
   stopWaiting: () => request<JoiningView>('/api/v1/cluster/joining', { method: 'DELETE' }),

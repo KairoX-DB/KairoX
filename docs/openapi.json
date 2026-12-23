@@ -1613,6 +1613,29 @@
         }
       }
     },
+    "/api/v1/cluster/about": {
+      "get": {
+        "tags": [
+          "cluster"
+        ],
+        "operationId": "about",
+        "responses": {
+          "200": {
+            "description": "The cluster's name and servers, for a server choosing one to join",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClusterAbout"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "This server is not in a cluster"
+          }
+        }
+      }
+    },
     "/api/v1/cluster/add": {
       "post": {
         "tags": [
@@ -1682,6 +1705,42 @@
         }
       }
     },
+    "/api/v1/cluster/join": {
+      "post": {
+        "tags": [
+          "cluster"
+        ],
+        "operationId": "join",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JoinBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Asking the cluster; follow it with GET /api/v1/cluster/joining",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JoiningView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not a join key, no address or no such role"
+          },
+          "409": {
+            "description": "Already in a cluster"
+          }
+        }
+      }
+    },
     "/api/v1/cluster/join-key": {
       "get": {
         "tags": [
@@ -1722,6 +1781,51 @@
           },
           "409": {
             "description": "This server is not in a cluster yet"
+          }
+        }
+      }
+    },
+    "/api/v1/cluster/join-request": {
+      "post": {
+        "tags": [
+          "cluster"
+        ],
+        "operationId": "join_request",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JoinRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The caller waited with the key in force and has the cluster's settings",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AddResult"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller waits with another key"
+          },
+          "409": {
+            "description": "Another server is being added, or this one cannot be"
+          },
+          "410": {
+            "description": "No join key in force here"
+          },
+          "429": {
+            "description": "Too many wrong keys from this address"
+          },
+          "502": {
+            "description": "The caller could not be reached back"
           }
         }
       }
@@ -1926,6 +2030,37 @@
           },
           "502": {
             "description": "The server could not be told"
+          }
+        }
+      }
+    },
+    "/api/v1/cluster/nearby": {
+      "get": {
+        "tags": [
+          "cluster"
+        ],
+        "operationId": "nearby",
+        "parameters": [
+          {
+            "name": "address",
+            "in": "query",
+            "description": "Ask this address (`host` or `host:port`) instead of searching the local network.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Clusters this server could join",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NearbyResult"
+                }
+              }
+            }
           }
         }
       }
@@ -6736,6 +6871,58 @@
           }
         }
       },
+      "ClusterAbout": {
+        "type": "object",
+        "description": "What a cluster member tells anyone who asks: enough to choose a cluster.",
+        "required": [
+          "cluster",
+          "id",
+          "server",
+          "http_port",
+          "https",
+          "version",
+          "servers",
+          "server_count"
+        ],
+        "properties": {
+          "cluster": {
+            "type": "string",
+            "description": "The cluster's name."
+          },
+          "id": {
+            "type": "string",
+            "description": "Tells clusters of the same name apart; equal on every member."
+          },
+          "server": {
+            "type": "string",
+            "description": "The member that answers."
+          },
+          "http_port": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Port of its web API.",
+            "minimum": 0
+          },
+          "https": {
+            "type": "boolean",
+            "description": "Its web API uses HTTPS."
+          },
+          "version": {
+            "type": "string"
+          },
+          "servers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NearbyServer"
+            },
+            "description": "Members that are up (at most 12 are named)."
+          },
+          "server_count": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
       "ClusterCounters": {
         "type": "object",
         "description": "Routing and gossip counters of the answering node.",
@@ -7686,6 +7873,36 @@
           "cancelled"
         ]
       },
+      "JoinBody": {
+        "type": "object",
+        "required": [
+          "cluster",
+          "addresses",
+          "key",
+          "role"
+        ],
+        "properties": {
+          "cluster": {
+            "type": "string",
+            "description": "The chosen cluster's name."
+          },
+          "addresses": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Its servers' addresses, from the search. The one that issued the key adds this server."
+          },
+          "key": {
+            "type": "string",
+            "description": "The join key from Add a server on one of them."
+          },
+          "role": {
+            "type": "string",
+            "description": "`all` (Full), `ingest` (Write-only) or `query` (Read-only)."
+          }
+        }
+      },
       "JoinKey": {
         "type": "object",
         "description": "The join key in force on this server.",
@@ -7705,6 +7922,25 @@
           }
         }
       },
+      "JoinRequest": {
+        "type": "object",
+        "required": [
+          "http_port",
+          "role"
+        ],
+        "properties": {
+          "http_port": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Port of the new server's web API, on the address the request comes from.",
+            "minimum": 0
+          },
+          "role": {
+            "type": "string",
+            "description": "`all`, `ingest` or `query`."
+          }
+        }
+      },
       "JoiningView": {
         "type": "object",
         "description": "This server's joining state.",
@@ -7712,7 +7948,8 @@
           "in_cluster",
           "waiting",
           "storage",
-          "name"
+          "name",
+          "asking"
         ],
         "properties": {
           "in_cluster": {
@@ -7742,7 +7979,25 @@
           },
           "name": {
             "type": "string",
-            "description": "Data stored here so far, in bytes of the data folder's disk (a hint)."
+            "description": "This server's name."
+          },
+          "cluster": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The cluster it asked to join, when one was chosen."
+          },
+          "asking": {
+            "type": "boolean",
+            "description": "Asking that cluster now."
+          },
+          "problem": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the last join did not go through, or what is left to do."
           }
         }
       },
@@ -8322,6 +8577,81 @@
             "items": {
               "$ref": "#/components/schemas/SeriesResult"
             }
+          }
+        }
+      },
+      "NearbyCluster": {
+        "type": "object",
+        "description": "A cluster this server could join.",
+        "required": [
+          "name",
+          "id",
+          "version",
+          "https",
+          "servers",
+          "server_count"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "description": "Tells clusters of the same name apart."
+          },
+          "version": {
+            "type": "string"
+          },
+          "https": {
+            "type": "boolean"
+          },
+          "servers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NearbyServer"
+            }
+          },
+          "server_count": {
+            "type": "integer",
+            "description": "Servers in the cluster; `servers` may name fewer.",
+            "minimum": 0
+          }
+        }
+      },
+      "NearbyResult": {
+        "type": "object",
+        "required": [
+          "clusters"
+        ],
+        "properties": {
+          "clusters": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NearbyCluster"
+            }
+          },
+          "problem": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What went wrong asking a typed address."
+          }
+        }
+      },
+      "NearbyServer": {
+        "type": "object",
+        "required": [
+          "name",
+          "address"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "address": {
+            "type": "string",
+            "description": "Where its web API answers, `host:port`."
           }
         }
       },
@@ -10492,7 +10822,8 @@
         "description": "The cluster address \"Start a cluster\" would give this server, and why.",
         "required": [
           "rpc",
-          "source"
+          "source",
+          "name"
         ],
         "properties": {
           "rpc": {
@@ -10502,6 +10833,10 @@
           "source": {
             "type": "string",
             "description": "Where it came from: `configured` (the \"Cluster address for others\"\nsetting), `listen` (the cluster port is bound to one address),\n`seeds` (this host's address towards the configured seeds),\n`browser` (the address this page was opened on) or `route` (this\nhost's address on its default route)."
+          },
+          "name": {
+            "type": "string",
+            "description": "The \"Cluster name\" setting."
           }
         }
       },
@@ -10515,6 +10850,13 @@
               "null"
             ],
             "description": "The cluster address other servers should use, `ip` or `ip:port`.\nEmpty: the one `GET /api/v1/cluster/start` suggests."
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The cluster's name, shown to servers looking for one to join.\nEmpty: the \"Cluster name\" setting."
           }
         }
       },

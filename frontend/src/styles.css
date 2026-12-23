@@ -2381,6 +2381,24 @@ pre {
   min-height: 72px;
   max-height: 260px;
 }
+/* The clusters to choose from take the room the page has. */
+.kx-join-clusters {
+  flex: 0 1 auto;
+  max-height: none;
+}
+.kx-join-clusters .kx-join-item {
+  flex: none;
+}
+.kx-join-keyform {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-height: 0;
+  overflow-y: auto;
+}
+.kx-join-keyform > * {
+  flex: none;
+}
 .kx-join-item,
 .kx-role {
   display: flex;
