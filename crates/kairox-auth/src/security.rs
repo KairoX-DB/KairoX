@@ -1468,9 +1468,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("sessions");
         let store = Arc::new(MemorySecretStore::default());
+        let password = random_token(12);
         let old = Security::open(AccessMode::Authenticated, store.clone()).await;
-        old.setup(&old.setup_token().unwrap(), "correct horse battery").await.unwrap();
-        let session = old.login("admin", "correct horse battery").await.unwrap();
+        old.setup(&old.setup_token().unwrap(), &password).await.unwrap();
+        let session = old.login("admin", &password).await.unwrap();
         old.save_sessions(&file).unwrap();
         assert!(!std::fs::read_to_string(&file).unwrap().contains(&session), "the token itself is not written");
 

@@ -122,9 +122,7 @@ fn now_ms() -> i64 {
 }
 
 fn random<const N: usize>() -> [u8; N] {
-    let mut b = [0u8; N];
-    OsRng.fill_bytes(&mut b);
-    b
+    std::array::from_fn(|_| OsRng.next_u32() as u8)
 }
 
 fn hex(b: &[u8]) -> String {
