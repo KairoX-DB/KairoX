@@ -98,7 +98,7 @@ function Tile({ label, value, hint }: { label: string; value: ReactNode; hint?: 
 export function ClusterOverview() {
   return (
     <>
-      <SubPageHeader title="Cluster">The servers working as one, and how the data is shared between them.</SubPageHeader>
+      <SubPageHeader title="Cluster" help="cluster">The servers working as one, and how the data is shared between them.</SubPageHeader>
       <Gate>{(v) => <OverviewBody v={v} />}</Gate>
     </>
   )
@@ -196,7 +196,7 @@ function OverviewBody({ v }: { v: ClusterView }) {
 export function ClusterNodes() {
   return (
     <>
-      <SubPageHeader title="Servers">Every server the cluster knows, as seen from this one.</SubPageHeader>
+      <SubPageHeader title="Servers" help="clusterServers">Every server the cluster knows, as seen from this one.</SubPageHeader>
       <Gate>{(v) => <NodesBody v={v} />}</Gate>
     </>
   )
@@ -386,7 +386,7 @@ const SIDE = 64
 export function ClusterShards() {
   return (
     <>
-      <SubPageHeader title="Shards">
+      <SubPageHeader title="Shards" help="clusterShards">
         Every series belongs to one of 4,096 shards; each shard belongs to one server, which keeps its write-ahead log.
       </SubPageHeader>
       <Gate>{(v) => <ShardsBody v={v} />}</Gate>
@@ -481,7 +481,7 @@ export function ClusterStorage() {
   })
   return (
     <>
-      <SubPageHeader title="Storage">
+      <SubPageHeader title="Storage" help="clusterStorage">
         The Cassandra cluster under KairoX: snitch, datacenters, racks and how many copies of the data it keeps.
       </SubPageHeader>
       <Gate>{() => (q.error ? <Alert variant="danger">{errorText(q.error)}</Alert> : q.data ? <StorageBody s={q.data} /> : <div className="text-secondary">Loading…</div>)}</Gate>
@@ -780,7 +780,7 @@ function syncOf(m: ClusterMember): SyncState[] {
 export function ClusterSync() {
   return (
     <>
-      <SubPageHeader title="Sync">
+      <SubPageHeader title="Sync" help="clusterSync">
         Whether every server is caught up: connected, its incoming data all written to storage, and its clock agreeing
         with this server.
       </SubPageHeader>

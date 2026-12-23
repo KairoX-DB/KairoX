@@ -290,7 +290,7 @@ export function SettingsGroup({ fixed, title }: { fixed?: string; title?: string
 
   return (
     <>
-      <SubPageHeader title={searching ? 'Search results' : (title ?? section.title)}>
+      <SubPageHeader title={searching ? 'Search results' : (title ?? section.title)} help="settings">
         {searching ? `${shown.length} settings match “${search.trim()}”.` : section.help}
       </SubPageHeader>
       <div className="kx-set-bar">

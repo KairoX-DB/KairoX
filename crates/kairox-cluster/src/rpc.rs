@@ -1,13 +1,15 @@
 //! The node-to-node gRPC API: client pool and server.
 
+use crate::membership::HeldQuery;
 use crate::proto::cluster_client::ClusterClient;
 use crate::proto::cluster_server::{Cluster as ClusterApi, ClusterServer};
 use crate::proto::{
-    CommandReply, CommandRequest, ForwardReply, ForwardRequest, GossipReply, GossipRequest, JobFileChunk, MemberState,
-    ReadJobFileRequest, ReplicateReply, ReplicateRequest,
+    CommandReply, CommandRequest, ForwardReply, ForwardRequest, GossipReply, GossipRequest, HeldReply, HeldRequest,
+    JobFileChunk, MemberState, ReadJobFileRequest, ReplicateReply, ReplicateRequest,
 };
 use crate::{Cluster, ClusterConfig, ClusterTls};
 use kairox_core::WriteBatch;
+use kairox_storage::TagFilter;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::future::Future;
@@ -115,6 +117,15 @@ impl Peers {
         let req = ForwardRequest { batches: kairox_wal::codec::encode(batches), from: from.to_string() };
         let r = c.forward(self.request(req)).await.map_err(|s| status_text(&s))?;
         Ok(r.into_inner().points)
+    }
+}
+
+impl Peers {
+    /// Held values of the node at `addr` (see [`Cluster::held`]).
+    pub async fn held(&self, addr: &str, req: HeldRequest) -> Result<Vec<WriteBatch>, String> {
+        let mut c = self.client(addr)?;
+        let r = c.held(self.request(req)).await.map_err(|s| status_text(&s))?;
+        kairox_wal::codec::decode(&r.into_inner().batches).map_err(|e| e.to_string())
     }
 }
 
@@ -339,6 +350,20 @@ impl ClusterApi for Service {
             }
             Err(e) => Err(Status::internal(e.to_string())),
         }
+    }
+
+    async fn held(&self, req: Request<HeldRequest>) -> Result<Response<HeldReply>, Status> {
+        self.check(&req)?;
+        let r = req.into_inner();
+        let q = HeldQuery {
+            metric: r.metric,
+            start: r.start,
+            end: r.end,
+            filter: TagFilter { tags: r.tags.into_iter().map(|t| (t.name, t.values)).collect() },
+            discard: r.discard,
+        };
+        let batches = self.cluster.held_here(&q).map_err(|e| Status::unavailable(e.to_string()))?;
+        Ok(Response::new(HeldReply { batches: kairox_wal::codec::encode(&batches) }))
     }
 
     async fn replicate(&self, req: Request<ReplicateRequest>) -> Result<Response<ReplicateReply>, Status> {

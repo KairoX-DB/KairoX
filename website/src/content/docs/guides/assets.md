@@ -59,6 +59,40 @@ The tags choose which series of the metric: every listed tag must match.
 No tags means every series of the metric. Assets also carry free
 **attributes** (manufacturer, serial number, commissioning date).
 
+### Bound series: an example
+
+A **bound series** is the same thing seen from the data's side: a series
+that has been linked to an asset.
+
+Three machines each have an energy meter, and all meters write to one metric,
+`site.energy.kwh`, with a tag that says which meter it is:
+
+| Metric | Tag | Latest value |
+|---|---|---|
+| `site.energy.kwh` | `meter=OV1` | 812.5 |
+| `site.energy.kwh` | `meter=OV2` | 430.0 |
+| `site.energy.kwh` | `meter=PR1` | 95.2 |
+
+The oven on line 2 is meter OV2. Nobody remembers that, so bind it once:
+
+1. Open **Assets → Asset tree**, select **Oven** and choose the pencil.
+2. Under **Bound series** choose **Add** and fill in: name `energy`, metric
+   `site.energy.kwh`, tags `meter=OV2`, unit `kWh`.
+3. **Save**. The oven now shows **energy 430 kWh** under *Live values*, and
+   the binding is listed on **Assets → Bound series**.
+
+What each field is for:
+
+| Field | Means | If you leave it out |
+|---|---|---|
+| Name | What people call it: `energy`, `temperature` | Required |
+| Metric | Where the values are | Required |
+| Tags | Which series of the metric, as `tag=value`, separated by commas | Every series of the metric. The oven would show the newest value of *any* of the three meters |
+| Unit | Shown after the value | No unit is shown |
+
+Binding copies and changes nothing. Deleting an asset or a binding does not
+delete data.
+
 ## Use it in the web UI
 
 1. Open **Assets → Asset tree** and click **Add**. Start with the top of

@@ -6,6 +6,27 @@ All notable changes to KairoX are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- **New roll-up** with the aggregator `percentile` was refused by the server; it
+  now uses the 95th percentile, which the task's JSON can change.
+- With swinging-door compression, the newest reading now shows at once on
+  charts, live values and roll-ups, on every server of a cluster. While a value
+  was steady or rising evenly it could be missing for up to "Store at least
+  every". Deleting a metric or a time range now also drops that reading.
+
+### Added
+
+- **Time-weighted average** (`twa`) in the Query Explorer and the roll-up form,
+  with straight lines or steps between readings: the right average for
+  compressed metrics.
+- A **?** next to page titles and the harder fields (compression, bound
+  series, roll-ups, queries and more) explains them in plain words with an
+  example and links to the docs.
+- Docs: guides for the Query Explorer and roll-ups, and a rewritten
+  compression guide that shows deadband and swinging door on the same
+  readings and how to choose between them.
+
 ### Changed
 
 - **Cluster → Join a cluster** lists every cluster on the network, with its

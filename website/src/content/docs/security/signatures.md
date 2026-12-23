@@ -6,7 +6,7 @@ description: Signing corrections, deletes, setting changes, user changes and res
 Sites that follow 21 CFR Part 11 or EU GMP Annex 11 can make KairoX ask for
 an electronic signature before chosen changes. The person enters their own
 password again, picks what the signature means and gives a reason. The
-signature is kept with the change in the [audit log](/security/audit/) and
+signature is kept with the change in the [audit log](../../security/audit/) and
 cannot be changed.
 
 ## Turning it on

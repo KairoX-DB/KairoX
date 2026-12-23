@@ -7,10 +7,12 @@ import { api, ApiError, type RollupTask } from '../api/client.ts'
 import { useAuth } from '../auth.tsx'
 import { SubPageHeader } from '../components/SectionLayout.tsx'
 import { buildTask, type Unit } from '../rollups/build.ts'
+import { HelpLabel } from '../components/Help.tsx'
 import { Select } from '../components/Select.tsx'
 
 const UNITS: Unit[] = ['minutes', 'hours', 'days', 'weeks', 'months']
-const AGGREGATORS = ['avg', 'sum', 'min', 'max', 'count', 'first', 'last', 'dev', 'percentile']
+const AGGREGATORS = ['avg', 'twa', 'twa_step', 'sum', 'min', 'max', 'count', 'first', 'last', 'dev', 'percentile']
+const LABELS: Record<string, string> = { twa: 'twa (straight lines)', twa_step: 'twa (steps)' }
 
 const errorText = (e: unknown) => (e instanceof ApiError ? e.errors.join('; ') || e.message : String(e))
 const every = ({ execution_interval: { value, unit } }: RollupTask) =>
@@ -247,19 +249,21 @@ function CreateForm() {
               </datalist>
             </Col>
             <Col md={4}>
-              <Form.Label>Save as</Form.Label>
+              <HelpLabel topic="rollupSaveAs">Save as</HelpLabel>
               <Form.Control value={f.saveAs} onChange={set('saveAs')} placeholder={saveAsHint} required />
             </Col>
             <Col md={3}>
-              <Form.Label>Aggregator</Form.Label>
+              <HelpLabel topic="rollupAggregator">Aggregator</HelpLabel>
               <Select value={f.aggregator} onChange={set('aggregator')}>
                 {AGGREGATORS.map((a) => (
-                  <option key={a}>{a}</option>
+                  <option key={a} value={a}>
+                    {LABELS[a] ?? a}
+                  </option>
                 ))}
               </Select>
             </Col>
             <Col md={2}>
-              <Form.Label>Every</Form.Label>
+              <HelpLabel topic="rollupEvery">Every</HelpLabel>
               <Form.Control type="number" min={1} value={f.intervalValue} onChange={set('intervalValue')} />
             </Col>
             <Col md={3}>
@@ -271,7 +275,7 @@ function CreateForm() {
               </Select>
             </Col>
             <Col md={4}>
-              <Form.Label>Group by tags</Form.Label>
+              <HelpLabel topic="rollupGroupBy">Group by tags</HelpLabel>
               <Form.Control value={f.groupTags} onChange={set('groupTags')} placeholder="host, site" />
             </Col>
           </Row>
@@ -293,7 +297,7 @@ function CreateForm() {
 export function RollupsPage() {
   return (
     <>
-      <SubPageHeader title="Rollups">
+      <SubPageHeader title="Rollups" help="rollups">
         Queries that run on a timer and keep a smaller, aggregated copy of your data, compatible with KairosDB's
         roll-up tasks.
       </SubPageHeader>
@@ -305,7 +309,7 @@ export function RollupsPage() {
 export function NewRollupPage() {
   return (
     <>
-      <SubPageHeader title="New roll-up">Pick a metric, an aggregation and how often it runs.</SubPageHeader>
+      <SubPageHeader title="New roll-up" help="rollups">Pick a metric, an aggregation and how often it runs.</SubPageHeader>
       <CreateForm />
     </>
   )

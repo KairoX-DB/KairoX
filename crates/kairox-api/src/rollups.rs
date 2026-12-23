@@ -219,7 +219,7 @@ pub async fn run_now(State(api): State<Ctx>, Path(id): Path<String>) -> Response
         Ok(None) => return not_found(&id),
         Err(e) => return storage_error(e),
     };
-    match run_task(&api.store, &id, &body, None).await {
+    match run_task(&crate::live::store(&api), &id, &body, None).await {
         Ok(mut s) => {
             if let Some(o) = s.as_object_mut() {
                 o.remove("window_end");

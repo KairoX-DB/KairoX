@@ -124,5 +124,7 @@ Details: [ADR 0018](https://github.com/KairoX-DB/KairoX/blob/main/docs/adr/0018-
 - Queries read Cassandra plus the answering server's own write-ahead log
   tail, so points it holds that are not in Cassandra yet are included. Points
   still in *another* server's log (while Cassandra is behind) show up once
-  that server has flushed them.
+  that server has flushed them. The newest reading that
+  [swinging door](../../guides/compression/) keeps in memory is asked from the
+  other servers, so it shows at once on all of them.
 - Shards are placed automatically; to drain a server, stop it.

@@ -3,7 +3,7 @@
 use crate::{Api, Ctx};
 use axum::Json;
 use axum::extract::State;
-use kairox_cluster::membership::LocalWriter;
+use kairox_cluster::membership::{HeldQuery, LocalWriter};
 use kairox_cluster::{Member, NodeRole, NodeStats, VIRTUAL_SHARDS};
 use serde::Serialize;
 use std::sync::Arc;
@@ -56,6 +56,10 @@ impl LocalWriter for Api {
         let points: usize = batches.iter().map(|b| b.points.len()).sum();
         self.store.write(batches).await?;
         Ok(points)
+    }
+
+    fn held(&self, q: &HeldQuery) -> Vec<kairox_core::WriteBatch> {
+        self.held_here(q)
     }
 }
 

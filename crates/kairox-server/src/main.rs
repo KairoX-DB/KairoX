@@ -460,7 +460,6 @@ async fn main() -> ExitCode {
     tracing::info!(max_concurrent_queries = limits.max_concurrent_queries, "query limits");
     let access_mode = cfg.security.access_mode;
     let lease_store = store.clone();
-    let rollup_store = store.clone();
     let api = kairox_api::Api::new(store, limits);
 
     // In a cluster: join, serve the node-to-node API, and run roll-ups and
@@ -522,7 +521,7 @@ async fn main() -> ExitCode {
     }
     let coordinates = cluster.is_none() || cfg.node.role.coordinates();
     if cfg.jobs.run_rollups && coordinates {
-        kairox_api::rollups::spawn_scheduler(rollup_store, leader.clone());
+        kairox_api::rollups::spawn_scheduler(kairox_api::live::store(&api), leader.clone());
     }
     wire_live_settings(&api, &settings, auto_cert_dir(&cfg));
     wire_security_settings(&security, &settings, &cfg.security);

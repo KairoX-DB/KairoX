@@ -30,6 +30,9 @@ Each metric of a query needs at least one range aggregator (`avg`, `sum`,
 `min`, `max`, `count`, `first`, `last`, `dev`, `least_squares`,
 `percentile`). Don't add `save_as` yourself; the roll-up adds it.
 
+New to roll-ups? Start with the [Roll-ups guide](../../guides/rollups/),
+which explains them with an example.
+
 ## Endpoints
 
 | Endpoint | Needs | Answer |

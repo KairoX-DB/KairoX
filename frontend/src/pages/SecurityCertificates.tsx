@@ -315,7 +315,7 @@ export default function CertificatesPage() {
   const mappings = view.data?.mappings ?? []
   return (
     <AdminOnly>
-      <SubPageHeader title="Client certificates">
+      <SubPageHeader title="Client certificates" help="securityCertificates">
         Machines and people can sign in with a certificate instead of a password or API key. Upload the CA that
         signs the certificates, then say which certificate is which user or key. Sign-ins by certificate are
         recorded in the audit log.

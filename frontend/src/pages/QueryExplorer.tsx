@@ -17,6 +17,7 @@ import { Alert, Button, Form, Modal } from 'react-bootstrap'
 import { useSearchParams } from 'react-router'
 import { api, type PointValue } from '../api/client.ts'
 import { Combobox, MultiCombobox } from '../components/Combobox.tsx'
+import { Help, HelpLabel } from '../components/Help.tsx'
 import TimeChart, { type Mark, type SeriesStyle } from '../components/TimeChart.tsx'
 import {
   AGGREGATORS,
@@ -39,7 +40,14 @@ import {
   type Unit,
   UNITS,
 } from '../query/build.ts'
+import type { HelpTopic } from '../help/topics.tsx'
 import { aggChain, aggDetail, BY_NAME, CATALOG } from '../query/catalog.ts'
+
+/** How twa joins two readings: AggRow.param. */
+const TWA_BETWEEN = [
+  { param: 0, label: 'Straight line' },
+  { param: 1, label: 'Steps' },
+]
 
 const PRESETS: { value: number; unit: Unit }[] = [
   { value: 15, unit: 'minutes' },
@@ -89,6 +97,7 @@ function Section({
   title,
   count,
   hint,
+  help,
   onAdd,
   addLabel,
   children,
@@ -96,6 +105,7 @@ function Section({
   title: string
   count?: number
   hint?: string
+  help?: HelpTopic
   onAdd?: () => void
   addLabel?: string
   children: ReactNode
@@ -104,6 +114,7 @@ function Section({
     <div className="kx-q-section">
       <div className="kx-q-head">
         <span className="kx-q-label">{title}</span>
+        {help && <Help topic={help} />}
         {count !== undefined && <span className="kx-badge">{count}</span>}
         {hint && <span className="kx-q-hint">{hint}</span>}
         <span className="flex-fill" />
@@ -401,7 +412,7 @@ function AggDialog({
                 />
               </label>
             )}
-            {(kind === 'range' || kind === 'percentile') && (
+            {(kind === 'range' || kind === 'percentile' || kind === 'twa') && (
               <>
                 <div className="d-flex flex-column gap-2">
                   <label htmlFor="kx-every" className="kx-set-label m-0">
@@ -420,21 +431,39 @@ function AggDialog({
                     {unitPills(row.unit, (unit) => setRow({ ...row, unit }))}
                   </div>
                 </div>
-                <div className="d-flex flex-column gap-2">
-                  <span className="kx-set-label">Slot timestamps</span>
-                  <div role="group" aria-label="Slot timestamps" className="kx-seg wrap">
-                    {ALIGN.map((a) => (
-                      <button
-                        key={a.value}
-                        type="button"
-                        className={row.align === a.value ? 'on' : ''}
-                        onClick={() => setRow({ ...row, align: a.value })}
-                      >
-                        {a.label}
-                      </button>
-                    ))}
+                {kind === 'twa' ? (
+                  <div className="d-flex flex-column gap-2">
+                    <HelpLabel topic="queryTwaBetween" inside>Between two readings</HelpLabel>
+                    <div role="group" aria-label="Between two readings" className="kx-seg wrap">
+                      {TWA_BETWEEN.map((b) => (
+                        <button
+                          key={b.param}
+                          type="button"
+                          className={row.param === b.param ? 'on' : ''}
+                          onClick={() => setRow({ ...row, param: b.param })}
+                        >
+                          {b.label}
+                        </button>
+                      ))}
+                    </div>
                   </div>
-                </div>
+                ) : (
+                  <div className="d-flex flex-column gap-2">
+                    <span className="kx-set-label">Slot timestamps</span>
+                    <div role="group" aria-label="Slot timestamps" className="kx-seg wrap">
+                      {ALIGN.map((a) => (
+                        <button
+                          key={a.value}
+                          type="button"
+                          className={row.align === a.value ? 'on' : ''}
+                          onClick={() => setRow({ ...row, align: a.value })}
+                        >
+                          {a.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </>
             )}
             {kind === 'unit' && (
@@ -638,7 +667,7 @@ export default function QueryExplorer() {
     ;[a[i], a[i + d]] = [a[i + d], a[i]]
     update({ aggregators: a })
   }
-  const usesSlots = state.aggregators.some((a) => ['range', 'percentile'].includes(AGGREGATORS[a.name]))
+  const usesSlots = state.aggregators.some((a) => ['range', 'percentile', 'twa'].includes(AGGREGATORS[a.name]))
   const filters = state.tags.filter((t) => t.key && t.values.length).length
 
   return (
@@ -705,7 +734,10 @@ export default function QueryExplorer() {
           </div>
           <div className="kx-q-scroll">
             <div className="kx-q-section position-relative" style={{ zIndex: 5 }}>
-              <span className="kx-q-label">Metric</span>
+              <div className="kx-help-label mb-0">
+                <span className="kx-q-label">Metric</span>
+                <Help topic="queryMetric" />
+              </div>
               <Combobox
                 value={state.metric}
                 free
@@ -723,6 +755,7 @@ export default function QueryExplorer() {
 
             <Section
               title="Group by"
+              help="queryGroupBy"
               count={state.groups.length}
               onAdd={() => update({ groups: [...state.groups, newGroup()] })}
               addLabel="Add group by"
@@ -741,6 +774,7 @@ export default function QueryExplorer() {
 
             <Section
               title="Aggregators"
+              help="queryAggregators"
               count={state.aggregators.length}
               hint="top to bottom"
               onAdd={() => setDialog({ idx: -1, row: newAggregator() })}
@@ -806,6 +840,7 @@ export default function QueryExplorer() {
 
             <Section
               title="Tags"
+              help="queryTags"
               count={filters}
               hint="only matching series"
               onAdd={() => update({ tags: [...state.tags, { key: '', values: [] }] })}

@@ -12,6 +12,12 @@ export interface CatalogItem {
 
 export const CATALOG: CatalogItem[] = [
   { group: 'Basic', name: 'avg', title: 'Average', desc: 'Mean of the readings in each time slot' },
+  {
+    group: 'Basic',
+    name: 'twa',
+    title: 'Time-weighted average',
+    desc: 'Counts each value for as long as it lasted: the right average for compressed metrics',
+  },
   { group: 'Basic', name: 'sum', title: 'Sum', desc: 'Adds up the readings in each slot' },
   { group: 'Basic', name: 'min', title: 'Minimum', desc: 'Lowest reading in each slot' },
   { group: 'Basic', name: 'max', title: 'Maximum', desc: 'Highest reading in each slot' },
@@ -39,6 +45,7 @@ export function aggDetail(a: AggRow): string {
   const kind = AGGREGATORS[a.name]
   const every = `every ${a.value} ${unitWord(a.value, a.unit)}`
   if (kind === 'range') return every
+  if (kind === 'twa') return a.param === 1 ? `${every}, as steps` : every
   if (kind === 'percentile') return `${+(a.param * 100).toFixed(2)}th percentile, ${every}`
   if (kind === 'unit') return `per ${unitWord(1, a.unit)}`
   if (kind === 'factor') return `× ${a.param}`
