@@ -25,6 +25,8 @@ description: Every planned KairoX feature with its phase and current status.
 | `filter`, `gaps`, `save_as`, `score`, `sma`, `trim` (all 21 of KairosDB 1.3) | 2 | <span class="kx-ok">Done</span> |
 | Rollups (API and UI) | 2 | <span class="kx-ok">Done</span> |
 | Metadata and features APIs | 2 | <span class="kx-ok">Done</span> |
+| Metadata API: empty `200` for a missing key, KairosDB error texts, golden tests ([#56](https://github.com/KairoX-DB/KairoX/issues/56)) | V2 | <span class="kx-plan">Planned</span> |
+| Extension SDK: aggregators, data types, storage backends, HTTP services ([#55](https://github.com/KairoX-DB/KairoX/issues/55)) | V2 | <span class="kx-plan">Planned</span> |
 | Query cache, kill query | 2 | <span class="kx-ok">Done</span> |
 | Import from an existing KairosDB keyspace | 2 | <span class="kx-ok">Done</span> |
 | Export to JSON lines (KairosDB export format), CSV or Parquet as a background job | 2 | <span class="kx-ok">Done</span> |
