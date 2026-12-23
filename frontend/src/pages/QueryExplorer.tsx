@@ -81,8 +81,6 @@ function useOutside(ref: React.RefObject<HTMLElement | null>, on: boolean, close
   useEffect(() => {
     if (!on) return
     const h = (e: MouseEvent) => {
-      // The ? help is drawn outside the box it explains.
-      if (e.target instanceof Element && e.target.closest('.popover')) return
       if (ref.current && !ref.current.contains(e.target as Node)) close()
     }
     const k = (e: KeyboardEvent) => e.key === 'Escape' && close()
@@ -435,7 +433,7 @@ function AggDialog({
                 </div>
                 {kind === 'twa' ? (
                   <div className="d-flex flex-column gap-2">
-                    <HelpLabel topic="queryTwaBetween">Between two readings</HelpLabel>
+                    <HelpLabel topic="queryTwaBetween" inside>Between two readings</HelpLabel>
                     <div role="group" aria-label="Between two readings" className="kx-seg wrap">
                       {TWA_BETWEEN.map((b) => (
                         <button

@@ -1721,6 +1721,7 @@ pre {
   border-color: #ff6b8b;
 }
 .kx-dialog-settings {
+  position: relative;
   flex: 1 1 280px;
   min-width: 0;
   display: flex;
@@ -1815,6 +1816,31 @@ pre {
 }
 .kx-help-body p {
   margin: 0 0 8px;
+}
+/* Help inside a dialog's panel: covers the panel, never leaves the dialog. */
+.kx-help-inside {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  /* The popover colour lets a little through: stacked, the settings below do not show. */
+  background:
+    linear-gradient(var(--kx-popover), var(--kx-popover)), linear-gradient(var(--kx-popover), var(--kx-popover)),
+    var(--kx-popover);
+}
+.kx-help-inside .kx-help-body {
+  height: 100%;
+  max-height: none;
+}
+.kx-help-inside .kx-help-title {
+  padding-right: 40px;
+}
+.kx-help-close {
+  position: absolute;
+  top: 10px;
+  right: 14px;
+  z-index: 1;
+  width: 32px;
+  height: 32px;
 }
 .kx-help-title {
   margin-bottom: 6px;
