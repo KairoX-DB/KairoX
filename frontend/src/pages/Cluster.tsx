@@ -13,6 +13,7 @@ import { Alert, Badge, Button, Card, Form, Modal, Table } from 'react-bootstrap'
 import { Link } from 'react-router'
 import { ApiError, type ClusterMember, type ClusterView, type StorageView, api } from '../api/client.ts'
 import { useAuth } from '../auth.tsx'
+import { ROLE_PLAIN, ago, rate } from '../cluster.ts'
 import { SubPageHeader } from '../components/SectionLayout.tsx'
 import { SettingsPanel } from './Settings.tsx'
 import { Select } from '../components/Select.tsx'
@@ -28,18 +29,7 @@ const ROLE_TEXT: Record<string, string> = {
   coordinator: 'Coordinator',
 }
 
-const rate = (n: number) =>
-  n >= 1e6 ? `${(n / 1e6).toFixed(1)} M/s` : n >= 1e3 ? `${(n / 1e3).toFixed(1)} k/s` : `${n.toFixed(n < 10 ? 1 : 0)}/s`
 const count = (n: number) => n.toLocaleString()
-
-/** `ms`: milliseconds since the server last heard from the node. */
-function ago(ms: number) {
-  const s = Math.max(0, Math.round(ms / 1000))
-  if (s < 2) return 'now'
-  if (s < 120) return `${s} s ago`
-  if (s < 7200) return `${Math.round(s / 60)} min ago`
-  return `${Math.round(s / 3600)} h ago`
-}
 
 /** Polls the cluster view every 5 s; admins only (it lists internal addresses). */
 function useCluster() {
@@ -85,8 +75,8 @@ function Gate({ children }: { children: (v: ClusterView) => ReactNode }) {
 }
 
 function State({ m }: { m: ClusterMember }) {
-  if (m.leaving) return <Badge bg="warning">Leaving</Badge>
   if (!m.alive) return <Badge bg="danger">Down</Badge>
+  if (m.leaving) return <Badge bg="warning">Leaving</Badge>
   if (!m.stats.storage_ok) return <Badge bg="warning">Storage down</Badge>
   return <Badge bg="success">Up</Badge>
 }
@@ -210,14 +200,6 @@ export function ClusterNodes() {
       <Gate>{(v) => <NodesBody v={v} />}</Gate>
     </>
   )
-}
-
-/** Role names in the words the Add a server stepper uses. */
-const ROLE_PLAIN: Record<string, string> = {
-  all: 'Full',
-  ingest: 'Write-only',
-  query: 'Read-only',
-  coordinator: 'Coordinator',
 }
 
 type Change = { kind: 'role' | 'remove'; m: ClusterMember }
