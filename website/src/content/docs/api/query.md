@@ -1,6 +1,6 @@
 ---
-title: Querying data
-description: The query JSON for POST /api/v1/datapoints/query.
+title: Query data with the REST API
+description: "Query time-series data with POST /api/v1/datapoints/query: time ranges, tag filters, group by, aggregators and response format."
 ---
 
 ```http

@@ -1,10 +1,10 @@
 ---
-title: Kubernetes (Helm)
+title: Install KairoX on Kubernetes with Helm
 description: Install KairoX on Kubernetes with the Helm chart, as one StatefulSet or as separate ingest, query and coordinator workloads.
 ---
 
 The chart is in
-[`deploy/helm/kairox`](https://github.com/bisudw/KairoX/tree/main/deploy/helm/kairox)
+[`deploy/helm/kairox`](https://github.com/KairoX-DB/KairoX/tree/main/deploy/helm/kairox)
 (its README lists every value). It needs Kubernetes 1.25 or newer and a
 Cassandra cluster reachable from the pods.
 

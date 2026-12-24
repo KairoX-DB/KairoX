@@ -1,6 +1,6 @@
 ---
-title: Cassandra setup
-description: Prepare Apache Cassandra 5.0.7+ for KairoX.
+title: Set up Cassandra for KairoX
+description: "Prepare Apache Cassandra 5.0.7+ as time-series storage for KairoX: keyspace, schema, replication, authentication and TLS."
 ---
 
 KairoX stores data in **Apache Cassandra 5.0.7 or later** (5.0.7 fixes
@@ -55,8 +55,8 @@ Compress history job, about ten times smaller on disk. See
 [Storage](../../architecture/storage/). With `create_schema = false`, also
 create the `point_blocks` table before upgrading.
 
-KairoX does not read an existing KairosDB keyspace; an import tool is
-planned for phase 2.
+KairoX does not run on an existing KairosDB keyspace; an
+[import job](../../api/jobs/#import-from-kairosdb) copies the data over.
 
 ## Authentication and TLS
 

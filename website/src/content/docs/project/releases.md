@@ -5,7 +5,7 @@ description: How KairoX versions, tags and publishes releases.
 
 KairoX follows [Semantic Versioning](https://semver.org/). Until 1.0, minor
 versions may break compatibility. Changes are recorded in the
-[CHANGELOG](https://github.com/bisudw/KairoX/blob/main/CHANGELOG.md) in
+[CHANGELOG](https://github.com/KairoX-DB/KairoX/blob/main/CHANGELOG.md) in
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) format.
 
 | Version | Content |
@@ -32,7 +32,7 @@ Publishing a GitHub Release `vX.Y.Z` runs the release workflow, which:
 
 | What | Where |
 |---|---|
-| Phases | GitHub [milestones](https://github.com/bisudw/KairoX/milestones) |
-| Work items | GitHub [issues](https://github.com/bisudw/KairoX/issues), labelled `phase-N` and `area:*` |
+| Phases | GitHub [milestones](https://github.com/KairoX-DB/KairoX/milestones) |
+| Work items | GitHub [issues](https://github.com/KairoX-DB/KairoX/issues), labelled `phase-N` and `area:*` |
 | Board | GitHub Projects: "KairoX Roadmap" |
 | What changed | CHANGELOG and GitHub Releases |

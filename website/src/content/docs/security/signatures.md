@@ -108,4 +108,4 @@ server under `policy.signatures_required`.
   database administrator from deleting audit rows. Restrict access to
   Cassandra and back it up.
 
-Design: [ADR 0021](https://github.com/bisudw/KairoX/blob/main/docs/adr/0021-electronic-signatures.md).
+Design: [ADR 0021](https://github.com/KairoX-DB/KairoX/blob/main/docs/adr/0021-electronic-signatures.md).

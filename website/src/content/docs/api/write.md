@@ -1,6 +1,6 @@
 ---
-title: Writing data
-description: Push data points with POST /api/v1/datapoints.
+title: Write data with the REST API
+description: "Push time-series data points to KairoX with POST /api/v1/datapoints: JSON format, tags, timestamps, quality, gzip and errors."
 ---
 
 ```http

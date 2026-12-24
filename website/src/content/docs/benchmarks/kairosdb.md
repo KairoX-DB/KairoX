@@ -1,6 +1,6 @@
 ---
-title: KairoX vs KairosDB
-description: Round 2 of the side-by-side benchmark, December 2026. KairoX and KairosDB 1.3 on the same server, the same Cassandra node and the same 4.3 million points.
+title: KairoX vs KairosDB benchmark
+description: "KairoX vs KairosDB 1.3 on the same server, Cassandra node and 4.3 million points: every query faster, up to 4.7 times, with the same answers."
 template: splash
 ---
 

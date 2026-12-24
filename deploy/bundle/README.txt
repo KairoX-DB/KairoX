@@ -45,4 +45,4 @@ Needs: 64-bit Linux (x86_64 or arm64, matching the zip), 2 GB memory or more
 Docker and Cassandra. Cassandra is not reachable from the network; only
 the KairoX port is.
 
-Documentation: https://bisudw.github.io/KairoX/
+Documentation: https://kairox-db.github.io/KairoX/

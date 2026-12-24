@@ -1,6 +1,6 @@
 ---
-title: Build from source
-description: Build the KairoX server and web UI yourself.
+title: Build KairoX from source
+description: "Build the KairoX server in Rust and its web UI from source."
 ---
 
 The Rust code and the UI build on Linux, macOS and Windows. Production
@@ -18,7 +18,7 @@ targets Linux.
 ## Build
 
 ```sh
-git clone https://github.com/bisudw/KairoX.git && cd KairoX
+git clone https://github.com/KairoX-DB/KairoX.git && cd KairoX
 
 # server
 cargo build --release -p kairox-server     # target/release/kairox

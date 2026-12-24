@@ -1,5 +1,5 @@
 ---
-title: Industrial historian
+title: Industrial data historian features
 description: What KairoX adds for plant and process data on top of KairosDB, how to turn each feature on, and how to use it.
 ---
 

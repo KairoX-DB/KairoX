@@ -1,5 +1,5 @@
 ---
-title: Architecture
+title: KairoX architecture
 description: How a KairoX node is built, and how data flows on writes and queries.
 ---
 

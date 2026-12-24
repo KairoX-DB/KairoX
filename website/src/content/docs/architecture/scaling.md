@@ -1,5 +1,5 @@
 ---
-title: Scaling and clusters
+title: How KairoX scales
 description: How KairoX scales from one node to a cluster handling a billion points per hour.
 ---
 

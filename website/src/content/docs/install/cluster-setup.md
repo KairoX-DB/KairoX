@@ -1,5 +1,5 @@
 ---
-title: Set up a cluster
+title: Set up a KairoX cluster in the web UI
 description: Turn single KairoX servers into one cluster from the web UI, with a one-time key. Each server's Cassandra joins the storage cluster by itself.
 ---
 

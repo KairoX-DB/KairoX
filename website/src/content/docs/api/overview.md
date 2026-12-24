@@ -1,5 +1,5 @@
 ---
-title: REST API overview
+title: KairoX REST API overview
 description: Endpoints, conventions, errors and authentication for the KairoX HTTP API.
 ---
 
@@ -66,5 +66,5 @@ nosniff` and `Referrer-Policy: no-referrer`. Over HTTPS, responses also carry
 The server describes its API in OpenAPI 3.1 at `GET /api/v1/openapi.json`
 (no credentials needed). Load it into Swagger UI, Postman or a client
 generator. The same file is in the repository as
-[`docs/openapi.json`](https://github.com/bisudw/KairoX/blob/main/docs/openapi.json),
+[`docs/openapi.json`](https://github.com/KairoX-DB/KairoX/blob/main/docs/openapi.json),
 and the web UI generates its TypeScript types from it.

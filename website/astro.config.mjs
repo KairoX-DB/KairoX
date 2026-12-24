@@ -2,15 +2,18 @@
 import { defineConfig } from 'astro/config';
 import starlight from '@astrojs/starlight';
 
-// Served from GitHub Pages as a project site: https://bisudw.github.io/KairoX/
+// Served from GitHub Pages as a project site: https://kairox-db.github.io/KairoX/
 // Override with SITE_URL / BASE_PATH for a custom domain.
-const site = process.env.SITE_URL ?? 'https://bisudw.github.io';
+const site = process.env.SITE_URL ?? 'https://kairox-db.github.io';
 const base = process.env.BASE_PATH ?? '/KairoX';
+const ogImage = `${site}${base}/og-image.jpg`;
+const ogImageAlt = 'KairoX, the open-source time-series historian built for plants';
 
 export default defineConfig({
   site,
   base,
-  trailingSlash: 'ignore',
+  // GitHub Pages serves folder URLs with a slash; one form keeps the sitemap free of duplicates.
+  trailingSlash: 'always',
   // Old URLs of pages that moved in the December 2026 menu reorganization.
   redirects: {
     '/guides/cluster': `${base}/install/cluster-setup/`,
@@ -23,9 +26,17 @@ export default defineConfig({
         'KairoX is an industrial-grade time-series historian written in Rust, compatible with the KairosDB 1.3 APIs.',
       logo: { src: './src/assets/logo.svg', replacesTitle: false },
       favicon: '/favicon.svg',
-      head: [{ tag: 'script', attrs: { src: `${base}/js/lightbox.js`, defer: true } }],
-      social: [{ icon: 'github', label: 'GitHub', href: 'https://github.com/bisudw/KairoX' }],
-      editLink: { baseUrl: 'https://github.com/bisudw/KairoX/edit/main/website/' },
+      head: [
+        { tag: 'script', attrs: { src: `${base}/js/lightbox.js`, defer: true } },
+        // Preview picture when a page is shared (LinkedIn, Slack, X).
+        { tag: 'meta', attrs: { property: 'og:image', content: ogImage } },
+        { tag: 'meta', attrs: { property: 'og:image:width', content: '1280' } },
+        { tag: 'meta', attrs: { property: 'og:image:height', content: '640' } },
+        { tag: 'meta', attrs: { property: 'og:image:alt', content: ogImageAlt } },
+        { tag: 'meta', attrs: { name: 'twitter:image', content: ogImage } },
+      ],
+      social: [{ icon: 'github', label: 'GitHub', href: 'https://github.com/KairoX-DB/KairoX' }],
+      editLink: { baseUrl: 'https://github.com/KairoX-DB/KairoX/edit/main/website/' },
       lastUpdated: false,
       customCss: [
         '@fontsource-variable/inter',

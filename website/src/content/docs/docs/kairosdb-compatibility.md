@@ -1,6 +1,6 @@
 ---
-title: Coming from KairosDB
-description: What KairoX keeps from KairosDB 1.3, what it changes and what it drops.
+title: KairoX as a KairosDB replacement
+description: "Replace KairosDB with KairoX: what stays the same in the KairosDB 1.3 REST API, what changes, what is dropped and how to import your data."
 ---
 
 KairoX aims to be a drop-in replacement for KairosDB 1.3. Clients that use the
@@ -24,8 +24,8 @@ from KairosDB 1.3.0 and replayed on every test run.
 ## What changes
 
 - **Storage schema.** KairoX uses a new Cassandra schema with a real tag
-  index. It cannot read an existing KairosDB keyspace directly; an import
-  tool is planned for phase 2.
+  index. It does not run on an existing KairosDB keyspace; an
+  [import job](../../api/jobs/#import-from-kairosdb) copies the data over.
 - **Security.** An admin password is always required for admin pages and
   APIs. Data access stays open in `passwordless` mode, which matches KairosDB.
   See [Security model](../../security/overview/).
@@ -51,12 +51,6 @@ from KairosDB 1.3.0 and replayed on every test run.
   then combines them; requests without it are not affected.
 - **Percentile.** Exact for every bucket size; KairosDB samples buckets of
   more than 1,028 points.
-
-## What is not there yet
-
-These KairosDB features are planned for [phase 2](../../project/roadmap/):
-
-- Query cache and kill query
 
 ## What is dropped
 

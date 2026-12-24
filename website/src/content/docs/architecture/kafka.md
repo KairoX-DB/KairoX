@@ -14,7 +14,7 @@ out Cassandra outages. Turn it on when:
 - other systems should read or replay the same stream of writes.
 
 The design is recorded in
-[ADR 0015](https://github.com/bisudw/KairoX/blob/main/docs/adr/0015-kafka-tier.md).
+[ADR 0015](https://github.com/KairoX-DB/KairoX/blob/main/docs/adr/0015-kafka-tier.md).
 
 ## How it works
 
