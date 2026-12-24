@@ -96,6 +96,13 @@ export default defineConfig({
           ],
         },
         {
+          label: 'Connectors',
+          items: [
+            { label: 'Overview', slug: 'connectors' },
+            { label: 'Grafana', slug: 'connectors/grafana' },
+          ],
+        },
+        {
           label: 'Security',
           items: [
             { label: 'Security model', slug: 'security/overview' },

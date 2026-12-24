@@ -99,6 +99,7 @@ description: Every planned KairoX feature with its phase and current status.
 | Historian aggregates: `twa`, `interpolate`, `at_time`, `duration_in_state` | 2 | <span class="kx-ok">Done</span> ([guide](../../guides/historian/)) |
 | String, boolean and state values | 2 | <span class="kx-ok">Done</span> |
 | Connector gRPC interface and SDK | 2 | <span class="kx-ok">Done</span> |
+| Grafana data source (separate release) | | <span class="kx-ok">Done</span> ([guide](../../connectors/grafana/)) |
 | Deadband and swinging-door compression, also of stored data | 3 | <span class="kx-ok">Done</span> ([guide](../../guides/compression/)) |
 | ISA-95 asset hierarchy | 3 | <span class="kx-ok">Done</span> ([guide](../../guides/assets/)) |
 | Clock drift warnings | 1 | <span class="kx-ok">Done</span> |
