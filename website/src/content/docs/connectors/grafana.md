@@ -145,6 +145,25 @@ Choose **Run query**, the blue button at the top right.
 The aggregators are the same as in KairoX; the
 [reference](../../reference/aggregators/) explains each one.
 
+### Total, highest or lowest of many series
+
+:::note[Coming in the next releases]
+This needs connector 1.2.0 or later **and** a KairoX release later than 1.0.4.
+With older versions the field **Across series** is missing or has no effect.
+:::
+
+Suppose three tanks write to `tank.level` and you want their **total** each
+hour. Add **Average** with a sampling of 1 hour, leave **Group by** empty, and
+choose *Sum* in **Across series**. KairoX first averages each tank on its own,
+then adds up the three averages. Choose *Maximum* and *Minimum* too, and you
+also get the fullest and the emptiest tank:
+
+![Explore with Across series set to sum, maximum and minimum, and one line for each.](../../../assets/connectors/grafana/06-across-series.jpg)
+
+The alias `{{across_series}}` names the lines *sum*, *max* and *min*.
+[Per series and across series](../../guides/across-series/) explains the idea
+with diagrams.
+
 ## Step 4: Build a dashboard
 
 Go to **Dashboards → New**, add a panel and choose the KairoX data source. The
