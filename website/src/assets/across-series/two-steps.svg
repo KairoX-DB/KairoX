@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 384" font-family="Inter, system-ui, sans-serif" role="img" aria-labelledby="t d"><title id="t">Per series, then across series</title><desc id="d">Each tank is averaged over the hour: 20, 30 and 50. Then the three averages are combined: minimum 20, maximum 50, average 33.33, sum 100.</desc>
+<rect width="760" height="384" rx="18" fill="#231858"/>
+<text x="34" y="36" text-anchor="start" font-size="15" font-weight="700" fill="#ff5c8a">1  Per series: along time (horizontal)</text>
+<text x="175" y="66" text-anchor="middle" font-size="13" font-weight="400" fill="#c3bceb">10:00</text>
+<text x="259" y="66" text-anchor="middle" font-size="13" font-weight="400" fill="#c3bceb">10:20</text>
+<text x="343" y="66" text-anchor="middle" font-size="13" font-weight="400" fill="#c3bceb">10:40</text>
+<text x="640" y="66" text-anchor="middle" font-size="13" font-weight="400" fill="#c3bceb">average of the hour</text>
+<text x="34" y="106" text-anchor="start" font-size="15" font-weight="600" fill="#f6f4ff">Tank A</text>
+<rect x="140" y="80" width="70" height="40" rx="10" fill="none" stroke="#c3bceb" stroke-width="1.5"/><text x="175.0" y="105.76" text-anchor="middle" font-size="16" font-weight="600" fill="#f6f4ff">10</text>
+<rect x="224" y="80" width="70" height="40" rx="10" fill="none" stroke="#c3bceb" stroke-width="1.5"/><text x="259.0" y="105.76" text-anchor="middle" font-size="16" font-weight="600" fill="#f6f4ff">20</text>
+<rect x="308" y="80" width="70" height="40" rx="10" fill="none" stroke="#c3bceb" stroke-width="1.5"/><text x="343.0" y="105.76" text-anchor="middle" font-size="16" font-weight="600" fill="#f6f4ff">30</text>
+<path d="M396 100L566 100M557.9 96.1L566 100L557.9 103.9" fill="none" stroke="#ff5c8a" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="585" y="80" width="110" height="40" rx="10" fill="#ff5c8a" stroke="#ff5c8a" stroke-width="1.5"/><text x="640.0" y="106.12" text-anchor="middle" font-size="17" font-weight="600" fill="#2a0d1c">20</text>
+<text x="34" y="160" text-anchor="start" font-size="15" font-weight="600" fill="#f6f4ff">Tank B</text>
+<rect x="140" y="134" width="70" height="40" rx="10" fill="none" stroke="#c3bceb" stroke-width="1.5"/><text x="175.0" y="159.76" text-anchor="middle" font-size="16" font-weight="600" fill="#f6f4ff">25</text>
+<rect x="224" y="134" width="70" height="40" rx="10" fill="none" stroke="#c3bceb" stroke-width="1.5"/><text x="259.0" y="159.76" text-anchor="middle" font-size="16" font-weight="600" fill="#f6f4ff">30</text>
+<rect x="308" y="134" width="70" height="40" rx="10" fill="none" stroke="#c3bceb" stroke-width="1.5"/><text x="343.0" y="159.76" text-anchor="middle" font-size="16" font-weight="600" fill="#f6f4ff">35</text>
+<path d="M396 154L566 154M557.9 150.1L566 154L557.9 157.9" fill="none" stroke="#ff5c8a" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="585" y="134" width="110" height="40" rx="10" fill="#ff5c8a" stroke="#ff5c8a" stroke-width="1.5"/><text x="640.0" y="160.12" text-anchor="middle" font-size="17" font-weight="600" fill="#2a0d1c">30</text>
+<text x="34" y="214" text-anchor="start" font-size="15" font-weight="600" fill="#f6f4ff">Tank C</text>
+<rect x="140" y="188" width="70" height="40" rx="10" fill="none" stroke="#c3bceb" stroke-width="1.5"/><text x="175.0" y="213.76" text-anchor="middle" font-size="16" font-weight="600" fill="#f6f4ff">40</text>
+<rect x="224" y="188" width="70" height="40" rx="10" fill="none" stroke="#c3bceb" stroke-width="1.5"/><text x="259.0" y="213.76" text-anchor="middle" font-size="16" font-weight="600" fill="#f6f4ff">50</text>
+<rect x="308" y="188" width="70" height="40" rx="10" fill="none" stroke="#c3bceb" stroke-width="1.5"/><text x="343.0" y="213.76" text-anchor="middle" font-size="16" font-weight="600" fill="#f6f4ff">60</text>
+<path d="M396 208L566 208M557.9 204.1L566 208L557.9 211.9" fill="none" stroke="#ff5c8a" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="585" y="188" width="110" height="40" rx="10" fill="#ff5c8a" stroke="#ff5c8a" stroke-width="1.5"/><text x="640.0" y="214.12" text-anchor="middle" font-size="17" font-weight="600" fill="#2a0d1c">50</text>
+<path d="M640 236L640 288M643.9 279.9L640 288L636.1 279.9" fill="none" stroke="#ffb054" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="34" y="272" text-anchor="start" font-size="15" font-weight="700" fill="#ffb054">2  Across series: over the tanks (vertical)</text>
+<text x="34" y="336" text-anchor="start" font-size="15" font-weight="600" fill="#f6f4ff">10:00</text>
+<rect x="140" y="300" width="132" height="58" rx="10" fill="#ffb054" stroke="#ffb054" stroke-width="1.5"/><text x="206.0" y="325.0" text-anchor="middle" font-size="12" font-weight="400" fill="#33200a">min</text><text x="206.0" y="344.0" text-anchor="middle" font-size="18" font-weight="700" fill="#33200a">20</text>
+<rect x="281" y="300" width="132" height="58" rx="10" fill="#ffb054" stroke="#ffb054" stroke-width="1.5"/><text x="347.0" y="325.0" text-anchor="middle" font-size="12" font-weight="400" fill="#33200a">max</text><text x="347.0" y="344.0" text-anchor="middle" font-size="18" font-weight="700" fill="#33200a">50</text>
+<rect x="422" y="300" width="132" height="58" rx="10" fill="#ffb054" stroke="#ffb054" stroke-width="1.5"/><text x="488.0" y="325.0" text-anchor="middle" font-size="12" font-weight="400" fill="#33200a">avg</text><text x="488.0" y="344.0" text-anchor="middle" font-size="18" font-weight="700" fill="#33200a">33.33</text>
+<rect x="563" y="300" width="132" height="58" rx="10" fill="#ffb054" stroke="#ffb054" stroke-width="1.5"/><text x="629.0" y="325.0" text-anchor="middle" font-size="12" font-weight="400" fill="#33200a">sum</text><text x="629.0" y="344.0" text-anchor="middle" font-size="18" font-weight="700" fill="#33200a">100</text>
+</svg>

@@ -5409,6 +5409,77 @@
           }
         }
       },
+      "AcrossAggregator": {
+        "type": "string",
+        "enum": [
+          "avg",
+          "count",
+          "max",
+          "min",
+          "sum"
+        ]
+      },
+      "AcrossSeries": {
+        "type": "object",
+        "description": "KairoX extension. The metric's `aggregators` run on each series on its own;\nthen the series of a group are combined per time bucket, by each aggregator\nlisted here. Needs an aggregator with a `sampling`.",
+        "required": [
+          "aggregators"
+        ],
+        "properties": {
+          "aggregators": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AcrossAggregator"
+            },
+            "description": "One result comes back per aggregator (and group)."
+          }
+        },
+        "example": {
+          "aggregators": [
+            "min",
+            "max",
+            "avg",
+            "sum"
+          ]
+        }
+      },
+      "AcrossSeriesResult": {
+        "type": "object",
+        "description": "How a result of an `across_series` query was made.",
+        "required": [
+          "aggregator",
+          "series",
+          "series_count"
+        ],
+        "properties": {
+          "aggregator": {
+            "$ref": "#/components/schemas/AcrossAggregator"
+          },
+          "series": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Series with points in the group.",
+            "minimum": 0
+          },
+          "series_count": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "format": "int64"
+              }
+            },
+            "description": "`[timestamp, n]`: how many series had a value in each time bucket.",
+            "example": [
+              [
+                1767225600000,
+                3
+              ]
+            ]
+          }
+        }
+      },
       "AddBody": {
         "type": "object",
         "required": [
@@ -8528,12 +8599,24 @@
               "$ref": "#/components/schemas/Aggregator"
             }
           },
+          "across_series": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AcrossSeries",
+                "description": "KairoX extension: aggregate per series first, then across series."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "limit": {
             "type": [
               "integer",
               "null"
             ],
             "format": "int64",
+            "description": "Most points to use per group; with `across_series`, most values per result.",
             "minimum": 0
           },
           "order": {
@@ -10330,6 +10413,17 @@
             "items": {
               "type": "object"
             }
+          },
+          "across_series": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AcrossSeriesResult",
+                "description": "Only in answers to `across_series` queries."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "values": {
             "type": "array",

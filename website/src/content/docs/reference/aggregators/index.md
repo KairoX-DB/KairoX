@@ -35,6 +35,24 @@ KairoX implements **all 21 aggregators of KairosDB 1.3** (the list its `/api/v1/
 | [`at_time`](historian/#at_time) | historian | `sampling` | Last value at or before each bucket start |
 | [`duration_in_state`](historian/#duration_in_state) | historian | `sampling`, `state`, `unit` | Time spent in `state` |
 
+## Per series or across series
+
+An aggregator on this page works **along time** (horizontal): many readings
+become one value per bucket. If a query matches several series, their readings
+are pooled first, as in KairosDB.
+
+To get a value per series and then combine the series (vertical), add
+[`across_series`](../../guides/across-series/) next to `aggregators`. For three
+series that average 20, 30 and 50 in one bucket:
+
+| `across_series` | Result | Meaning |
+|---|---|---|
+| `min` | 20 | Lowest of the series' values |
+| `max` | 50 | Highest of them |
+| `avg` | 33.33 | Their mean; each series counts the same |
+| `sum` | 100 | Their total |
+| `count` | 3 | How many series had a value |
+
 ## Chains
 
 Aggregators run in the order given. This chain turns a counter into a rate per minute, then keeps the highest rate in each 5-minute bucket:

@@ -88,6 +88,7 @@ export default defineConfig({
           label: 'Using KairoX',
           items: [
             { label: 'Query Explorer', slug: 'guides/query-explorer' },
+            { label: 'Per series and across series', slug: 'guides/across-series' },
             { label: 'Compression', slug: 'guides/compression' },
             { label: 'Roll-ups', slug: 'guides/rollups' },
             { label: 'Assets and bound series', slug: 'guides/assets' },

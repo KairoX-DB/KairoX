@@ -10,6 +10,7 @@ All notable changes to KairoX are recorded here. The format follows
 
 - **New roll-up** with the aggregator `percentile` was refused by the server; it
   now uses the 95th percentile, which the task's JSON can change.
+- Query Explorer: a long chart legend no longer covers the numbers below it.
 - With swinging-door compression, the newest reading now shows at once on
   charts, live values and roll-ups, on every server of a cluster. While a value
   was steady or rising evenly it could be missing for up to "Store at least
@@ -17,6 +18,14 @@ All notable changes to KairoX are recorded here. The format follows
 
 ### Added
 
+- **Per-series and across-series aggregation.** With the new query field
+  `across_series`, the aggregators run on each series on its own, then the
+  series are combined per time slot by `avg`, `min`, `max`, `sum` or `count`,
+  several at once if you like, and inside each group. The answer says how many
+  series fed each slot. Queries without the field, and so KairosDB clients,
+  get the same answers as before. Roll-ups accept it too.
+- **Across series** in the Query Explorer. New queries combine the series by
+  default; links saved earlier keep mixing the readings, as they did.
 - **Time-weighted average** (`twa`) in the Query Explorer and the roll-up form,
   with straight lines or steps between readings: the right average for
   compressed metrics.

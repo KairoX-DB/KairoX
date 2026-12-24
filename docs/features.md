@@ -15,6 +15,7 @@ level), 🚧 in progress, ⏳ planned.
 | Delete datapoints (`POST /api/v1/datapoints/delete`) and metrics (`DELETE /api/v1/metric/{name}`) | 1 | ✅ |
 | Group by tag | 0 | ✅ |
 | Group by time, value, bin | 2 | ✅ |
+| Per-series and across-series aggregation (horizontal and vertical): `across_series` with `avg min max sum count`, several at once, per group, with the number of series behind each value; KairoX extension, off unless asked for ([guide](https://kairox-db.github.io/KairoX/guides/across-series/)) | 1.x | ✅ |
 | Aggregators `sum avg min max count` | 0 | ✅ (bucketing to verify) |
 | Remaining 10 phase-1 aggregators: `dev diff div first last least_squares percentile rate sampler scale` | 1 | ✅ (to verify with golden tests) |
 | Remaining 6 aggregators `filter gaps save_as score sma trim` (all 21 of KairosDB 1.3) | 2 | ✅ |
@@ -49,6 +50,7 @@ level), 🚧 in progress, ⏳ planned.
 |---|---|---|
 | App shell (React, Vite, Tabler, light/dark) | 0 | 🚧 |
 | Query explorer replacing KairosDB `index.html` | 1 | ✅ (tag filters, group by, aggregator chain, uPlot charts, shareable URL) |
+| Query explorer: combine series with **Across series** (average, minimum, maximum, sum, count) | 1.x | ✅ |
 | Rollups pages | 2 | ✅ |
 | Security section: users, groups, metric access, API keys, audit log, your password | 2 | ✅ |
 | Jobs page: export, import, backup, progress, downloads | 2 | ✅ |

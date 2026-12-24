@@ -146,7 +146,7 @@ async fn run_one<S: Storage + ?Sized>(
         let resume = p
             .metrics
             .iter()
-            .filter_map(|(_, _, aggs, _)| aggs.iter().find_map(|a: &Aggregator| a.bucket_start(since)))
+            .filter_map(|m| m.aggs.iter().find_map(|a: &Aggregator| a.bucket_start(since)))
             .min()
             .unwrap_or(since);
         start = start.max(resume);
@@ -258,6 +258,36 @@ mod tests {
         assert_eq!(got[0].tags.get("saved_from").map(String::as_str), Some("cpu"));
         let pts: Vec<(i64, f64)> = got[0].points.iter().map(|p| (p.ts, p.value.as_f64())).collect();
         assert_eq!(pts, [(day, 1.0), (day + H, 7.0), (day + 2 * H, 7.0)]);
+    }
+
+    #[tokio::test]
+    async fn stores_the_series_combined() {
+        let s = MemoryStore::new();
+        let day = 1_700_006_400_000;
+        for (host, v) in [("a", 20), ("b", 30), ("c", 50)] {
+            // Readings at different minutes still land in the same hour.
+            let points = (0..3).map(|i| Point::new(day + v * 1000 + i * 60_000, Value::Long(v))).collect();
+            let tags = [("host".to_string(), host.to_string())].into();
+            s.write(vec![WriteBatch { name: "cpu".into(), tags, points }]).await.unwrap();
+        }
+        let mut t = task();
+        t["rollups"][0]["query"]["metrics"][0] = json!({"name": "cpu",
+            "aggregators": [{"name": "avg", "sampling": {"value": 1, "unit": "hours"}}],
+            "across_series": {"aggregators": ["max", "sum"]}});
+        assert!(validate(&t, day + H).is_ok());
+        // A second run rewrites the same points.
+        for since in [None, Some(day + H / 2)] {
+            assert_eq!(run(&s, &t, since, day + H - 1).await[0].points, 2);
+        }
+        let mut got: Vec<(String, i64, f64)> = s
+            .scan("cpu.1h", 0, i64::MAX, &TagFilter::all())
+            .await
+            .unwrap()
+            .iter()
+            .flat_map(|sd| sd.points.iter().map(|p| (sd.tags["across_series"].clone(), p.ts, p.value.as_f64())))
+            .collect();
+        got.sort_by(|a, b| a.0.cmp(&b.0));
+        assert_eq!(got, [("max".to_string(), day, 50.0), ("sum".to_string(), day, 100.0)]);
     }
 
     #[test]

@@ -182,7 +182,11 @@ async fn compression_rules_apply_at_ingest() {
                    {"name": "other", "tags": {"p": "1"}, "datapoints": [[1000, 1], [1001, 1]]}]);
     assert_eq!(post_json(&app, "/api/v1/datapoints", w).await.0, 204);
     assert_eq!(raw(&app, "flow").await, [json!([1000, 10.0]), json!([1003, 11.0]), json!([1005, 9.0])]);
-    assert_eq!(raw(&app, "line.speed").await, [json!([1000, 0])], "the end of the ramp is held");
+    assert_eq!(
+        raw(&app, "line.speed").await,
+        [json!([1000, 0]), json!([1049, 98])],
+        "the end of the ramp is held, not stored yet, but queries show it"
+    );
     assert_eq!(raw(&app, "other").await.len(), 2, "no rule: unchanged");
 
     let (_, st) = get(&app, "/api/v1/compression/stats").await;

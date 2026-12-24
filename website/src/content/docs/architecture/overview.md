@@ -47,7 +47,9 @@ leader election uses a Cassandra lightweight-transaction lease.
 1. The query JSON is validated.
 2. The tag index resolves the set of series (roaring bitmaps).
 3. Points are read from the read datacenter.
-4. Group by, then the aggregator chain, then `limit` and `order`.
+4. Group by, then the aggregator chain, then `limit` and `order`. With
+   [`across_series`](../../guides/across-series/) the chain runs on each series, and
+   the series of a group are then combined per time bucket.
 
 Points still in the answering node's WAL are merged into its results
 (ADR 0018). Packed history is read from compressed blocks merged with rows

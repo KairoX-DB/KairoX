@@ -45,6 +45,10 @@ from KairosDB 1.3.0 and replayed on every test run.
 - **Groups without a tag.** With `group_by` tag, series that lack the tags
   are grouped as `"group": {}`; KairosDB names them with empty strings
   (`{"line": ""}`).
+- **Several series in one result.** The same as KairosDB by default: the points
+  of all series in a group are pooled before the aggregators run. The optional
+  field [`across_series`](../../guides/across-series/) aggregates each series first and
+  then combines them; requests without it are not affected.
 - **Percentile.** Exact for every bucket size; KairosDB samples buckets of
   more than 1,028 points.
 

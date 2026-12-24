@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 280" font-family="Inter, system-ui, sans-serif" role="img" aria-labelledby="t d"><title id="t">Across series inside each group</title><desc id="d">Tanks A and B are in the north, their averages 20 and 30 add up to 50. Tank C alone is the south: 50.</desc>
+<rect width="760" height="280" rx="18" fill="#231858"/>
+<text x="34" y="36" text-anchor="start" font-size="15" font-weight="700" fill="#f6f4ff">Average per series, then the sum across series, grouped by area</text>
+<text x="52" y="92" text-anchor="start" font-size="15" font-weight="600" fill="#f6f4ff">Tank A</text>
+<text x="118" y="92" text-anchor="start" font-size="13" font-weight="400" fill="#c3bceb">area=north</text>
+<rect x="230" y="66" width="110" height="40" rx="10" fill="#ff5c8a" stroke="#ff5c8a" stroke-width="1.5"/><text x="285.0" y="92.12" text-anchor="middle" font-size="17" font-weight="600" fill="#2a0d1c">20</text>
+<text x="52" y="146" text-anchor="start" font-size="15" font-weight="600" fill="#f6f4ff">Tank B</text>
+<text x="118" y="146" text-anchor="start" font-size="13" font-weight="400" fill="#c3bceb">area=north</text>
+<rect x="230" y="120" width="110" height="40" rx="10" fill="#ff5c8a" stroke="#ff5c8a" stroke-width="1.5"/><text x="285.0" y="146.12" text-anchor="middle" font-size="17" font-weight="600" fill="#2a0d1c">30</text>
+<text x="52" y="232" text-anchor="start" font-size="15" font-weight="600" fill="#f6f4ff">Tank C</text>
+<text x="118" y="232" text-anchor="start" font-size="13" font-weight="400" fill="#c3bceb">area=south</text>
+<rect x="230" y="206" width="110" height="40" rx="10" fill="#ff5c8a" stroke="#ff5c8a" stroke-width="1.5"/><text x="285.0" y="232.12" text-anchor="middle" font-size="17" font-weight="600" fill="#2a0d1c">50</text>
+<rect x="34" y="54" width="330" height="118" rx="14" fill="none" stroke="#c3bceb" stroke-dasharray="6 5"/><rect x="34" y="194" width="330" height="64" rx="14" fill="none" stroke="#c3bceb" stroke-dasharray="6 5"/>
+<path d="M376 113L500 113M491.9 109.1L500 113L491.9 116.9" fill="none" stroke="#ffb054" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="520" y="83" width="170" height="60" rx="10" fill="#ffb054" stroke="#ffb054" stroke-width="1.5"/><text x="605.0" y="109.0" text-anchor="middle" font-size="12" font-weight="400" fill="#33200a">sum, north</text><text x="605.0" y="128.0" text-anchor="middle" font-size="18" font-weight="700" fill="#33200a">50</text>
+<path d="M376 226L500 226M491.9 222.1L500 226L491.9 229.9" fill="none" stroke="#ffb054" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="520" y="196" width="170" height="60" rx="10" fill="#ffb054" stroke="#ffb054" stroke-width="1.5"/><text x="605.0" y="222.0" text-anchor="middle" font-size="12" font-weight="400" fill="#33200a">sum, south</text><text x="605.0" y="241.0" text-anchor="middle" font-size="18" font-weight="700" fill="#33200a">50</text>
+</svg>

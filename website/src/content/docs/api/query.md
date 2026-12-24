@@ -55,6 +55,7 @@ Units: `milliseconds`, `seconds`, `minutes`, `hours`, `days`, `weeks`,
 | `tags` | Filter. Each tag maps to a string or an array of strings; a series matches when, for every listed tag, its value is one of the given values. |
 | `group_by` | Splits results into groups; see [Group by](#group-by). |
 | `aggregators` | A chain applied in order. See [Aggregators](../../reference/aggregators/). |
+| `across_series` | KairoX extension: run `aggregators` on each series, then combine the series; see [Across series](#across-series) |
 | `limit` | Maximum number of points returned per result |
 | `order` | `asc` (default) or `desc` |
 | `include_quality` | KairoX extension, raw queries only: values come back as `[timestamp, value, quality]` |
@@ -132,3 +133,50 @@ Each result's `group_by` names its group, as in KairosDB:
 Time, value and bin groups come in the order of their first point, inside
 each tag group. Aggregators run on each group separately. In `time`, months
 and years count as 30 and 365 days.
+
+## Across series
+
+By default the points of all series in a group are pooled, and the
+aggregators run on the pool, as in KairosDB. With `across_series`, a KairoX
+extension, a query takes two steps: `aggregators` run on **each series** on its
+own (horizontal, along time), then the series' values are combined **per time
+bucket** (vertical).
+
+```json
+{
+  "name": "tank.level",
+  "aggregators": [{ "name": "avg", "sampling": { "value": 1, "unit": "hours" } }],
+  "across_series": { "aggregators": ["min", "max", "avg", "sum"] }
+}
+```
+
+For three tanks that average 20, 30 and 50 in an hour:
+
+| | `min` | `max` | `avg` | `sum` |
+|---|---|---|---|---|
+| With `across_series` | 20 | 50 | 33.33 | 100 |
+| One query per aggregator, without it (nine readings of 10 to 60) | 10 | 60 | 33.33 | 300 |
+
+`across_series.aggregators` takes any of `avg`, `count`, `max`, `min` and
+`sum`. Each group gives one result per aggregator, in the order asked for, with
+an extra field:
+
+```json
+"across_series": {
+  "aggregator": "sum",
+  "series": 3,
+  "series_count": [[1767261600000, 3], [1767265200000, 2]]
+}
+```
+
+- `series` is how many series of the group have points in the time range.
+- `series_count` is how many had a value in each bucket. A series without one
+  is left out of that bucket, not counted as 0.
+
+A query is refused with `400` when `aggregators` has none with a `sampling`
+(`least_squares` alone does not count), or when `save_as` is not last. With
+`across_series`, `limit` counts combined values, and buckets are stamped with
+their start unless `align_end_time` is set.
+
+The [guide](../../guides/across-series/) explains it with diagrams and more
+examples.

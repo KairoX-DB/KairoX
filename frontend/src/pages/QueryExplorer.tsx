@@ -15,15 +15,18 @@ import { useMutation, useQuery } from '@tanstack/react-query'
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 import { Alert, Button, Form, Modal } from 'react-bootstrap'
 import { useSearchParams } from 'react-router'
-import { api, type PointValue } from '../api/client.ts'
+import { type AcrossName, api, type PointValue } from '../api/client.ts'
 import { Combobox, MultiCombobox } from '../components/Combobox.tsx'
 import { Help, HelpLabel } from '../components/Help.tsx'
 import TimeChart, { type Mark, type SeriesStyle } from '../components/TimeChart.tsx'
 import {
+  ACROSS,
+  acrossOf,
   AGGREGATORS,
   type AggRow,
   alignSeries,
   buildQuery,
+  canCombine,
   decodeState,
   encodeState,
   type ExplorerState,
@@ -36,6 +39,7 @@ import {
   type Range,
   rangeLabel,
   seriesLabel,
+  seriesTaking,
   type TagRow,
   type Unit,
   UNITS,
@@ -668,6 +672,12 @@ export default function QueryExplorer() {
     update({ aggregators: a })
   }
   const usesSlots = state.aggregators.some((a) => ['range', 'percentile', 'twa'].includes(AGGREGATORS[a.name]))
+  const across = acrossOf(state)
+  const toggleAcross = (name: AcrossName) =>
+    update({
+      across: ACROSS.map((a) => a.name).filter((n) => (n === name ? !across.includes(n) : across.includes(n))),
+    })
+  const taking = useMemo(() => seriesTaking(results), [results])
   const filters = state.tags.filter((t) => t.key && t.values.length).length
 
   return (
@@ -776,7 +786,7 @@ export default function QueryExplorer() {
               title="Aggregators"
               help="queryAggregators"
               count={state.aggregators.length}
-              hint="top to bottom"
+              hint={across.length ? 'on each series, top to bottom' : 'top to bottom'}
               onAdd={() => setDialog({ idx: -1, row: newAggregator() })}
               addLabel="Add aggregator"
             >
@@ -837,6 +847,32 @@ export default function QueryExplorer() {
                 </div>
               )}
             </Section>
+
+            {canCombine(state.aggregators) && (
+              <Section title="Across series" help="queryAcross" hint="then combine the series">
+                <div role="group" aria-label="Combine series by" className="kx-seg wrap align-self-start">
+                  <button type="button" aria-pressed={!across.length} className={across.length ? '' : 'on'} onClick={() => update({ across: [] })}>
+                    Off
+                  </button>
+                  {ACROSS.map((a) => (
+                    <button
+                      key={a.name}
+                      type="button"
+                      aria-pressed={across.includes(a.name)}
+                      className={across.includes(a.name) ? 'on' : ''}
+                      onClick={() => toggleAcross(a.name)}
+                    >
+                      {a.title}
+                    </button>
+                  ))}
+                </div>
+                <span className="kx-q-hint">
+                  {across.length
+                    ? 'Per time slot, one line for each choice. Pick several to compare.'
+                    : 'Readings of all series in a group are mixed before the aggregators run.'}
+                </span>
+              </Section>
+            )}
 
             <Section
               title="Tags"
@@ -907,7 +943,7 @@ export default function QueryExplorer() {
             </h2>
             <span className="kx-sub text-truncate" style={{ fontSize: 12.5 }}>
               {run.data
-                ? `${rangeLabel(run.data.state.range)} · ${aggChain(run.data.state.aggregators)} · ${run.data.ms} ms`
+                ? `${rangeLabel(run.data.state.range)} · ${aggChain(run.data.state.aggregators, acrossOf(run.data.state))} · ${run.data.ms} ms`
                 : 'Pick a metric and press Run query (Ctrl+Enter).'}
             </span>
           </div>
@@ -997,7 +1033,7 @@ export default function QueryExplorer() {
               <div className="kx-stat-val">{result.sample_size.toLocaleString()}</div>
             </div>
             <div className="kx-chip">
-              <div className="kx-q-hint">Average of {results.length} series</div>
+              <div className="kx-q-hint">Average of {results.length} {results.length === 1 ? 'line' : 'lines'}</div>
               <div className="kx-stat-val">{summary.n ? num(summary.avg) : '–'}</div>
             </div>
             <div className="kx-chip">
@@ -1008,6 +1044,14 @@ export default function QueryExplorer() {
               <div className="kx-q-hint">Values shown</div>
               <div className="kx-stat-val">{summary.n.toLocaleString()}</div>
             </div>
+            {taking && (
+              <div className="kx-chip" title="How many series had a value in each time slot">
+                <div className="kx-q-hint">{taking.missing ? 'Some series missing' : 'Series per slot'}</div>
+                <div className="kx-stat-val">
+                  {taking.min === taking.max ? taking.max : `${taking.min} to ${taking.max}`}
+                </div>
+              </div>
+            )}
           </div>
         )}
       </section>

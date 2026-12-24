@@ -93,6 +93,20 @@ the example:
 it. Name every tag you will want to filter by later, separated by commas:
 `site, meter`. The other tags are not kept.
 
+### One value for all series
+
+The 30 in the table mixes the readings of both meters. For the **total** of the
+plant, average each meter first and then add the meters up. Choose **Edit JSON**
+(`</>`) and add `across_series` next to `aggregators`:
+
+```json
+"aggregators": [{ "name": "avg", "sampling": { "value": 1, "unit": "hours" } }],
+"across_series": { "aggregators": ["sum"] }
+```
+
+That stores 60 for 10:00 and 100 for 11:00, with the tag `across_series` = `sum`.
+See [Per series and across series](../across-series/).
+
 ## How far back it goes
 
 The first run reads the last day (for a roll-up every day or longer: the last

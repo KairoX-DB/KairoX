@@ -1765,6 +1765,44 @@ export interface components {
              */
             created: number;
         };
+        /** @enum {string} */
+        AcrossAggregator: "avg" | "count" | "max" | "min" | "sum";
+        /**
+         * @description KairoX extension. The metric's `aggregators` run on each series on its own;
+         *     then the series of a group are combined per time bucket, by each aggregator
+         *     listed here. Needs an aggregator with a `sampling`.
+         * @example {
+         *       "aggregators": [
+         *         "min",
+         *         "max",
+         *         "avg",
+         *         "sum"
+         *       ]
+         *     }
+         */
+        AcrossSeries: {
+            /** @description One result comes back per aggregator (and group). */
+            aggregators: components["schemas"]["AcrossAggregator"][];
+        };
+        /** @description How a result of an `across_series` query was made. */
+        AcrossSeriesResult: {
+            aggregator: components["schemas"]["AcrossAggregator"];
+            /**
+             * Format: int64
+             * @description Series with points in the group.
+             */
+            series: number;
+            /**
+             * @description `[timestamp, n]`: how many series had a value in each time bucket.
+             * @example [
+             *       [
+             *         1767225600000,
+             *         3
+             *       ]
+             *     ]
+             */
+            series_count: number[][];
+        };
         AddBody: {
             /** @description The candidate's `address` from the search. */
             address: string;
@@ -2937,7 +2975,11 @@ export interface components {
             tags: Record<string, never>;
             group_by?: components["schemas"]["GroupBy"][] | null;
             aggregators?: components["schemas"]["Aggregator"][] | null;
-            /** Format: int64 */
+            across_series?: components["schemas"]["AcrossSeries"] | null;
+            /**
+             * Format: int64
+             * @description Most points to use per group; with `across_series`, most values per result.
+             */
             limit?: number | null;
             /** @description `asc` (default) or `desc`. */
             order?: string | null;
@@ -3559,6 +3601,7 @@ export interface components {
                 [key: string]: string[];
             };
             group_by: Record<string, never>[];
+            across_series?: components["schemas"]["AcrossSeriesResult"] | null;
             values: components["schemas"]["DataPoint"][];
         };
         /** @description A section button, e.g. "Test connection". */

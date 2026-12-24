@@ -86,6 +86,7 @@ Clusters, Docker Compose, Kubernetes (Helm) and systemd installs are in the
 
 - **KairosDB-compatible REST API**: datapoints, queries, tags, metric names, deletes
 - **Aggregators**: avg, min, max, sum, count, percentiles (exact), rate, diff, and more
+- **Per series and across series**: aggregate each series along time, then combine the series per time slot, such as the total of all meters per hour ([guide](https://kairox-db.github.io/KairoX/guides/across-series/))
 - **Rollups** for long-term downsampled history, and **data quality** per value (OPC UA style)
 - **Cluster**: gossip discovery, separate ingest and query nodes, leader-run jobs, snapshots
 - **Security**: local accounts, API keys, per-metric ACLs, login lockout, TLS
@@ -114,7 +115,7 @@ crates/
   kairox-storage            storage traits, in-memory backend, conformance suite
   kairox-storage-cassandra  Cassandra 5 backend 
   kairox-ingest             REST JSON parser
-  kairox-query              query engine: filters, group_by, aggregators
+  kairox-query              query engine: filters, group_by, aggregators, across-series
   kairox-auth               access modes, API keys, ACLs
   kairox-cluster            node roles, discovery, gossip, shards 
   kairox-connector-sdk      SDK for OPC UA / MQTT / ... connectors 

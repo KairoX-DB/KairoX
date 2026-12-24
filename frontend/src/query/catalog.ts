@@ -1,7 +1,8 @@
 // The aggregator popup's list: KairoX's aggregators, grouped and described in plain words.
 
+import type { AcrossName } from '../api/client.ts'
 import type { AggName, AggRow } from './build.ts'
-import { AGGREGATORS } from './build.ts'
+import { ACROSS, AGGREGATORS } from './build.ts'
 
 export interface CatalogItem {
   name: AggName
@@ -55,12 +56,15 @@ export function aggDetail(a: AggRow): string {
 }
 
 /** The whole chain in one line, for the result header. */
-export function aggChain(rows: AggRow[]): string {
+export function aggChain(rows: AggRow[], across: AcrossName[] = []): string {
   if (!rows.length) return 'raw points'
-  return rows
+  const chain = rows
     .map((a) => {
       const d = aggDetail(a)
       return `${BY_NAME[a.name].title.toLowerCase()}${d === 'no settings' ? '' : ` ${d}`}`
     })
     .join(' → ')
+  if (!across.length) return chain
+  const names = ACROSS.filter((a) => across.includes(a.name)).map((a) => a.title.toLowerCase())
+  return `${chain} per series → ${names.join(', ')} across series`
 }
