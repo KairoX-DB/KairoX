@@ -891,7 +891,7 @@ pre .p {
     border-top: 1px solid var(--line-soft);
   }
 }
-@media (max-width: 900px) {
+@media (max-width: 1150px) {
   .nav-row {
     flex-wrap: wrap;
     padding: 0.5rem 0.75rem;

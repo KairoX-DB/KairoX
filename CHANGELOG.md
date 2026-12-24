@@ -32,6 +32,7 @@ All notable changes to KairoX are recorded here. The format follows
 - A **?** next to page titles and the harder fields (compression, bound
   series, roll-ups, queries and more) explains them in plain words with an
   example and links to the docs.
+- Docs: a **Connectors** section, with a step-by-step guide to KairoX in Grafana.
 - Docs: guides for the Query Explorer and roll-ups, and a rewritten
   compression guide that shows deadband and swinging door on the same
   readings and how to choose between them.
