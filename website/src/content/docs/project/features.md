@@ -21,6 +21,7 @@ description: Every planned KairoX feature with its phase and current status.
 | 15 aggregators | 1 | <span class="kx-ok">Done</span> |
 | Exact KairosDB bucketing, calendar units, `time_zone` | 1 | <span class="kx-ok">Done</span> |
 | Golden tests against KairosDB 1.3.0 (43 cases) | 0 | <span class="kx-ok">Done</span> |
+| Per-series and across-series aggregation (horizontal and vertical): `across_series` with `avg`, `min`, `max`, `sum`, `count`, several at once, per group, with the number of series behind each value (KairoX extension) | 1.x | <span class="kx-ok">Done</span> ([guide](../../guides/across-series/)) |
 | Group by time, value, bin | 2 | <span class="kx-ok">Done</span> |
 | `filter`, `gaps`, `save_as`, `score`, `sma`, `trim` (all 21 of KairosDB 1.3) | 2 | <span class="kx-ok">Done</span> |
 | Rollups (API and UI) | 2 | <span class="kx-ok">Done</span> |
@@ -51,6 +52,7 @@ description: Every planned KairoX feature with its phase and current status.
 |---|---|---|
 | App shell (React, Vite, Tabler, light and dark) | 0 | <span class="kx-ok">Done</span> |
 | Query explorer | 1 | <span class="kx-ok">Done</span> |
+| Query explorer: combine series with **Across series** | 1.x | <span class="kx-ok">Done</span> |
 | Setup, login, API key and password pages | 1 | <span class="kx-ok">Done</span> |
 | Jobs page: export, import, backup, progress, downloads | 2 | <span class="kx-ok">Done</span> |
 | Rollups pages | 2 | <span class="kx-ok">Done</span> |

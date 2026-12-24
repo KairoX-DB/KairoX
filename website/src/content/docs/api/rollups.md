@@ -30,6 +30,10 @@ Each metric of a query needs at least one range aggregator (`avg`, `sum`,
 `min`, `max`, `count`, `first`, `last`, `dev`, `least_squares`,
 `percentile`). Don't add `save_as` yourself; the roll-up adds it.
 
+A metric may also have [`across_series`](../query/#across-series): each series is
+aggregated on its own, and the combined values are stored, one series per
+aggregator with the tag `across_series` (for example `sum`).
+
 New to roll-ups? Start with the [Roll-ups guide](../../guides/rollups/),
 which explains them with an example.
 

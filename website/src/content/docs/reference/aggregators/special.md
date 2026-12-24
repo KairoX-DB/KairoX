@@ -121,6 +121,7 @@ A query of `docs.example.temp.copy` afterwards returns the same seven values, wi
 
 - the `group_by` tag values of the result,
 - the `tags` you give,
-- `saved_from` set to the source metric, unless `"add_saved_from": false`.
+- `saved_from` set to the source metric, unless `"add_saved_from": false`,
+- with [`across_series`](../../../guides/across-series/), the tag `across_series` naming the aggregator, such as `sum`. The combined values are saved, and `save_as` must be last.
 
 **Edge cases:** KairosDB stores nothing when the saved series would have no tag; KairoX refuses such a query with `400` instead, so the loss is not silent. Put `save_as` after the aggregators whose result you want to keep.

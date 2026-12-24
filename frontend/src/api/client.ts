@@ -42,6 +42,8 @@ export interface MetricQuery {
   tags?: Record<string, string | string[]>
   group_by?: Grouper[]
   aggregators?: Aggregator[]
+  /** KairoX extension: run the aggregators per series, then combine the series per time slot. */
+  across_series?: Schemas['AcrossSeries']
   limit?: number
   order?: 'asc' | 'desc'
   /** KairoX extension, raw queries only: return each value's quality. */
@@ -71,6 +73,7 @@ export interface QueryResult {
   name: string
   tags: Record<string, string[]>
   group_by?: GroupBy[]
+  across_series?: Schemas['AcrossSeriesResult']
   values: DataPoint[]
 }
 
@@ -83,6 +86,9 @@ export interface QueryResponse {
    */
   partial?: string
 }
+
+/** How an across-series step combines the series of a time slot. */
+export type AcrossName = Schemas['AcrossAggregator']
 
 export type AccessMode = Schemas['AccessMode']
 export type Permission = Schemas['Permission']

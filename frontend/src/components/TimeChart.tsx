@@ -104,10 +104,9 @@ export default function TimeChart({ data, series, format, legend = true, marks, 
       values: (_u, vals) => vals.map((v) => (v == null ? '' : fmt(v))),
     })
     const many = data[0].length
-    const legendH = legend ? 30 : 0
     const opts: uPlot.Options = {
       width: Math.max(100, el.clientWidth),
-      height: Math.max(120, el.clientHeight - legendH),
+      height: Math.max(120, el.clientHeight),
       series: [
         {},
         ...series.map((s, i) => {
@@ -151,10 +150,16 @@ export default function TimeChart({ data, series, format, legend = true, marks, 
       hooks: marks?.length ? { draw: [(u: uPlot) => drawMarks(u, marks, p.axis)] } : undefined,
     }
     const plot = new uPlot(opts, data, el)
-    const ro = new ResizeObserver(() =>
-      plot.setSize({ width: Math.max(100, el.clientWidth), height: Math.max(120, el.clientHeight - legendH) }),
-    )
+    // The legend wraps to more rows with many series: the plot gets the height it leaves.
+    const legendEl = el.querySelector<HTMLElement>('.u-legend')
+    const fit = () => {
+      const legendH = legend && legendEl ? legendEl.offsetHeight + 4 : 0
+      plot.setSize({ width: Math.max(100, el.clientWidth), height: Math.max(120, el.clientHeight - legendH) })
+    }
+    fit()
+    const ro = new ResizeObserver(fit)
     ro.observe(el)
+    if (legendEl) ro.observe(legendEl)
     return () => {
       ro.disconnect()
       plot.destroy()

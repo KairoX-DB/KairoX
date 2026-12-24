@@ -343,6 +343,29 @@ const topics = {
     ),
     doc: 'guides/query-explorer/#aggregators',
   },
+  queryAcross: {
+    title: 'Across series',
+    body: (
+      <>
+        <p>
+          First the aggregators run on <strong>each series</strong> on its own (along time, horizontal). Then this step
+          combines the results of <strong>all series</strong> in each time slot (vertical). With a tag group, it does so
+          inside each group.
+        </p>
+        <p>
+          <strong>Off</strong> mixes the readings of all series first, as KairosDB does. Sum and count then grow with
+          the number of readings, and minimum and maximum are single readings.
+        </p>
+      </>
+    ),
+    example: (
+      <p>
+        Three tanks average 20, 30 and 50 in one hour. Across series: minimum <strong>20</strong>, maximum{' '}
+        <strong>50</strong>, average <strong>33.33</strong>, sum <strong>100</strong>.
+      </p>
+    ),
+    doc: 'guides/across-series/#the-two-steps',
+  },
   queryTwaBetween: {
     title: 'Between two readings',
     body: (

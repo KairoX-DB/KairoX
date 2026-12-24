@@ -2,6 +2,7 @@
 // into chart series. Pure functions, unit tested in build.test.ts.
 
 import type {
+  AcrossName,
   Aggregator,
   DataPoint,
   Grouper,
@@ -72,12 +73,26 @@ export interface TagRow {
   values: string[]
 }
 
+/** The ways to combine series, in the order the form and the results list them. */
+export const ACROSS: { name: AcrossName; title: string }[] = [
+  { name: 'avg', title: 'Average' },
+  { name: 'min', title: 'Minimum' },
+  { name: 'max', title: 'Maximum' },
+  { name: 'sum', title: 'Sum' },
+  { name: 'count', title: 'Count' },
+]
+
 export interface ExplorerState {
   metric: string
   range: Range
   tags: TagRow[]
   groups: GroupRow[]
   aggregators: AggRow[]
+  /**
+   * The across-series step. 'auto' follows the aggregators (see acrossOf) until the user chooses;
+   * an empty list pools the readings of all series, as KairosDB does.
+   */
+  across: AcrossName[] | 'auto'
   timeZone: string
 }
 
@@ -87,7 +102,30 @@ export const DEFAULT_STATE: ExplorerState = {
   tags: [],
   groups: [],
   aggregators: [],
+  across: 'auto',
   timeZone: '',
+}
+
+/** The aggregator that gives each series its last time slots, or none: across-series needs one. */
+function slotAggregator(rows: AggRow[]): AggName | undefined {
+  const last = rows.findLast((a) => a.name !== 'gaps' && ['range', 'percentile', 'twa'].includes(AGGREGATORS[a.name]))
+  // The two points of a trend line keep the times of each series' own readings.
+  return last?.name === 'least_squares' ? undefined : last?.name
+}
+
+export const canCombine = (rows: AggRow[]): boolean => slotAggregator(rows) !== undefined
+
+/** The across-series step in use: the user's choice, or the one that fits the aggregators. */
+export function acrossOf(s: Pick<ExplorerState, 'aggregators' | 'across'>): AcrossName[] {
+  const slot = slotAggregator(s.aggregators)
+  if (!slot) return []
+  if (s.across !== 'auto') return s.across
+  // The lowest of the lows, the total of the totals.
+  if (slot === 'min' || slot === 'max' || slot === 'sum') return [slot]
+  if (slot === 'count') return ['sum']
+  // First and last may be text, such as a state, which cannot be combined.
+  if (slot === 'first' || slot === 'last') return []
+  return ['avg']
 }
 
 export function newGroup(type: GroupType = 'tag'): GroupRow {
@@ -157,8 +195,10 @@ export function buildQuery(s: ExplorerState): QueryRequest {
   const groups = groupers(s.groups)
   if (groups.length) metric.group_by = groups
   if (s.aggregators.length) metric.aggregators = s.aggregators.map((r) => aggregator(r, s.timeZone))
+  const across = acrossOf(s)
+  if (across.length) metric.across_series = { aggregators: across }
   // Raw values come with their quality; aggregates already leave out bad values.
-  else metric.include_quality = true
+  if (!s.aggregators.length) metric.include_quality = true
   const q: QueryRequest = { metrics: [metric] }
   if (s.range.mode === 'relative') {
     q.start_relative = { value: s.range.value, unit: s.range.unit }
@@ -169,6 +209,22 @@ export function buildQuery(s: ExplorerState): QueryRequest {
   return q
 }
 
+/** How many series took part in the slots of an across-series answer, and whether one was missing in any slot. */
+export function seriesTaking(results: QueryResult[]): { min: number; max: number; missing: boolean } | null {
+  // Every aggregator of a group reports the same counts.
+  const first = results[0]?.across_series?.aggregator
+  const groups = results.flatMap((r) => (r.across_series?.aggregator === first && r.across_series ? [r.across_series] : []))
+  let [min, max, missing] = [Infinity, 0, false]
+  for (const g of groups) {
+    for (const [, n] of g.series_count) {
+      min = Math.min(min, n)
+      max = Math.max(max, n)
+      missing ||= n < g.series
+    }
+  }
+  return max ? { min, max, missing } : null
+}
+
 /** Label of one result: its group_by tag values (and time or value group), else its single-valued tags. */
 export function seriesLabel(r: QueryResult): string {
   const grouped = r.group_by?.find((g) => g.name === 'tag')?.tags ?? []
@@ -177,7 +233,9 @@ export function seriesLabel(r: QueryResult): string {
   for (const g of r.group_by ?? []) {
     if ((g.name === 'time' || g.name === 'value') && g.group) parts.push(`${g.name} group ${g.group.group_number}`)
   }
-  return parts.length ? `${r.name} {${parts.join(', ')}}` : r.name
+  const across = ACROSS.find((a) => a.name === r.across_series?.aggregator)
+  const name = across ? `${r.name} ${across.title.toLowerCase()}` : r.name
+  return parts.length ? `${name} {${parts.join(', ')}}` : name
 }
 
 /** A short label for a range, such as "Last 24 hours". */
@@ -250,6 +308,8 @@ export function decodeState(text: string | null): ExplorerState {
       tags,
       groups,
       aggregators: (v.aggregators ?? []).filter((a) => a.name in AGGREGATORS),
+      // Links from before across-series keep pooling the readings, so they show the same chart.
+      across: v.across ?? [],
     }
   } catch {
     return DEFAULT_STATE

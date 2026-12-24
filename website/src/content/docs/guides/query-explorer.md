@@ -27,7 +27,8 @@ is one metric with two series.
 ## Group by
 
 Splits the result into several lines. With no group, all series are combined
-into **one line**, which jumps between the meters.
+into **one line**. Raw, that line jumps between the meters; with an aggregator
+you choose how the meters are [combined](#across-series).
 
 | Group by | You get | Example |
 |---|---|---|
@@ -59,7 +60,8 @@ see the raw readings: fine for an hour, slow for a year.
 | A smoother line | Moving average |
 | Where data is missing | Mark gaps |
 
-Every aggregator has a worked example in the
+To choose how several series are combined, see
+[Across series](#across-series). Every aggregator has a worked example in the
 [reference](../../reference/aggregators/).
 
 ### Order matters
@@ -75,6 +77,28 @@ The average turns 40, 50 and 60 into 50, and the scale turns 50 kW into
 0.05 MW. Some pairs give a different answer the other way round: *Maximum*
 then *Difference* is how much the peak changed from hour to hour;
 *Difference* then *Maximum* is the largest single jump within an hour.
+
+## Across series
+
+Aggregators work along time, on each series. When a line covers several
+series, **Across series** says how they become one. The section appears once
+there is an aggregator with a time slot.
+
+**Average, every 1 hour**, no group, and three choices across series:
+
+| Time | M1 | M2 | Minimum | Maximum | Sum |
+|---|---|---|---|---|---|
+| 10:00 | 50 | 10 | 10 | 50 | **60** |
+| 11:00 | 80 | 20 | 20 | 80 | **100** |
+
+*Sum* is the total power of the plant, in kW. **Off** mixes all readings
+first: a sum would then add up six readings and say 180.
+
+The box **Series per slot** under the chart says how many meters took part. If
+one sent nothing in a time slot, it reads **Some series missing**.
+
+More examples and diagrams:
+[Per series and across series](../across-series/).
 
 ## Tags
 

@@ -77,6 +77,52 @@ async fn group_by_tag_and_errors() {
     assert_eq!(s, 400);
 }
 
+/// The example worked through in the docs (guides/across-series): change both together.
+#[tokio::test]
+async fn across_series_aggregation() {
+    let app = app();
+    let ten = 36_000_000; // 10:00
+    let minutes = |v: [i64; 3]| json!([[ten, v[0]], [ten + 1_200_000, v[1]], [ten + 2_400_000, v[2]]]);
+    let data = json!([
+        {"name": "tank.level", "tags": {"tank": "A", "area": "north"}, "datapoints": minutes([10, 20, 30])},
+        {"name": "tank.level", "tags": {"tank": "B", "area": "north"}, "datapoints": minutes([25, 30, 35])},
+        {"name": "tank.level", "tags": {"tank": "C", "area": "south"}, "datapoints": minutes([40, 50, 60])}
+    ]);
+    assert_eq!(post_json(&app, "/api/v1/datapoints", data).await.0, 204);
+    let ask = async |metric: Value| {
+        let q = json!({"start_absolute": ten, "end_absolute": ten + 3_599_999, "metrics": [metric]});
+        let (s, r) = post_json(&app, "/api/v1/datapoints/query", q).await;
+        (s, r)
+    };
+    let hourly = |name: &str| json!([{"name": name, "sampling": {"value": 1, "unit": "hours"}}]);
+
+    // Pooled, as KairosDB: over the nine readings.
+    for (name, want) in [("min", 10.0), ("max", 60.0), ("sum", 300.0)] {
+        let (_, r) = ask(json!({"name": "tank.level", "aggregators": hourly(name)})).await;
+        assert_eq!(r["queries"][0]["results"][0]["values"], json!([[ten, want]]), "{name}");
+    }
+
+    let across = json!({"aggregators": ["min", "max", "avg", "sum"]});
+    let (s, r) =
+        ask(json!({"name": "tank.level", "aggregators": hourly("avg"), "across_series": across.clone()})).await;
+    assert_eq!(s, 200, "{r}");
+    let results = r["queries"][0]["results"].as_array().unwrap();
+    let got: Vec<&Value> = results.iter().map(|x| &x["values"][0][1]).collect();
+    assert_eq!(got, [&json!(20.0), &json!(50.0), &json!(100.0 / 3.0), &json!(100.0)]);
+    assert_eq!(results[3]["across_series"], json!({"aggregator": "sum", "series": 3, "series_count": [[ten, 3]]}));
+
+    let (_, r) =
+        ask(json!({"name": "tank.level", "aggregators": hourly("avg"), "across_series": {"aggregators": ["sum"]},
+        "group_by": [{"name": "tag", "tags": ["area"]}]}))
+        .await;
+    let got: Vec<&Value> = r["queries"][0]["results"].as_array().unwrap().iter().map(|x| &x["values"][0][1]).collect();
+    assert_eq!(got, [&json!(50.0), &json!(50.0)], "A + B in the north, C in the south");
+
+    let (s, r) = ask(json!({"name": "tank.level", "across_series": across})).await;
+    assert_eq!(s, 400);
+    assert!(r["errors"][0].as_str().unwrap().contains("across_series needs an aggregator"), "{r}");
+}
+
 #[tokio::test]
 async fn data_survives_restart() {
     let dir = tempfile::tempdir().unwrap();

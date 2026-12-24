@@ -38,7 +38,8 @@ use utoipa::{OpenApi, ToSchema};
         get_alert_rules, put_alert_rules, reset_alert_rules
     ),
     components(schemas(
-        Metric, DataPoint, Quality, QueryRequest, MetricQuery, RelativeTime, TimeUnit, GroupBy, Aggregator,
+        Metric, DataPoint, Quality, QueryRequest, MetricQuery, RelativeTime, TimeUnit, GroupBy, Aggregator, AcrossSeries,
+        AcrossAggregator, AcrossSeriesResult,
         QueryResponse, MetricResult, SeriesResult, Errors, Results, Version, AuthStatus, AccessMode, Principal,
         ScoreThreshold, Permission, KeyRule, ApiKey, NewKey, KeyUpdate, UpdatedKey, CreatedKey, KeyList, Lockout, LockoutList, Setup, Login, PasswordChange, NewJob, ExportFormat,
         ExportCompression, ImportFormat, RestoreMode, JobStatus, JobProgress, JobFile, Job, JobList, StorageTest, RestoreRequest, RestoreReport,
@@ -235,6 +236,37 @@ pub struct ScoreThreshold {
     pub boundary: Option<String>,
 }
 
+/// KairoX extension. The metric's `aggregators` run on each series on its own;
+/// then the series of a group are combined per time bucket, by each aggregator
+/// listed here. Needs an aggregator with a `sampling`.
+#[derive(Serialize, Deserialize, ToSchema)]
+#[schema(example = json!({"aggregators": ["min", "max", "avg", "sum"]}))]
+pub struct AcrossSeries {
+    /// One result comes back per aggregator (and group).
+    pub aggregators: Vec<AcrossAggregator>,
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum AcrossAggregator {
+    Avg,
+    Count,
+    Max,
+    Min,
+    Sum,
+}
+
+/// How a result of an `across_series` query was made.
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct AcrossSeriesResult {
+    pub aggregator: AcrossAggregator,
+    /// Series with points in the group.
+    pub series: u64,
+    /// `[timestamp, n]`: how many series had a value in each time bucket.
+    #[schema(value_type = Vec<Vec<i64>>, example = json!([[1767225600000i64, 3]]))]
+    pub series_count: Vec<(i64, i64)>,
+}
+
 #[derive(Serialize, Deserialize, ToSchema)]
 pub struct MetricQuery {
     pub name: String,
@@ -243,6 +275,9 @@ pub struct MetricQuery {
     pub tags: Option<J>,
     pub group_by: Option<Vec<GroupBy>>,
     pub aggregators: Option<Vec<Aggregator>>,
+    /// KairoX extension: aggregate per series first, then across series.
+    pub across_series: Option<AcrossSeries>,
+    /// Most points to use per group; with `across_series`, most values per result.
     pub limit: Option<u64>,
     /// `asc` (default) or `desc`.
     pub order: Option<String>,
@@ -278,6 +313,8 @@ pub struct SeriesResult {
     pub tags: std::collections::BTreeMap<String, Vec<String>>,
     #[schema(value_type = Vec<Object>)]
     pub group_by: Option<Vec<J>>,
+    /// Only in answers to `across_series` queries.
+    pub across_series: Option<AcrossSeriesResult>,
     pub values: Vec<DataPoint>,
 }
 

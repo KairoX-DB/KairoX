@@ -8,7 +8,12 @@
 //! `[timestamp, value, quality]`; `"include_server_time": true` as
 //! `[timestamp, value, quality, server_timestamp]` (`null` when the value
 //! has none). The timestamp is always the source timestamp.
+//!
+//! Across-series aggregation (KairoX extension): `across_series` runs the
+//! aggregator chain on each series on its own, then combines the series per
+//! time bucket ([`across`]).
 
+pub mod across;
 pub mod agg;
 pub mod annotations;
 pub mod assets;
@@ -19,6 +24,7 @@ pub mod historian;
 pub mod rollup;
 pub mod time;
 
+use across::{Across, Combined};
 use agg::{Aggregator, AggregatorSpec, is_gap};
 use futures::{StreamExt, TryStreamExt};
 use group::Grouper;
@@ -73,6 +79,9 @@ pub struct MetricQuery {
     pub group_by: Vec<GroupBy>,
     #[serde(default)]
     pub aggregators: Vec<AggregatorSpec>,
+    /// KairoX extension: run the aggregators per series, then combine the
+    /// series per time bucket (see [`across`]).
+    pub across_series: Option<across::AcrossSpec>,
     pub limit: Option<usize>,
     pub order: Option<String>,
     /// KairoX extension: `[timestamp, value, quality]` triples (raw queries only).
@@ -117,7 +126,16 @@ const MAX_GAP_MARKERS: i64 = 1_000_000;
 struct Plan<'a> {
     start: i64,
     end: i64,
-    metrics: Vec<(&'a MetricQuery, TagFilter, Vec<Aggregator>, Vec<Grouper>)>,
+    metrics: Vec<MetricPlan<'a>>,
+}
+
+struct MetricPlan<'a> {
+    query: &'a MetricQuery,
+    filter: TagFilter,
+    aggs: Vec<Aggregator>,
+    groupers: Vec<Grouper>,
+    /// `across_series`; empty: pool the points of a group, as KairosDB does.
+    across: Vec<Across>,
 }
 
 fn filter_of(m: &MetricQuery) -> TagFilter {
@@ -169,6 +187,7 @@ fn plan(req: &QueryRequest, now: i64, check_aggregators: bool) -> Result<Plan<'_
         }
         let mut aggs = Vec::new();
         let mut groupers = Vec::new();
+        let mut across = Vec::new();
         if check_aggregators {
             for (j, a) in m.aggregators.iter().enumerate() {
                 match Aggregator::parse(a, &tz) {
@@ -176,7 +195,10 @@ fn plan(req: &QueryRequest, now: i64, check_aggregators: bool) -> Result<Plan<'_
                         "query.metric[{i}].aggregators[{j}] gaps would add more than {MAX_GAP_MARKERS} null points; use a larger sampling"
                     )),
                     Ok(Aggregator::SaveAs(s))
-                        if !s.add_saved_from && s.tags.is_empty() && !m.group_by.iter().any(|g| g.name == "tag") =>
+                        if !s.add_saved_from
+                            && s.tags.is_empty()
+                            && m.across_series.is_none()
+                            && !m.group_by.iter().any(|g| g.name == "tag") =>
                     {
                         errors.push(format!(
                             "query.metric[{i}].aggregators[{j}] save_as needs at least one tag: keep add_saved_from, set tags or group by tag"
@@ -184,6 +206,13 @@ fn plan(req: &QueryRequest, now: i64, check_aggregators: bool) -> Result<Plan<'_
                     }
                     Ok(a) => aggs.push(a),
                     Err(e) => errors.push(format!("query.metric[{i}].aggregators[{j}] {e}")),
+                }
+            }
+            // With a refused aggregator the chain is incomplete: report that one only.
+            if let Some(spec) = m.across_series.as_ref().filter(|_| aggs.len() == m.aggregators.len()) {
+                match across::prepare(spec, &mut aggs) {
+                    Ok(a) => across = a,
+                    Err(e) => errors.push(format!("query.metric[{i}].across_series {e}")),
                 }
             }
             for (j, g) in m.group_by.iter().enumerate() {
@@ -205,7 +234,7 @@ fn plan(req: &QueryRequest, now: i64, check_aggregators: bool) -> Result<Plan<'_
                 errors.push(format!("query.metric[{i}].order must be 'asc' or 'desc', not '{o}'"));
             }
         }
-        metrics.push((m, filter_of(m), aggs, groupers));
+        metrics.push(MetricPlan { query: m, filter: filter_of(m), aggs, groupers, across });
     }
     if !errors.is_empty() {
         return Err(QueryError::Invalid(errors));
@@ -265,11 +294,7 @@ pub async fn execute_with<S: Storage + ?Sized>(
     // KairosDB does, at most METRICS_AT_ONCE at a time, answers in order.
     // (Futures collected first: a stream with a borrowing closure in it is
     // not provably Send, which spawned callers such as roll-ups need.)
-    let reads: Vec<_> = p
-        .metrics
-        .iter()
-        .map(|(m, filter, aggs, groupers)| run_metric(store, m, filter, aggs, groupers, p.start, p.end, &read))
-        .collect();
+    let reads: Vec<_> = p.metrics.iter().map(|m| run_metric(store, m, p.start, p.end, &read)).collect();
     let queries: Vec<J> = futures::stream::iter(reads).buffered(METRICS_AT_ONCE).try_collect().await?;
     Ok(object([("queries", J::Array(queries))]))
 }
@@ -287,7 +312,7 @@ fn range_key(req: &QueryRequest) -> String {
 pub async fn query_tags<S: Storage + ?Sized>(store: &S, req: QueryRequest, now: i64) -> Result<J, QueryError> {
     let p = plan(&req, now, false)?;
     let mut queries = Vec::new();
-    for (m, filter, _, _) in &p.metrics {
+    for MetricPlan { query: m, filter, .. } in &p.metrics {
         let mut tags: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
         for t in store.series(&m.name, filter, p.start, p.end).await? {
             for (k, v) in t {
@@ -314,7 +339,7 @@ pub async fn delete_with<S: Storage + ?Sized>(
     env: QueryEnv<'_>,
 ) -> Result<(), QueryError> {
     let p = plan(&req, now, false)?;
-    for (m, filter, _, _) in &p.metrics {
+    for MetricPlan { query: m, filter, .. } in &p.metrics {
         store.delete_range(&m.name, p.start, p.end, filter).await?;
         if let Some(c) = env.cache {
             c.invalidate(&m.name);
@@ -332,17 +357,14 @@ struct Group {
     series: usize,
 }
 
-#[allow(clippy::too_many_arguments)]
 async fn run_metric<S: Storage + ?Sized>(
     store: &S,
-    m: &MetricQuery,
-    filter: &TagFilter,
-    aggs: &[Aggregator],
-    groupers: &[Grouper],
+    plan: &MetricPlan<'_>,
     start: i64,
     end: i64,
     read: &Read<'_>,
 ) -> Result<J, QueryError> {
+    let MetricPlan { query: m, filter, aggs, groupers, across } = plan;
     let group_tags: Vec<String> =
         m.group_by.iter().filter(|g| g.name == "tag").flat_map(|g| g.tags.iter().cloned()).collect();
 
@@ -403,7 +425,8 @@ async fn run_metric<S: Storage + ?Sized>(
     for (_, mut g) in groups {
         g.points.sort_unstable_by_key(|p| (p.0, p.1));
         let mut points = std::mem::take(&mut g.points);
-        if let Some(limit) = m.limit {
+        // With across_series the limit counts combined values, not points read.
+        if let Some(limit) = m.limit.filter(|_| across.is_empty()) {
             if desc {
                 let n = points.len();
                 points.drain(..n.saturating_sub(limit));
@@ -418,12 +441,36 @@ async fn run_metric<S: Storage + ?Sized>(
         // keeps the tag group's tags.
         let tags: Map<String, J> = g.tags.iter().map(|(k, v)| (k.clone(), json!(v))).collect();
         for (sub_key, points) in group::split(groupers, points) {
-            let values = render(m, aggs, &g.key, points, start, end, desc, &mut saves);
             let mut group_by: Vec<J> = groupers.iter().zip(&sub_key).map(|(gr, k)| gr.describe(*k)).collect();
             if !group_tags.is_empty() {
                 group_by.push(json!({"name": "tag", "tags": group_tags, "group": g.key}));
             }
             group_by.push(json!({"name": "type", "type": "number"}));
+            if !across.is_empty() {
+                let mut c = Combined::new(aggs, points, start, end);
+                if let Some(limit) = m.limit {
+                    c.limit(limit, desc);
+                }
+                let mut counts = c.series_count();
+                if desc {
+                    counts.reverse();
+                }
+                for a in across {
+                    let values = c.values(*a);
+                    for agg in aggs {
+                        save(m, agg, &g.key, Some(*a), &values, &mut saves);
+                    }
+                    results.push(object([
+                        ("name", J::String(m.name.clone())),
+                        ("group_by", J::Array(group_by.clone())),
+                        ("tags", J::Object(tags.clone())),
+                        ("across_series", json!({"aggregator": a.name(), "series": c.series, "series_count": counts})),
+                        ("values", J::Array(rendered(values, desc))),
+                    ]));
+                }
+                continue;
+            }
+            let values = render(m, aggs, &g.key, points, start, end, desc, &mut saves);
             // Built by moving, not with json!: json! copies every value array it is given.
             results.push(object([
                 ("name", J::String(m.name.clone())),
@@ -479,23 +526,42 @@ fn render(
         points.into_iter().filter(|p| p.3 != Quality::Bad).map(|p| (p.0, p.2)).collect();
     for a in aggs {
         values = a.apply(&values, start, end);
-        if let Aggregator::SaveAs(s) = a {
-            let mut tags: Tags = group_key.clone();
-            tags.extend(s.tags.iter().map(|(k, v)| (k.clone(), v.clone())));
-            if s.add_saved_from {
-                tags.insert("saved_from".into(), m.name.clone());
-            }
-            let points: Vec<Point> =
-                values.iter().filter(|p| !is_gap(&p.1)).map(|(t, v)| Point::new(*t, v.clone())).collect();
-            if !points.is_empty() {
-                saves.push(WriteBatch { name: s.metric.clone(), tags, points });
-            }
-        }
+        save(m, a, group_key, None, &values, saves);
     }
+    rendered(values, desc)
+}
+
+/// `[timestamp, value]` pairs in the order asked for.
+fn rendered(mut values: Vec<(i64, Value)>, desc: bool) -> Vec<J> {
     if desc {
         values.reverse();
     }
     values.into_iter().map(|(t, v)| json!([t, v])).collect()
+}
+
+/// Collect the write of a `save_as` aggregator; the others write nothing.
+/// Combined results are told apart by a tag naming their aggregator.
+fn save(
+    m: &MetricQuery,
+    agg: &Aggregator,
+    group_key: &BTreeMap<String, String>,
+    across: Option<Across>,
+    values: &[(i64, Value)],
+    saves: &mut Vec<WriteBatch>,
+) {
+    let Aggregator::SaveAs(s) = agg else { return };
+    let mut tags: Tags = group_key.clone();
+    tags.extend(s.tags.iter().map(|(k, v)| (k.clone(), v.clone())));
+    if s.add_saved_from {
+        tags.insert("saved_from".into(), m.name.clone());
+    }
+    if let Some(a) = across {
+        tags.insert(across::TAG.into(), a.name().into());
+    }
+    let points: Vec<Point> = values.iter().filter(|p| !is_gap(&p.1)).map(|(t, v)| Point::new(*t, v.clone())).collect();
+    if !points.is_empty() {
+        saves.push(WriteBatch { name: s.metric.clone(), tags, points });
+    }
 }
 
 #[cfg(test)]

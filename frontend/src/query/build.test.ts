@@ -1,6 +1,7 @@
 import type { QueryResult } from '../api/client.ts'
 import { describe, expect, it } from 'vitest'
 import {
+  acrossOf,
   alignSeries,
   buildQuery,
   DEFAULT_STATE,
@@ -10,6 +11,7 @@ import {
   newGroup,
   qualityFlags,
   seriesLabel,
+  seriesTaking,
 } from './build.ts'
 
 describe('buildQuery', () => {
@@ -46,6 +48,7 @@ describe('buildQuery', () => {
         { ...newGroup('tag'), tag: ' ' },
       ],
       timeZone: 'Asia/Kolkata',
+      across: ['min', 'sum'],
       aggregators: [
         { ...newAggregator('percentile'), value: 5, align: 'start' },
         { ...newAggregator('rate'), unit: 'seconds' },
@@ -71,7 +74,21 @@ describe('buildQuery', () => {
         { name: 'rate', unit: 'seconds' },
         { name: 'scale', factor: 2 },
       ],
+      across_series: { aggregators: ['min', 'sum'] },
     })
+  })
+
+  it('suggests an across-series step until one is chosen', () => {
+    const of = (names: Parameters<typeof newAggregator>[0][], across: 'auto' | 'max'[] = 'auto') =>
+      acrossOf({ aggregators: names.map((n) => newAggregator(n)), across })
+    expect(of(['avg'])).toEqual(['avg'])
+    expect(of(['avg', 'max', 'scale', 'gaps'])).toEqual(['max'])
+    expect(of(['count'])).toEqual(['sum'])
+    expect(of(['last'])).toEqual([]) // may be text
+    expect(of(['avg'], ['max'])).toEqual(['max'])
+    expect(of(['avg'], [])).toEqual([])
+    // Without shared time slots the server refuses the step, so it is never sent.
+    for (const names of [[], ['rate'], ['gaps'], ['least_squares']] as const) expect(of([...names], ['max'])).toEqual([])
   })
 
   it('gives twa its slot, and steps when chosen', () => {
@@ -94,6 +111,25 @@ describe('results', () => {
     const r = { name: 'cpu', tags: { host: ['a'], dc: ['x', 'y'] }, group_by: [{ name: 'tag', tags: ['host'] }], values: [] }
     expect(seriesLabel(r)).toBe('cpu {host=a}')
     expect(seriesLabel({ name: 'cpu', tags: { dc: ['x', 'y'] }, values: [] })).toBe('cpu')
+  })
+
+  it('labels combined series and counts who took part', () => {
+    const r = (aggregator: 'min' | 'max', area: string, series: number, series_count: [number, number][]): QueryResult => ({
+      name: 'tank.level',
+      tags: { area: [area], tank: ['a', 'b'] },
+      group_by: [{ name: 'tag', tags: ['area'] }],
+      across_series: { aggregator, series, series_count },
+      values: [],
+    })
+    const results = [
+      r('min', 'north', 3, [[0, 3], [1, 2]]),
+      r('max', 'north', 3, [[0, 3], [1, 2]]),
+      r('min', 'south', 1, [[0, 1]]),
+    ]
+    expect(seriesLabel(results[1])).toBe('tank.level maximum {area=north}')
+    expect(seriesTaking(results)).toEqual({ min: 1, max: 3, missing: true })
+    expect(seriesTaking([results[2]])).toEqual({ min: 1, max: 1, missing: false })
+    expect(seriesTaking([{ name: 'cpu', tags: {}, values: [] }])).toBeNull()
   })
 
   it('aligns series on a shared x axis in seconds', () => {
@@ -128,5 +164,6 @@ describe('results', () => {
     const s = decodeState(old)
     expect(s.tags).toEqual([{ key: 'site', values: ['a'] }])
     expect(s.groups).toEqual([{ ...newGroup('tag'), tag: 'site' }])
+    expect(s.across).toEqual([]) // the same chart as when the link was made
   })
 })

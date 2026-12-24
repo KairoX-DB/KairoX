@@ -30,6 +30,14 @@ These match KairosDB 1.3.0 and are checked by the golden tests:
 Every result on this page was produced by a KairoX server from the sample data below, and the same query was sent to KairosDB 1.3.0 for comparison. KairoX prints whole doubles as `11.0` where KairosDB prints `11`; JSON readers see the same number.
 :::
 
+### Several series
+
+The examples below read one series. When a query matches several, the readings
+of all of them share the buckets: `min` is the lowest reading of any series and
+`sum` adds up every reading. Use [group by](../../../api/query/#group-by) to keep series
+apart, or [`across_series`](../../../guides/across-series/) to reduce each series first and
+then combine them.
+
 ## Sample data
 
 `docs.example.temp` (tag `site=plant1`):
