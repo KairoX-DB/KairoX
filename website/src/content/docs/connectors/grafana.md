@@ -149,7 +149,7 @@ The aggregators are the same as in KairoX; the
 
 :::note[Coming in the next releases]
 This needs connector 1.2.0 or later **and** a KairoX release later than 1.0.4.
-With older versions the field **Across series** is missing or has no effect.
+With older versions the field **Across series** is missing or does not work.
 :::
 
 Suppose three tanks write to `tank.level` and you want their **total** each
