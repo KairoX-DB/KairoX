@@ -16,6 +16,9 @@ on:
       - .github/workflows/release.yml
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 concurrency:
   group: bundle-${{ github.ref }}
   cancel-in-progress: true

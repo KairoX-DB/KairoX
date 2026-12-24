@@ -10,6 +10,9 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 # A new push to a pull request replaces its older run. On main every commit
 # keeps its own run: each one tests only what that push changed, so a later
 # docs merge must not cancel the tests of an earlier code merge.
@@ -30,8 +33,6 @@ jobs:
       frontend: ${{ steps.areas.outputs.frontend }}
       docker: ${{ steps.areas.outputs.docker }}
     steps:
-      # A pull request is checked out as a merge commit, whose first parent is
-      # the target branch.
       - uses: actions/checkout@v7
         with:
           fetch-depth: 2
@@ -40,19 +41,13 @@ jobs:
           EVENT: ${{ github.event_name }}
           BEFORE: ${{ github.event.before }}
         run: |
-          base=""
-          case "$EVENT" in
-            pull_request) base=$(git rev-parse HEAD^1) ;;
-            push) if git fetch --quiet --depth=1 origin "$BEFORE"; then base="$BEFORE"; fi ;;
-          esac
-          if [ -n "$base" ]; then
-            git -c core.quotePath=false diff --name-only --no-renames "$base" HEAD > "$RUNNER_TEMP/changed"
-            cat "$RUNNER_TEMP/changed"
-            scripts/ci/changed-areas.sh < "$RUNNER_TEMP/changed" | tee -a "$GITHUB_OUTPUT"
+          if files=$(scripts/ci/changed-files.sh); then
+            echo "$files"
+            areas=$(scripts/ci/changed-areas.sh <<< "$files")
           else
-            echo "Nothing to compare with: running every job"
-            printf '%s=true\n' rust frontend docker | tee -a "$GITHUB_OUTPUT"
+            areas=$(printf '%s=true\n' rust frontend docker)
           fi
+          echo "$areas" | tee -a "$GITHUB_OUTPUT"
 
   rust:
     name: Rust (fmt, clippy, test)
