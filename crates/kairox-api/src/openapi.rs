@@ -1499,14 +1499,15 @@ fn meta_service_keys() {}
 
 /// Keys under a service key, sorted.
 #[utoipa::path(get, path = "/api/v1/metadata/{service}/{serviceKey}", tag = "metadata",
-    params(("service" = String, Path), ("serviceKey" = String, Path)),
+    params(("service" = String, Path), ("serviceKey" = String, Path),
+        ("startsWith" = Option<String>, Query, description = "Only keys starting with this")),
     responses((status = 200, body = Results)), security((), ("bearer" = []), ("basic" = [])))]
 fn meta_keys() {}
 
 /// A metadata value, as text.
 #[utoipa::path(get, path = "/api/v1/metadata/{service}/{serviceKey}/{key}", tag = "metadata",
     params(("service" = String, Path), ("serviceKey" = String, Path), ("key" = String, Path)),
-    responses((status = 200, content_type = "text/plain", body = String), (status = 404, description = "No such key")),
+    responses((status = 200, content_type = "text/plain", body = String), (status = 404, description = "No such key", body = Errors)),
     security((), ("bearer" = []), ("basic" = [])))]
 fn meta_get() {}
 

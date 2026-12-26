@@ -88,7 +88,8 @@ off. Dedicated ingest and query nodes (phase 3) separate them fully.
 
 ## Storage layer
 
-Three traits in `kairox-storage`: `SeriesIndex`, `PointStore`, `MetaStore`.
+Four traits in `kairox-storage`: `SeriesIndex`, `PointStore`, `MetaStore` and
+`ServiceKeyStore`, where services keep state that survives a restart.
 Every backend runs `kairox_storage::conformance::run_all` in its tests.
 See [ADR 0002](adr/0002-cassandra-first-storage-abstraction.md) and the schema
 in `crates/kairox-storage-cassandra/src/lib.rs`. Finished hours are packed

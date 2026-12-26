@@ -3827,6 +3827,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "startsWith",
+            "in": "query",
+            "description": "Only keys starting with this",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -3895,7 +3904,14 @@
             }
           },
           "404": {
-            "description": "No such key"
+            "description": "No such key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
           }
         },
         "security": [

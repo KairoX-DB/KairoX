@@ -11,6 +11,10 @@ All notable changes to KairoX are recorded here. The format follows
 - **New roll-up** with the aggregator `percentile` was refused by the server; it
   now uses the 95th percentile, which the task's JSON can change.
 - The web UI's browser tab shows the KairoX logo.
+- Metadata API, as in KairosDB: a missing key answers `404` with
+  `Key not found`, and listing keys accepts `?startsWith=`.
+- Memory backend: when several clients set the same metadata key at once, a
+  restart could bring back a different value.
 - Query Explorer: a long chart legend no longer covers the numbers below it.
 - With swinging-door compression, the newest reading now shows at once on
   charts, live values and roll-ups, on every server of a cluster. While a value

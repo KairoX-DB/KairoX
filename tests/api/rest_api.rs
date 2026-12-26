@@ -419,6 +419,8 @@ impl kairox_storage::MetaStore for DownBackend {
     }
 }
 
+impl kairox_storage::ServiceKeyStore for DownBackend {}
+
 #[async_trait::async_trait]
 impl kairox_storage::PointStore for DownBackend {
     async fn write(&self, _: Vec<kairox_core::WriteBatch>) -> kairox_core::Result<()> {

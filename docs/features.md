@@ -22,7 +22,7 @@ level), 🚧 in progress, ⏳ planned.
 | Exact KairosDB bucketing rules, calendar months and years, `time_zone` | 1 | 🚧 (calendar units and `time_zone` done; golden verification pending) |
 | Rollups (API and UI) | 2 | ✅ |
 | Metadata and features APIs | 2 | ✅ |
-| Metadata API: empty `200` for a missing key, KairosDB error texts, golden tests ([#56](https://github.com/KairoX-DB/KairoX/issues/56)) | V2 | ⏳ |
+| Metadata API: golden tests against KairosDB ([#56](https://github.com/KairoX-DB/KairoX/issues/56)) | V2 | ⏳ |
 | Extension SDK: aggregators, data types, storage backends, HTTP services ([#55](https://github.com/KairoX-DB/KairoX/issues/55)) | V2 | ⏳ |
 | Query cache (`cache_time`), kill query | 2 | ✅ |
 | Golden tests against a real KairosDB 1.3 (192 cases, also on Cassandra with split reads on and off) | 0 | ✅ |
@@ -36,7 +36,7 @@ level), 🚧 in progress, ⏳ planned.
 
 | Feature | Phase | Status |
 |---|---|---|
-| Storage traits (`SeriesIndex`, `PointStore`, `MetaStore`) and conformance suite | 0 | ✅ |
+| Storage traits (`SeriesIndex`, `PointStore`, `MetaStore`, `ServiceKeyStore`) and conformance suite | 0 | ✅ |
 | In-memory backend persisted with the binary WAL (dev/demo) | 0 | ✅ |
 | Cassandra 5.0.7+ backend with tag index (roaring bitmaps), passes conformance | 1 | ✅ |
 | Compressed point blocks (Gorilla) | 4 | ✅ |
