@@ -1,5 +1,5 @@
 ---
-title: One-step install
+title: One-step install on Linux
 description: Install KairoX and Cassandra on one Linux server with a single script.
 ---
 

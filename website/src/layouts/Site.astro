@@ -9,11 +9,15 @@ import logo from '../assets/logo.svg?raw';
 interface Props {
   title: string;
   description: string;
+  /** schema.org data for search engines. */
+  jsonLd?: object;
 }
-const { title, description } = Astro.props;
+const { title, description, jsonLd } = Astro.props;
 const base = import.meta.env.BASE_URL.replace(/\/$/, '');
 const url = (p: string) => `${base}${p}`;
-const repo = 'https://github.com/bisudw/KairoX';
+const canonical = new URL(Astro.url.pathname, Astro.site);
+const ogImage = new URL(url('/og-image.jpg'), Astro.site);
+const repo = 'https://github.com/KairoX-DB/KairoX';
 ---
 
 <!doctype html>
@@ -26,6 +30,14 @@ const repo = 'https://github.com/bisudw/KairoX';
     <meta property="og:title" content={title} />
     <meta property="og:description" content={description} />
     <meta property="og:type" content="website" />
+    <meta property="og:url" content={canonical} />
+    <meta property="og:site_name" content="KairoX" />
+    <meta property="og:image" content={ogImage} />
+    <meta property="og:image:width" content="1280" />
+    <meta property="og:image:height" content="640" />
+    <meta property="og:image:alt" content="KairoX, the open-source time-series historian built for plants" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:image" content={ogImage} />
     <meta name="theme-color" content="#1b1340" />
     <link rel="icon" type="image/svg+xml" href={url('/favicon.svg')} />
     <script is:inline>
@@ -37,7 +49,9 @@ const repo = 'https://github.com/bisudw/KairoX';
         document.documentElement.dataset.theme = theme;
       })();
     </script>
-    <link rel="canonical" href={new URL(Astro.url.pathname, Astro.site)} />
+    <link rel="canonical" href={canonical} />
+    <link rel="sitemap" href={url('/sitemap-index.xml')} />
+    {jsonLd && <script is:inline type="application/ld+json" set:html={JSON.stringify(jsonLd).replace(/</g, '\\u003c')} />}
   </head>
   <body>
     <div class="orbs" aria-hidden="true"><span class="orb orb-a"></span><span class="orb orb-b"></span></div>

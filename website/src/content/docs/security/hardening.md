@@ -1,5 +1,5 @@
 ---
-title: Hardening
+title: Harden a KairoX server
 description: Checklist to secure a KairoX server before go-live (IEC 62443 SL2 readiness).
 ---
 

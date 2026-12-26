@@ -1,6 +1,6 @@
 ---
 title: Audit log
-description: Who changed what, every sign-in and every refused request.
+description: "KairoX's audit log: who changed what, every sign-in and every refused request."
 ---
 
 KairoX records an audit event for:

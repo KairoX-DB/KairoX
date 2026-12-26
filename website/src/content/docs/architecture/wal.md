@@ -1,6 +1,6 @@
 ---
 title: Write-ahead log
-description: How KairoX acknowledges, buffers and replays writes.
+description: "How KairoX's write-ahead log acknowledges, buffers and replays writes, so no point is lost while Cassandra is down."
 ---
 
 Every node that accepts writes keeps a binary write-ahead log (WAL) on local

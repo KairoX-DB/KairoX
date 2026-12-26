@@ -124,11 +124,36 @@ const phases = [
     text: 'WAL replication, compressed point blocks, client certificates, e-signatures, IEC 62443 readiness; 280,000 points/s on real servers.',
   },
 ];
+
+const description =
+  'Open-source time-series database and industrial data historian in Rust. Drop-in KairosDB 1.3 replacement on Cassandra 5, with clustering, security and a web UI.';
+const home = new URL(url('/'), Astro.site).href;
+const jsonLd = {
+  '@context': 'https://schema.org',
+  '@graph': [
+    { '@type': 'WebSite', '@id': `${home}#website`, name: 'KairoX', url: home },
+    {
+      '@type': 'SoftwareApplication',
+      '@id': `${home}#software`,
+      name: 'KairoX',
+      description,
+      url: home,
+      image: new URL(url('/og-image.jpg'), Astro.site).href,
+      applicationCategory: 'DeveloperApplication',
+      operatingSystem: 'Linux',
+      license: 'https://www.apache.org/licenses/LICENSE-2.0',
+      downloadUrl: new URL(url('/project/downloads/'), Astro.site).href,
+      sameAs: ['https://github.com/KairoX-DB/KairoX', 'https://www.youtube.com/@KairoXDB'],
+      offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' },
+    },
+  ],
+};
 ---
 
 <Site
-  title="KairoX — time-series historian in Rust"
-  description="KairoX is an open-source, industrial-grade time-series historian written in Rust. KairosDB 1.3 compatible, Cassandra 5 storage, secure by default."
+  title="KairoX: open-source time-series historian in Rust"
+  description={description}
+  jsonLd={jsonLd}
 >
   <section class="hero">
     <div class="hero-grid-bg" aria-hidden="true"></div>
@@ -332,7 +357,7 @@ const phases = [
         </div>
         <div role="tabpanel" id="t-docker" aria-labelledby="b-docker">
           <pre><code><span class="c"># KairoX plus Cassandra 5.0.7 on one machine</span>
-git clone https://github.com/bisudw/KairoX.git && cd KairoX
+git clone https://github.com/KairoX-DB/KairoX.git && cd KairoX
 docker compose -f deploy/docker-compose.yml up --build
 <span class="c"># UI and API on http://localhost:8080</span></code></pre>
         </div>
@@ -345,7 +370,7 @@ sudo install -D -m 644 kairox.toml /etc/kairox/kairox.toml
 sudo cp kairox.service /etc/systemd/system/ && sudo systemctl enable --now kairox</code></pre>
         </div>
         <div role="tabpanel" id="t-src" aria-labelledby="b-src" hidden>
-          <pre><code>git clone https://github.com/bisudw/KairoX.git && cd KairoX
+          <pre><code>git clone https://github.com/KairoX-DB/KairoX.git && cd KairoX
 KAIROX_DATA_DIR=./data cargo run --release
 <span class="c"># in-memory store with a local WAL, on http://localhost:8080</span></code></pre>
         </div>
@@ -360,7 +385,7 @@ KAIROX_DATA_DIR=./data cargo run --release
       <p class="muted">Read the docs, follow the roadmap, or help build the next phase.</p>
       <div class="cta">
         <a class="btn btn-primary" href={url('/docs/introduction/')}>Read the docs</a>
-        <a class="btn btn-ghost" href="https://github.com/bisudw/KairoX">Star on GitHub</a>
+        <a class="btn btn-ghost" href="https://github.com/KairoX-DB/KairoX">Star on GitHub</a>
       </div>
     </div>
   </section>

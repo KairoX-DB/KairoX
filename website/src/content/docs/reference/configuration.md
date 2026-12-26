@@ -1,6 +1,6 @@
 ---
-title: Configuration
-description: Every section of kairox.toml, with defaults.
+title: KairoX configuration reference
+description: "Every section of the kairox.toml configuration file, with defaults: HTTP, storage, write-ahead log, jobs, security and Kafka."
 ---
 
 KairoX reads a TOML file, by default `/etc/kairox/kairox.toml`. Settings are

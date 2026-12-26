@@ -1,5 +1,5 @@
 ---
-title: Roll-ups
+title: "Roll-ups: downsample time-series data"
 description: Keep small hourly or daily summaries of your data so long charts open fast. What a roll-up does and how to set one up, with examples.
 ---
 

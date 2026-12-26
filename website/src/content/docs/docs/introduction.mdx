@@ -1,11 +1,12 @@
 ---
-title: Introduction
-description: What KairoX is, who it is for, and how it relates to KairosDB.
+title: What is KairoX?
+description: "KairoX is an open-source time-series database and industrial data historian in Rust, compatible with KairosDB. What it does and who it is for."
 ---
 
 import { Card, CardGrid, LinkCard } from '@astrojs/starlight/components';
 
-KairoX is an open-source time-series historian written in Rust. It stores
+KairoX is an open-source time-series database and industrial data
+historian written in Rust. It stores
 measurements such as temperatures, pressures, flow rates, energy readings and
 machine counters, and answers questions about them over time: averages per
 shift, rates of change, percentiles, totals per day.
@@ -50,10 +51,9 @@ API and rebuilds everything behind it.
 
 ## Project status
 
-KairoX is in active development. Phase 1, the compatible core engine, is
-merged: REST ingest, the binary WAL, the Cassandra 5 backend with
-a tag index, the KairosDB aggregators, the query explorer UI, TLS and API keys. Phase 2
-works towards full KairosDB parity. See the [roadmap](../../project/roadmap/).
+KairoX has stable releases, and phases 0 to 4 are done: the compatible core,
+KairosDB parity, historian features, clusters and hardening. V2 is next. See
+[Downloads](../../project/downloads/) and the [roadmap](../../project/roadmap/).
 
 <LinkCard title="Quick start" description="Run KairoX and send your first data point in five minutes." href="../../docs/quick-start/" />
 <LinkCard title="Coming from KairosDB" description="What is the same, what changed and what was dropped." href="../../docs/kairosdb-compatibility/" />

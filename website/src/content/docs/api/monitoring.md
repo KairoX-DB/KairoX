@@ -1,5 +1,5 @@
 ---
-title: Monitoring
+title: Monitor KairoX with Prometheus
 description: Prometheus metrics, health checks, query slots and clock drift warnings.
 ---
 

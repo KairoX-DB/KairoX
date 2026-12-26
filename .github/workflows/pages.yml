@@ -1,7 +1,7 @@
 name: Website
 
 # Builds the project website (website/, Astro Starlight) on pull requests and
-# deploys it to GitHub Pages from main: https://bisudw.github.io/KairoX/
+# deploys it to GitHub Pages from main: https://kairox-db.github.io/KairoX/
 on:
   push:
     branches: [main]

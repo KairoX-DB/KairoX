@@ -1,5 +1,5 @@
 ---
-title: Scale to N nodes
+title: Scale KairoX to many nodes
 description: Grow KairoX and Cassandra from one server to many, for high availability (HA) or for more space and throughput (Extend), with sample configurations.
 ---
 

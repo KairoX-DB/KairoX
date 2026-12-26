@@ -1,6 +1,6 @@
 ---
-title: Connectors
-description: Connectors link KairoX to other tools. What is available now and what is planned.
+title: KairoX connectors
+description: "Connectors link KairoX to other tools: Grafana today, with OPC UA, MQTT, Modbus and OpenTelemetry planned."
 ---
 
 A **connector** links KairoX to another tool, so you don't have to write code

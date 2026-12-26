@@ -4,7 +4,7 @@ description: How to build, test and propose changes to KairoX.
 ---
 
 KairoX is developed in the open at
-[github.com/bisudw/KairoX](https://github.com/bisudw/KairoX). Issues, ideas
+[github.com/KairoX-DB/KairoX](https://github.com/KairoX-DB/KairoX). Issues, ideas
 and pull requests are welcome.
 
 ## Getting set up

@@ -1,5 +1,5 @@
 ---
-title: Linux without Docker
+title: Install KairoX on Linux without Docker
 description: Run the KairoX program directly on Linux under systemd, taken from a release bundle.
 ---
 

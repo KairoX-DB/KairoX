@@ -1,5 +1,5 @@
 ---
-title: Grafana
+title: Connect Grafana to KairoX
 description: Install the KairoX data source in Grafana, connect it to your server and build your first chart, step by step with pictures.
 ---
 

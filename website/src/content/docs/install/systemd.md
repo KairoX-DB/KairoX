@@ -1,6 +1,6 @@
 ---
-title: systemd service
-description: Run KairoX as a hardened systemd service.
+title: Run KairoX as a systemd service
+description: "Run KairoX as a hardened systemd service on Linux: unit file, user, data folder and logs."
 ---
 
 The unit file is [`deploy/systemd/kairox.service`](https://github.com/KairoX-DB/KairoX/blob/main/deploy/systemd/kairox.service)

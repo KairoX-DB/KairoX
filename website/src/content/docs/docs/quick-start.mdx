@@ -1,6 +1,6 @@
 ---
-title: Quick start
-description: Run KairoX locally, write a data point and query it back.
+title: KairoX quick start
+description: "Run KairoX locally with Docker or from source, write your first time-series data point over REST and query it back in five minutes."
 ---
 
 import { Steps, Tabs, TabItem } from '@astrojs/starlight/components';
@@ -16,14 +16,14 @@ installs use [Cassandra](../../install/cassandra/).
    <Tabs syncKey="qs">
    <TabItem label="Docker Compose">
    ```sh
-   git clone https://github.com/bisudw/KairoX.git && cd KairoX
+   git clone https://github.com/KairoX-DB/KairoX.git && cd KairoX
    docker compose -f deploy/docker-compose.yml up --build
    ```
    This starts KairoX and a Cassandra 5.0.7 node.
    </TabItem>
    <TabItem label="Cargo">
    ```sh
-   git clone https://github.com/bisudw/KairoX.git && cd KairoX
+   git clone https://github.com/KairoX-DB/KairoX.git && cd KairoX
    KAIROX_DATA_DIR=./data cargo run --release
    ```
    On Windows PowerShell: `$env:KAIROX_DATA_DIR="./data"; cargo run --release`.

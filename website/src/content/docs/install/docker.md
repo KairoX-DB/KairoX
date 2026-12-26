@@ -1,6 +1,6 @@
 ---
-title: Docker
-description: Run KairoX from the ghcr.io image or with Docker Compose.
+title: Run KairoX with Docker
+description: "Run the KairoX time-series database and Cassandra 5 from the ghcr.io image or with Docker Compose."
 ---
 
 ## Image
@@ -52,7 +52,7 @@ The repository ships a compose file with one KairoX node and one Cassandra
 5.0.7 node (datacenter `dc_write`):
 
 ```sh
-git clone https://github.com/bisudw/KairoX.git && cd KairoX
+git clone https://github.com/KairoX-DB/KairoX.git && cd KairoX
 docker compose -f deploy/docker-compose.yml up --build
 ```
 

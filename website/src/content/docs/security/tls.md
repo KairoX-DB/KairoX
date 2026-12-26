@@ -1,5 +1,5 @@
 ---
-title: TLS
+title: TLS and HTTPS
 description: HTTPS with an automatic or your own certificate, and TLS to Cassandra.
 ---
 

@@ -1,6 +1,6 @@
 ---
 title: Cluster test report
-description: How a KairoX cluster behaved when servers joined, left, crashed, lost the network, and when Cassandra went down, and the 280,000 points/s gate on three servers. Every accepted point was stored.
+description: "How a KairoX cluster behaved when servers joined, left, crashed or lost the network, and at 280,000 points/s on three servers. Every accepted point was stored."
 template: splash
 ---
 
@@ -13,9 +13,9 @@ way and fixed before this report; they are listed at the end.
 
 *Run in December 2026 on the phase 3 code (branch `feature/phase3-cluster`)
 with the test driver in
-[`tools/cluster-test`](https://github.com/bisudw/KairoX/tree/main/tools/cluster-test)
+[`tools/cluster-test`](https://github.com/KairoX-DB/KairoX/tree/main/tools/cluster-test)
 and the plan in
-[`docs/testing/cluster-test-plan.md`](https://github.com/bisudw/KairoX/blob/main/docs/testing/cluster-test-plan.md).*
+[`docs/testing/cluster-test-plan.md`](https://github.com/KairoX-DB/KairoX/blob/main/docs/testing/cluster-test-plan.md).*
 
 ## Setup
 

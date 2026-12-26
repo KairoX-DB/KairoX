@@ -1,5 +1,5 @@
 ---
-title: Run a cluster
+title: Run a KairoX cluster
 description: Join several KairoX servers into one cluster that shares writes and takes over from a server that stops.
 ---
 

@@ -1,6 +1,6 @@
 ---
-title: Storage
-description: Storage traits, the Cassandra schema and the in-memory backend.
+title: Time-series storage on Cassandra
+description: "How KairoX stores time series in Cassandra 5: storage traits, schema, tag index, compressed blocks and the in-memory backend."
 ---
 
 ## Storage traits
@@ -50,8 +50,8 @@ run first to see the saving for your data, then add a daily schedule so new
 hours are packed as they age. Details and the safety argument (concurrent
 writes and deletes) are in ADR 0019.
 
-The schema is new, so KairoX cannot read a KairosDB keyspace directly. An
-import tool is planned for phase 2.
+The schema is new, so KairoX does not run on a KairosDB keyspace. An
+[import job](../../api/jobs/#import-from-kairosdb) copies the data over.
 
 ## In-memory backend
 
