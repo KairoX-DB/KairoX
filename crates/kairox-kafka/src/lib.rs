@@ -824,6 +824,68 @@ fn dead_letter(dir: &std::path::Path, topic: &str, partition: i32, offset: i64, 
     }
 }
 
+/// Result of [`test_connection`], for the Settings page.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct ConnectionTest {
+    pub ok: bool,
+    /// "Connected ..." or what went wrong.
+    pub message: String,
+    pub millis: u64,
+}
+
+/// Connect to the brokers with `cfg` (TLS and SASL included) and look for
+/// the topic, without creating it or producing anything.
+pub async fn test_connection(cfg: &KafkaConfig) -> ConnectionTest {
+    let started = Instant::now();
+    let done = |ok, message: String| ConnectionTest { ok, message, millis: started.elapsed().as_millis() as u64 };
+    if cfg.brokers.is_empty() {
+        return done(false, "Enter at least one broker (host:port) first.".into());
+    }
+    let problems: Vec<String> = cfg.tls.problems().into_iter().chain(cfg.sasl.problems()).map(|(_, m)| m).collect();
+    if !problems.is_empty() {
+        return done(false, problems.join(" "));
+    }
+    let k = Kafka::new(KafkaConfig { enabled: true, ..cfg.clone() });
+    let client = match k.client().await {
+        Ok(c) => c,
+        Err(e) => return done(false, hint(&e.to_string(), cfg)),
+    };
+    match k.timed("list topics", client.list_topics()).await {
+        Ok(topics) => {
+            let how = match (cfg.tls.enabled, cfg.sasl.mechanism) {
+                (false, SaslMechanism::None) => "without TLS or SASL".to_string(),
+                (true, SaslMechanism::None) => "over TLS".to_string(),
+                (tls, m) => {
+                    format!("{} as {} ({})", if tls { "over TLS" } else { "without TLS" }, cfg.sasl.username, m.label())
+                }
+            };
+            let topic = match topics.iter().find(|t| t.name == cfg.topic) {
+                Some(t) => format!("topic {} has {} partitions", cfg.topic, t.partitions.len()),
+                None if cfg.create_topic => format!("topic {} does not exist yet; KairoX will create it", cfg.topic),
+                None => format!("topic {} does not exist and Create the topic is off", cfg.topic),
+            };
+            let ok = cfg.create_topic || topics.iter().any(|t| t.name == cfg.topic);
+            done(ok, format!("Connected {how}; {} topics visible; {topic}.", topics.len()))
+        }
+        Err(e) => done(false, hint(&e.to_string(), cfg)),
+    }
+}
+
+/// A likely cause next to a connection error.
+fn hint(e: &str, cfg: &KafkaConfig) -> String {
+    let l = e.to_lowercase();
+    let why = if l.contains("certificate") || l.contains("tls") || l.contains("handshake") {
+        " Check the TLS settings: the CA file must hold the CA that signed the brokers' certificates."
+    } else if l.contains("sasl") || l.contains("authentication") {
+        " Check the SASL mechanism, user name and password."
+    } else if !cfg.tls.enabled && (l.contains("eof") || l.contains("reset") || l.contains("closed")) {
+        " The brokers may expect TLS: turn on TLS."
+    } else {
+        ""
+    };
+    format!("{e}.{why}")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -925,66 +987,4 @@ mod tests {
         assert!(started.elapsed() < Duration::from_secs(5));
         assert_eq!(k.metrics().produce_errors.load(Relaxed), 1);
     }
-}
-
-/// Result of [`test_connection`], for the Settings page.
-#[derive(Debug, Clone, serde::Serialize)]
-pub struct ConnectionTest {
-    pub ok: bool,
-    /// "Connected ..." or what went wrong.
-    pub message: String,
-    pub millis: u64,
-}
-
-/// Connect to the brokers with `cfg` (TLS and SASL included) and look for
-/// the topic, without creating it or producing anything.
-pub async fn test_connection(cfg: &KafkaConfig) -> ConnectionTest {
-    let started = Instant::now();
-    let done = |ok, message: String| ConnectionTest { ok, message, millis: started.elapsed().as_millis() as u64 };
-    if cfg.brokers.is_empty() {
-        return done(false, "Enter at least one broker (host:port) first.".into());
-    }
-    let problems: Vec<String> = cfg.tls.problems().into_iter().chain(cfg.sasl.problems()).map(|(_, m)| m).collect();
-    if !problems.is_empty() {
-        return done(false, problems.join(" "));
-    }
-    let k = Kafka::new(KafkaConfig { enabled: true, ..cfg.clone() });
-    let client = match k.client().await {
-        Ok(c) => c,
-        Err(e) => return done(false, hint(&e.to_string(), cfg)),
-    };
-    match k.timed("list topics", client.list_topics()).await {
-        Ok(topics) => {
-            let how = match (cfg.tls.enabled, cfg.sasl.mechanism) {
-                (false, SaslMechanism::None) => "without TLS or SASL".to_string(),
-                (true, SaslMechanism::None) => "over TLS".to_string(),
-                (tls, m) => {
-                    format!("{} as {} ({})", if tls { "over TLS" } else { "without TLS" }, cfg.sasl.username, m.label())
-                }
-            };
-            let topic = match topics.iter().find(|t| t.name == cfg.topic) {
-                Some(t) => format!("topic {} has {} partitions", cfg.topic, t.partitions.len()),
-                None if cfg.create_topic => format!("topic {} does not exist yet; KairoX will create it", cfg.topic),
-                None => format!("topic {} does not exist and Create the topic is off", cfg.topic),
-            };
-            let ok = cfg.create_topic || topics.iter().any(|t| t.name == cfg.topic);
-            done(ok, format!("Connected {how}; {} topics visible; {topic}.", topics.len()))
-        }
-        Err(e) => done(false, hint(&e.to_string(), cfg)),
-    }
-}
-
-/// A likely cause next to a connection error.
-fn hint(e: &str, cfg: &KafkaConfig) -> String {
-    let l = e.to_lowercase();
-    let why = if l.contains("certificate") || l.contains("tls") || l.contains("handshake") {
-        " Check the TLS settings: the CA file must hold the CA that signed the brokers' certificates."
-    } else if l.contains("sasl") || l.contains("authentication") {
-        " Check the SASL mechanism, user name and password."
-    } else if !cfg.tls.enabled && (l.contains("eof") || l.contains("reset") || l.contains("closed")) {
-        " The brokers may expect TLS: turn on TLS."
-    } else {
-        ""
-    };
-    format!("{e}.{why}")
 }
