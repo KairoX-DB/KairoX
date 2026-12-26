@@ -1,15 +1,23 @@
 name: Install bundle
 
-# Pull requests that touch packaging build the image and the Linux install
-# bundle, install it on the runner and check it works. Nothing is published.
+# Pull requests that change the installer, the image or the release scripts
+# build the image and the Linux install bundle, install it on the runner and
+# check it works. Nothing is published.
 on:
   pull_request:
     paths:
-      - deploy/**
+      - deploy/bundle/**
+      - "!deploy/bundle/README.txt"
+      - deploy/config/**
+      - deploy/docker/**
+      - .dockerignore
       - scripts/release/**
       - .github/workflows/bundle.yml
       - .github/workflows/release.yml
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 concurrency:
   group: bundle-${{ github.ref }}

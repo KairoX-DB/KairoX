@@ -67,9 +67,13 @@ the release workflow stamps the tag's version into `Cargo.toml`,
 
 ## Checks on pull requests
 
-The [CI workflow](../.github/workflows/ci.yml) runs on every pull request.
-Pull requests that touch `deploy/`, `scripts/release/` or the release
-workflows also run the [install bundle workflow](../.github/workflows/bundle.yml):
+The [CI workflow](../.github/workflows/ci.yml) looks at the changed files and
+runs only the jobs they affect; the rules are in
+[`scripts/ci/changed-areas.sh`](../scripts/ci/changed-areas.sh). A change to
+the website, docs or README runs no Rust, Cassandra or Docker build. To run
+every job, use Actions > CI > Run workflow.
+Pull requests that change the installer, the Dockerfile, the default config,
+`scripts/release/` or the release workflows also run the [install bundle workflow](../.github/workflows/bundle.yml):
 shellcheck, then a full bundle build and install on the runner. Nothing is
 published from a pull request.
 

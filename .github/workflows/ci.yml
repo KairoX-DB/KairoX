@@ -1,12 +1,23 @@
 name: CI
 
+# The "changes" job looks at which files changed and the other jobs run only
+# if those files affect them: scripts/ci/changed-areas.sh has the rules. A
+# change to the website, docs or README runs no Rust, Cassandra or Docker job.
+# "Run workflow" runs every job.
 on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
+permissions:
+  contents: read
+
+# A new push to a pull request replaces its older run. On main every commit
+# keeps its own run: each one tests only what that push changed, so a later
+# docs merge must not cancel the tests of an earlier code merge.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: true
 
 env:
@@ -14,8 +25,34 @@ env:
   RUSTFLAGS: -D warnings
 
 jobs:
+  changes:
+    name: What changed
+    runs-on: ubuntu-latest
+    outputs:
+      rust: ${{ steps.areas.outputs.rust }}
+      frontend: ${{ steps.areas.outputs.frontend }}
+      docker: ${{ steps.areas.outputs.docker }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+      - id: areas
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          if files=$(scripts/ci/changed-files.sh); then
+            echo "$files"
+            areas=$(scripts/ci/changed-areas.sh <<< "$files")
+          else
+            areas=$(printf '%s=true\n' rust frontend docker)
+          fi
+          echo "$areas" | tee -a "$GITHUB_OUTPUT"
+
   rust:
     name: Rust (fmt, clippy, test)
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -31,6 +68,8 @@ jobs:
 
   cassandra:
     name: Cassandra 5.0.7 integration
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
     services:
       cassandra:
@@ -58,6 +97,8 @@ jobs:
 
   supply-chain:
     name: cargo-deny (advisories, licenses, sources)
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -72,6 +113,8 @@ jobs:
 
   frontend:
     name: Frontend (lint, test, build)
+    needs: changes
+    if: needs.changes.outputs.frontend == 'true'
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -91,7 +134,9 @@ jobs:
   docker:
     name: Docker image builds
     runs-on: ubuntu-latest
-    needs: [rust, frontend]
+    needs: [changes, rust, frontend]
+    # Still builds when rust or frontend was skipped, but not when one failed.
+    if: ${{ !failure() && !cancelled() && needs.changes.outputs.docker == 'true' }}
     steps:
       - uses: actions/checkout@v7
       - uses: docker/setup-buildx-action@v3
