@@ -861,14 +861,31 @@ async fn meta_service_keys(State(api): State<Ctx>, Path(service): Path<String>) 
     results(api.store.meta_service_keys(&service).await)
 }
 
-async fn meta_keys(State(api): State<Ctx>, Path((service, key)): Path<(String, String)>) -> Response {
-    results(api.store.meta_keys(&service, &key).await)
+async fn meta_keys(
+    State(api): State<Ctx>,
+    Path((service, key)): Path<(String, String)>,
+    Query(q): Query<HashMap<String, String>>,
+) -> Response {
+    results(api.store.meta_keys(&service, &key).await.map(|mut keys| {
+        if let Some(prefix) = q.get("startsWith") {
+            keys.retain(|k| k.starts_with(prefix.as_str()));
+        }
+        keys
+    }))
 }
 
-async fn meta_get(State(api): State<Ctx>, Path((service, key, name)): Path<(String, String, String)>) -> Response {
+async fn meta_get(
+    State(api): State<Ctx>,
+    Path((service, key, name)): Path<(String, String, String)>,
+    headers: axum::http::HeaderMap,
+) -> Response {
     match api.store.meta_get(&service, &key, &name).await {
         Ok(Some(v)) => ([(axum::http::header::CONTENT_TYPE, "text/plain; charset=utf-8")], v).into_response(),
-        Ok(None) => StatusCode::NOT_FOUND.into_response(),
+        // KairosDB sends the error text only to clients that did not ask for plain text.
+        Ok(None) if headers.get("accept").is_some_and(|a| a.as_bytes().starts_with(b"text/plain")) => {
+            StatusCode::NOT_FOUND.into_response()
+        }
+        Ok(None) => errors(StatusCode::NOT_FOUND, vec!["Key not found".into()]),
         Err(e) => storage_error(e),
     }
 }

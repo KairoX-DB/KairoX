@@ -165,9 +165,10 @@ added on 2026-12-22, and the extension SDK and keystore items, added on
 - [ ] Extension SDK ([#55](https://github.com/KairoX-DB/KairoX/issues/55)): add aggregators, data types, storage
   backends and HTTP services without forking KairoX. Which of these come
   first, and how extensions are loaded, is still to be decided
-- [ ] KairosDB keystore compatibility ([#56](https://github.com/KairoX-DB/KairoX/issues/56)): the metadata API is
-  there; still to do are an empty `200` for a missing key (KairoX answers
-  `404`), KairosDB's error texts, and golden tests
+- [ ] KairosDB keystore compatibility ([#56](https://github.com/KairoX-DB/KairoX/issues/56)): the metadata API and
+  the `ServiceKeyStore` trait are there; still to do are golden tests. A missing
+  key is a `404`, as in KairosDB 1.3.0's source (its own unit test expects an
+  empty `200`, but only from a fake store)
 - [ ] Postgres backend
 - [ ] Webhook alerts, as an alert connector (alert emails are dropped)
 - [ ] Full Cassandra `nodetool` coverage in the UI

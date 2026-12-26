@@ -28,7 +28,9 @@ pub mod security;
 
 use async_trait::async_trait;
 use kairox_core::{Error, Result, Tags, Timestamp, WriteBatch};
-use kairox_storage::{MetaStore, Metric, PointStore, ScanOptions, SeriesData, SeriesIndex, Storage, TagFilter};
+use kairox_storage::{
+    MetaStore, Metric, PointStore, ScanOptions, SeriesData, SeriesIndex, ServiceKeyStore, Storage, TagFilter,
+};
 pub use metrics::KafkaMetrics;
 use rskafka::client::partition::{OffsetAt, PartitionClient, UnknownTopicHandling};
 use rskafka::client::{Client, ClientBuilder};
@@ -569,6 +571,22 @@ impl MetaStore for KafkaStore {
         v.extend(self.kafka.metrics.samples());
         v
     }
+
+    async fn try_lease(&self, name: &str, holder: &str, ttl: std::time::Duration) -> Result<bool> {
+        self.inner.try_lease(name, holder, ttl).await
+    }
+
+    async fn topology(&self) -> Result<Option<kairox_storage::StorageTopology>> {
+        self.inner.topology().await
+    }
+
+    async fn set_copies(&self, copies: u32) -> Result<Vec<String>> {
+        self.inner.set_copies(copies).await
+    }
+}
+
+#[async_trait]
+impl ServiceKeyStore for KafkaStore {
     async fn meta_service_keys(&self, service: &str) -> Result<Vec<String>> {
         self.inner.meta_service_keys(service).await
     }
@@ -583,18 +601,6 @@ impl MetaStore for KafkaStore {
     }
     async fn meta_delete(&self, service: &str, service_key: &str, key: &str) -> Result<()> {
         self.inner.meta_delete(service, service_key, key).await
-    }
-
-    async fn try_lease(&self, name: &str, holder: &str, ttl: std::time::Duration) -> Result<bool> {
-        self.inner.try_lease(name, holder, ttl).await
-    }
-
-    async fn topology(&self) -> Result<Option<kairox_storage::StorageTopology>> {
-        self.inner.topology().await
-    }
-
-    async fn set_copies(&self, copies: u32) -> Result<Vec<String>> {
-        self.inner.set_copies(copies).await
     }
 }
 

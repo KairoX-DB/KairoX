@@ -4,7 +4,9 @@
 
 use async_trait::async_trait;
 use kairox_core::{Point, Quality, Result, Tags, Timestamp, Value, WriteBatch};
-use kairox_storage::{BlockPacking, MetaStore, PackStats, PointStore, SeriesData, SeriesIndex, TagFilter, conformance};
+use kairox_storage::{
+    BlockPacking, MetaStore, PackStats, PointStore, SeriesData, SeriesIndex, ServiceKeyStore, TagFilter, conformance,
+};
 use kairox_storage_cassandra::{BLOCK_WIDTH, CassandraConfig, CassandraStore, ROW_WIDTH};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -138,6 +140,10 @@ impl MetaStore for PackAfterWrite {
     async fn health(&self) -> Result<()> {
         self.0.health().await
     }
+}
+
+#[async_trait]
+impl ServiceKeyStore for PackAfterWrite {
     async fn meta_service_keys(&self, s: &str) -> Result<Vec<String>> {
         self.0.meta_service_keys(s).await
     }

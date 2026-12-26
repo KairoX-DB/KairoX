@@ -8,7 +8,7 @@ use kairox_auth::{AccessMode, Permission, Security};
 use kairox_connector_sdk::{Client, ClientConfig, Error, Health, Quality, Sample, Value};
 use kairox_core::{Point, Result, Tags, Timestamp, WriteBatch};
 use kairox_storage::memory::MemoryStore;
-use kairox_storage::{MetaStore, PointStore, SeriesData, SeriesIndex, Storage, TagFilter};
+use kairox_storage::{MetaStore, PointStore, SeriesData, SeriesIndex, ServiceKeyStore, Storage, TagFilter};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::time::Duration;
@@ -192,6 +192,8 @@ impl MetaStore for Flaky {
         Ok(())
     }
 }
+
+impl ServiceKeyStore for Flaky {}
 
 #[tokio::test]
 async fn unavailable_storage_means_retry() {

@@ -29,7 +29,7 @@
 //! the peer is slow or gone: then writes go on with the local copy only
 //! until the peer answers again).
 
-use crate::{MetaStore, PointStore, ScanOptions, SeriesData, SeriesIndex, Storage, TagFilter};
+use crate::{MetaStore, PointStore, ScanOptions, SeriesData, SeriesIndex, ServiceKeyStore, Storage, TagFilter};
 use async_trait::async_trait;
 use kairox_core::{Error, Result, Tags, Timestamp, WriteBatch};
 use kairox_wal::{Wal, WalConfig, WalReader, codec};
@@ -904,27 +904,6 @@ impl<S: Storage + 'static> MetaStore for BufferedStore<S> {
         self.inner.set_copies(copies).await
     }
 
-    // Metadata is small and rarely written: straight to the backend.
-    async fn meta_service_keys(&self, service: &str) -> Result<Vec<String>> {
-        self.inner.meta_service_keys(service).await
-    }
-
-    async fn meta_keys(&self, service: &str, service_key: &str) -> Result<Vec<String>> {
-        self.inner.meta_keys(service, service_key).await
-    }
-
-    async fn meta_get(&self, service: &str, service_key: &str, key: &str) -> Result<Option<String>> {
-        self.inner.meta_get(service, service_key, key).await
-    }
-
-    async fn meta_put(&self, service: &str, service_key: &str, key: &str, value: &str) -> Result<()> {
-        self.inner.meta_put(service, service_key, key, value).await
-    }
-
-    async fn meta_delete(&self, service: &str, service_key: &str, key: &str) -> Result<()> {
-        self.inner.meta_delete(service, service_key, key).await
-    }
-
     async fn status(&self) -> Vec<String> {
         let mut v = self.inner.status().await;
         if let Some(r) = self.replication_stats() {
@@ -1007,6 +986,30 @@ impl<S: Storage + 'static> MetaStore for BufferedStore<S> {
     }
 }
 
+#[async_trait]
+impl<S: Storage + 'static> ServiceKeyStore for BufferedStore<S> {
+    // Metadata is small and rarely written: straight to the backend.
+    async fn meta_service_keys(&self, service: &str) -> Result<Vec<String>> {
+        self.inner.meta_service_keys(service).await
+    }
+
+    async fn meta_keys(&self, service: &str, service_key: &str) -> Result<Vec<String>> {
+        self.inner.meta_keys(service, service_key).await
+    }
+
+    async fn meta_get(&self, service: &str, service_key: &str, key: &str) -> Result<Option<String>> {
+        self.inner.meta_get(service, service_key, key).await
+    }
+
+    async fn meta_put(&self, service: &str, service_key: &str, key: &str, value: &str) -> Result<()> {
+        self.inner.meta_put(service, service_key, key, value).await
+    }
+
+    async fn meta_delete(&self, service: &str, service_key: &str, key: &str) -> Result<()> {
+        self.inner.meta_delete(service, service_key, key).await
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1066,6 +1069,8 @@ mod tests {
         }
     }
 
+    impl ServiceKeyStore for Flaky {}
+
     /// Times out (Unavailable) on the first `busy` writes while its health check passes.
     struct Busy {
         inner: MemoryStore,
@@ -1094,6 +1099,8 @@ mod tests {
             Ok(())
         }
     }
+
+    impl ServiceKeyStore for Busy {}
 
     #[async_trait]
     impl PointStore for Busy {
@@ -1145,6 +1152,8 @@ mod tests {
             Ok(())
         }
     }
+
+    impl ServiceKeyStore for Slow {}
 
     #[async_trait]
     impl PointStore for Slow {
@@ -1471,6 +1480,8 @@ mod tests {
         }
     }
 
+    impl ServiceKeyStore for Down {}
+
     #[async_trait]
     impl PointStore for Down {
         async fn write(&self, _: Vec<WriteBatch>) -> Result<()> {
@@ -1534,6 +1545,8 @@ mod tests {
             Ok(())
         }
     }
+
+    impl ServiceKeyStore for SlowReads {}
 
     #[async_trait]
     impl PointStore for SlowReads {

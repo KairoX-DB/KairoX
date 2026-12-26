@@ -5,13 +5,14 @@ description: Storage traits, the Cassandra schema and the in-memory backend.
 
 ## Storage traits
 
-All storage access goes through three async traits in `kairox-storage`:
+All storage access goes through four async traits in `kairox-storage`:
 
 | Trait | Responsibility |
 |---|---|
 | `SeriesIndex` | Series lookup and the tag index |
 | `PointStore` | Writing, scanning and deleting points |
-| `MetaStore` | Metadata, leases and settings |
+| `MetaStore` | Health, status, leases and storage layout |
+| `ServiceKeyStore` | State of services, such as roll-up tasks (the metadata API) |
 
 Every backend must pass the shared conformance suite
 (`kairox_storage::conformance::run_all`), which defines "done" for a backend.

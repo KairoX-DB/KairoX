@@ -8,7 +8,8 @@
 //! |-----------------|------------------------------------------------------------------|
 //! | [`SeriesIndex`] | metric + tags to series, tag filter lookup, metric/tag names     |
 //! | [`PointStore`]  | write points, read a series over a time range, delete            |
-//! | [`MetaStore`]   | health, status and the KairosDB metadata (service key-value) store |
+//! | [`MetaStore`]   | health, status, leases and storage layout                        |
+//! | [`ServiceKeyStore`] | state of services and extensions (KairosDB's metadata)       |
 //!
 //! A backend is done when it passes [`conformance`] (run it from the
 //! backend's own tests). [`buffered::BufferedStore`] wraps any backend with
@@ -167,33 +168,6 @@ pub trait MetaStore: Send + Sync {
         Vec::new()
     }
 
-    /// KairosDB metadata: the service keys of `service`, sorted, without duplicates.
-    async fn meta_service_keys(&self, service: &str) -> Result<Vec<String>> {
-        let _ = service;
-        Err(no_metadata())
-    }
-
-    /// The keys under `service`/`service_key`, sorted.
-    async fn meta_keys(&self, service: &str, service_key: &str) -> Result<Vec<String>> {
-        let _ = (service, service_key);
-        Err(no_metadata())
-    }
-
-    async fn meta_get(&self, service: &str, service_key: &str, key: &str) -> Result<Option<String>> {
-        let _ = (service, service_key, key);
-        Err(no_metadata())
-    }
-
-    async fn meta_put(&self, service: &str, service_key: &str, key: &str, value: &str) -> Result<()> {
-        let _ = (service, service_key, key, value);
-        Err(no_metadata())
-    }
-
-    async fn meta_delete(&self, service: &str, service_key: &str, key: &str) -> Result<()> {
-        let _ = (service, service_key, key);
-        Err(no_metadata())
-    }
-
     /// Take, or renew, the lease `name` for `holder` for `ttl`: true when
     /// `holder` holds it afterwards. Atomic across every node sharing the
     /// backend (the cluster's coordinator lease, ADR 0016). Wrappers must
@@ -217,6 +191,46 @@ pub trait MetaStore: Send + Sync {
     /// Wrappers must delegate it.
     async fn set_copies(&self, copies: u32) -> Result<Vec<String>> {
         let _ = copies;
+        Err(no_metadata())
+    }
+}
+
+/// KairosDB's service keystore: text values under service / service key /
+/// key, where services and extensions keep state that survives a restart
+/// without owning a schema. Code that only needs state should take
+/// `&dyn ServiceKeyStore` rather than the whole [`Storage`].
+///
+/// Services share one store: names starting with `_` are KairoX's own.
+/// Wrappers must delegate every method.
+#[async_trait]
+pub trait ServiceKeyStore: Send + Sync {
+    /// The service keys of `service`, sorted, without duplicates.
+    async fn meta_service_keys(&self, service: &str) -> Result<Vec<String>> {
+        let _ = service;
+        Err(no_metadata())
+    }
+
+    /// The keys under `service`/`service_key`, sorted.
+    async fn meta_keys(&self, service: &str, service_key: &str) -> Result<Vec<String>> {
+        let _ = (service, service_key);
+        Err(no_metadata())
+    }
+
+    /// The value, or `None` when the key does not exist.
+    async fn meta_get(&self, service: &str, service_key: &str, key: &str) -> Result<Option<String>> {
+        let _ = (service, service_key, key);
+        Err(no_metadata())
+    }
+
+    /// Store a value; the last write wins.
+    async fn meta_put(&self, service: &str, service_key: &str, key: &str, value: &str) -> Result<()> {
+        let _ = (service, service_key, key, value);
+        Err(no_metadata())
+    }
+
+    /// Remove a key; removing one that does not exist is not an error.
+    async fn meta_delete(&self, service: &str, service_key: &str, key: &str) -> Result<()> {
+        let _ = (service, service_key, key);
         Err(no_metadata())
     }
 }
@@ -352,8 +366,8 @@ pub trait Snapshots: Send + Sync {
 }
 
 /// Everything a KairoX node needs from a backend.
-pub trait Storage: SeriesIndex + PointStore + MetaStore {}
-impl<T: SeriesIndex + PointStore + MetaStore> Storage for T {}
+pub trait Storage: SeriesIndex + PointStore + MetaStore + ServiceKeyStore {}
+impl<T: SeriesIndex + PointStore + MetaStore + ServiceKeyStore> Storage for T {}
 
 #[cfg(test)]
 mod tests {
