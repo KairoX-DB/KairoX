@@ -13,7 +13,9 @@ use kairox_cluster::async_trait;
 use kairox_cluster::membership::HeldQuery;
 use kairox_core::{Result, Tags, Timestamp, WriteBatch};
 use kairox_ingest::compression::Mode;
-use kairox_storage::{MetaStore, Metric, PointStore, ScanOptions, SeriesData, SeriesIndex, StorageTopology, TagFilter};
+use kairox_storage::{
+    MetaStore, Metric, PointStore, ScanOptions, SeriesData, SeriesIndex, ServiceKeyStore, StorageTopology, TagFilter,
+};
 use std::sync::Arc;
 
 /// Storage with the held readings of every node added to its answers.
@@ -160,6 +162,19 @@ impl MetaStore for LiveStore {
     fn metrics(&self) -> Vec<Metric> {
         self.0.store.metrics()
     }
+    async fn try_lease(&self, name: &str, holder: &str, ttl: std::time::Duration) -> Result<bool> {
+        self.0.store.try_lease(name, holder, ttl).await
+    }
+    async fn topology(&self) -> Result<Option<StorageTopology>> {
+        self.0.store.topology().await
+    }
+    async fn set_copies(&self, copies: u32) -> Result<Vec<String>> {
+        self.0.store.set_copies(copies).await
+    }
+}
+
+#[async_trait]
+impl ServiceKeyStore for LiveStore {
     async fn meta_service_keys(&self, service: &str) -> Result<Vec<String>> {
         self.0.store.meta_service_keys(service).await
     }
@@ -174,14 +189,5 @@ impl MetaStore for LiveStore {
     }
     async fn meta_delete(&self, service: &str, service_key: &str, key: &str) -> Result<()> {
         self.0.store.meta_delete(service, service_key, key).await
-    }
-    async fn try_lease(&self, name: &str, holder: &str, ttl: std::time::Duration) -> Result<bool> {
-        self.0.store.try_lease(name, holder, ttl).await
-    }
-    async fn topology(&self) -> Result<Option<StorageTopology>> {
-        self.0.store.topology().await
-    }
-    async fn set_copies(&self, copies: u32) -> Result<Vec<String>> {
-        self.0.store.set_copies(copies).await
     }
 }

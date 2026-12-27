@@ -9,7 +9,7 @@ use kairox_auth::{AccessMode, Security};
 use kairox_core::{Result, Tags, Timestamp, WriteBatch};
 use kairox_integration_tests::{delete, get, post_json};
 use kairox_storage::memory::MemoryStore;
-use kairox_storage::{MetaStore, PointStore, SeriesData, SeriesIndex, Storage, TagFilter};
+use kairox_storage::{MetaStore, PointStore, SeriesData, SeriesIndex, ServiceKeyStore, Storage, TagFilter};
 use serde_json::json;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -104,6 +104,8 @@ impl MetaStore for Slow {
     }
 }
 
+impl ServiceKeyStore for Slow {}
+
 #[tokio::test]
 async fn query_slots_protect_writes() {
     let limits =
@@ -151,7 +153,13 @@ async fn metadata_and_features() {
     assert_eq!(get(&app, "/api/v1/metadata/svc").await.1, json!({"results": ["k1", "k2"]}));
     assert_eq!(get(&app, "/api/v1/metadata/svc/k1").await.1, json!({"results": ["a", "b"]}));
     assert_eq!(send_text(&app, "GET", "/api/v1/metadata/svc/k1/a", "").await, (200, "hello".into()));
-    assert_eq!(send_text(&app, "GET", "/api/v1/metadata/svc/k1/zz", "").await.0, 404);
+    let missing = "/api/v1/metadata/svc/k1/zz";
+    assert_eq!(get(&app, missing).await, (404, json!({"errors": ["Key not found"]})));
+    let req = Request::get(missing).header("accept", "text/plain").body(Body::empty()).unwrap();
+    let (s, _, body) = kairox_integration_tests::send_full(&app, req).await;
+    assert_eq!((s, body), (404, serde_json::Value::Null), "no body for plain text");
+    assert_eq!(get(&app, "/api/v1/metadata/svc/k1?startsWith=b").await.1, json!({"results": ["b"]}));
+    assert_eq!(get(&app, "/api/v1/metadata/svc/k1?startsWith=%25").await.1, json!({"results": []}), "no wildcards");
     assert_eq!(send_text(&app, "DELETE", "/api/v1/metadata/svc/k1/b", "").await.0, 204);
     assert_eq!(get(&app, "/api/v1/metadata/svc/k1").await.1, json!({"results": ["a"]}));
     assert_eq!(get(&app, "/api/v1/metadata/none").await.1, json!({"results": []}));
@@ -232,6 +240,35 @@ async fn rollups_api() {
     assert_eq!(call("DELETE", format!("/api/v1/rollups/{id}"), None).await.0, 204);
     let (s, e) = get(&app, &format!("/api/v1/rollups/{id}")).await;
     assert_eq!((s, e), (404, json!({"errors": [format!("Resource not found for id {id}")]})));
+}
+
+/// Roll-ups keep their tasks and status in the service keystore.
+#[tokio::test]
+async fn rollups_survive_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let security = Arc::new(Security::in_memory(AccessMode::Passwordless));
+    security.setup(&security.setup_token().unwrap(), "rollup-test-pass").await.unwrap();
+    let start = || {
+        let store = Arc::new(MemoryStore::open(dir.path()).unwrap());
+        let opts =
+            ApiOptions { security: security.clone(), secure_cookie: false, ui_dir: None, admin: true, jobs: None };
+        router_with(Api::new(store, Limits::default()), opts)
+    };
+    let app = start();
+    let task = json!({"name": "hourly", "execution_interval": {"value": 1, "unit": "hours"},
+        "rollups": [{"save_as": "cpu.1h", "query": {"start_relative": {"value": 1, "unit": "days"},
+            "metrics": [{"name": "cpu", "aggregators": [{"name": "sum", "sampling": {"value": 1, "unit": "hours"}}]}]}}]});
+    let send = kairox_integration_tests::send_full;
+    let (s, _, made) = send(&app, admin_req("POST", "/api/v1/rollups", Some(task))).await;
+    assert_eq!(s, 200, "{made}");
+    let id = made["id"].as_str().unwrap();
+    assert_eq!(send(&app, admin_req("POST", &format!("/api/v1/rollups/{id}/run"), None)).await.0, 200);
+    let status = format!("/api/v1/rollups/status/{id}");
+    let before = (get(&app, "/api/v1/rollups").await, get(&app, &status).await);
+    assert_eq!((before.0.0, before.1.0), (200, 200));
+    drop(app);
+    let app = start();
+    assert_eq!((get(&app, "/api/v1/rollups").await, get(&app, &status).await), before);
 }
 
 #[tokio::test]

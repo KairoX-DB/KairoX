@@ -574,7 +574,7 @@ async fn prune(store: &crate::AppState, now: i64) -> kairox_core::Result<()> {
 /// What this node reads now (and, in a cluster, what every member reported).
 pub fn readings(api: &crate::Api) -> Vec<NodeReading> {
     let local = crate::cluster::node_stats(api);
-    let pct = |used: u64, total: u64| (total > 0).then(|| used as f64 * 100.0 / total as f64);
+    let pct = |used: u64, total: u64| (total > 0).then_some(used as f64 * 100.0 / total as f64);
     let host = api.stats.host_now();
     let backend = api.store.metrics();
     let get = |name: &str| backend.iter().find(|m| m.name == name).map(|m| m.value);

@@ -6713,7 +6713,10 @@ export interface operations {
     };
     meta_keys: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Only keys starting with this */
+                startsWith?: string;
+            };
             header?: never;
             path: {
                 service: string;
@@ -6759,7 +6762,9 @@ export interface operations {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["Errors"];
+                };
             };
         };
     };

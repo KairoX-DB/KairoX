@@ -11,6 +11,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use kairox_query::rollup;
+use kairox_storage::ServiceKeyStore;
 use serde_json::{Value as J, json};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -37,12 +38,12 @@ fn rfc3339(ms: i64) -> String {
     jiff::Timestamp::from_millisecond(ms).map(|t| t.to_string()).unwrap_or_default()
 }
 
-async fn load(store: &AppState, id: &str) -> kairox_core::Result<Option<J>> {
+async fn load(store: &dyn ServiceKeyStore, id: &str) -> kairox_core::Result<Option<J>> {
     Ok(store.meta_get(SERVICE, TASK, id).await?.and_then(|s| serde_json::from_str(&s).ok()))
 }
 
 /// Every task, oldest id order.
-pub async fn tasks(store: &AppState) -> kairox_core::Result<Vec<(String, J)>> {
+pub async fn tasks(store: &dyn ServiceKeyStore) -> kairox_core::Result<Vec<(String, J)>> {
     let mut out = Vec::new();
     for id in store.meta_keys(SERVICE, TASK).await? {
         if let Some(t) = load(store, &id).await? {
@@ -108,7 +109,7 @@ pub fn spawn_scheduler(
                 next.clear();
                 continue;
             }
-            let list = match tasks(&store).await {
+            let list = match tasks(store.as_ref()).await {
                 Ok(l) => l,
                 Err(e) => {
                     tracing::warn!("roll-ups: list tasks: {e}");
@@ -142,7 +143,7 @@ pub fn spawn_scheduler(
 }
 
 pub async fn list(State(api): State<Ctx>) -> Response {
-    match tasks(&api.store).await {
+    match tasks(api.store.as_ref()).await {
         Ok(l) => Json(l.iter().map(|(id, b)| rollup::with_id(b, id)).collect::<Vec<_>>()).into_response(),
         Err(e) => storage_error(e),
     }
@@ -169,7 +170,7 @@ pub async fn create(State(api): State<Ctx>, Json(body): Json<J>) -> Response {
 }
 
 pub async fn get_one(State(api): State<Ctx>, Path(id): Path<String>) -> Response {
-    match load(&api.store, &id).await {
+    match load(api.store.as_ref(), &id).await {
         Ok(Some(t)) => Json(t).into_response(),
         Ok(None) => not_found(&id),
         Err(e) => storage_error(e),
@@ -177,7 +178,7 @@ pub async fn get_one(State(api): State<Ctx>, Path(id): Path<String>) -> Response
 }
 
 pub async fn update(State(api): State<Ctx>, Path(id): Path<String>, Json(body): Json<J>) -> Response {
-    match load(&api.store, &id).await {
+    match load(api.store.as_ref(), &id).await {
         Ok(Some(_)) => save(&api, &id, body).await,
         Ok(None) => not_found(&id),
         Err(e) => storage_error(e),
@@ -185,7 +186,7 @@ pub async fn update(State(api): State<Ctx>, Path(id): Path<String>, Json(body): 
 }
 
 pub async fn remove(State(api): State<Ctx>, Path(id): Path<String>) -> Response {
-    match load(&api.store, &id).await {
+    match load(api.store.as_ref(), &id).await {
         Ok(Some(_)) => {}
         Ok(None) => return not_found(&id),
         Err(e) => return storage_error(e),
@@ -214,7 +215,7 @@ pub async fn status(State(api): State<Ctx>, Path(id): Path<String>) -> Response 
 
 /// KairoX extension: run a task now.
 pub async fn run_now(State(api): State<Ctx>, Path(id): Path<String>) -> Response {
-    let body = match load(&api.store, &id).await {
+    let body = match load(api.store.as_ref(), &id).await {
         Ok(Some(t)) => t,
         Ok(None) => return not_found(&id),
         Err(e) => return storage_error(e),

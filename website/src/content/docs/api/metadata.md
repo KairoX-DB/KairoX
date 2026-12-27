@@ -59,8 +59,8 @@ are grouped by a service and a service key. Values are plain text, up to 1 MiB.
 | Endpoint | Needs | Answer |
 |---|---|---|
 | `GET /api/v1/metadata/{service}` | read | `{"results": [service keys]}`, sorted |
-| `GET /api/v1/metadata/{service}/{serviceKey}` | read | `{"results": [keys]}`, sorted |
-| `GET /api/v1/metadata/{service}/{serviceKey}/{key}` | read | The value as text, or `404` |
+| `GET /api/v1/metadata/{service}/{serviceKey}` | read | `{"results": [keys]}`, sorted; `?startsWith=` filters them |
+| `GET /api/v1/metadata/{service}/{serviceKey}/{key}` | read | The value as text, or `404` with `Key not found` |
 | `POST /api/v1/metadata/{service}/{serviceKey}/{key}` | write | Body: the value. `204` |
 | `DELETE /api/v1/metadata/{service}/{serviceKey}/{key}` | write | `204` |
 

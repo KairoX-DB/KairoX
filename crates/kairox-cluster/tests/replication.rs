@@ -8,7 +8,7 @@ use kairox_cluster::{Cluster, ClusterConfig, DiscoveryConfig, NodeRole, rpc};
 use kairox_core::{Error, Point, Result, Tags, Timestamp, Value, WriteBatch};
 use kairox_storage::buffered::{BufferConfig, BufferedStore, ReplicaSink, ReplicationAck, ReplicationConfig};
 use kairox_storage::memory::MemoryStore;
-use kairox_storage::{MetaStore, PointStore, SeriesData, SeriesIndex, TagFilter};
+use kairox_storage::{MetaStore, PointStore, SeriesData, SeriesIndex, ServiceKeyStore, TagFilter};
 use kairox_wal::WalConfig;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Weak};
@@ -64,6 +64,8 @@ impl MetaStore for Db {
         if self.up.load(Ordering::SeqCst) { Ok(()) } else { Err(Error::Unavailable("down".into())) }
     }
 }
+
+impl ServiceKeyStore for Db {}
 
 struct Writer(Arc<BufferedStore<Db>>);
 

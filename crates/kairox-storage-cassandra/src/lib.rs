@@ -41,7 +41,7 @@
 use async_trait::async_trait;
 use futures::{StreamExt, TryStreamExt, stream};
 use kairox_core::{Error, Point, Quality, Result, Tags, Timestamp, Value, WriteBatch};
-use kairox_storage::{MetaStore, PointStore, ScanOptions, SeriesData, SeriesIndex, TagFilter};
+use kairox_storage::{MetaStore, PointStore, ScanOptions, SeriesData, SeriesIndex, ServiceKeyStore, TagFilter};
 use roaring::RoaringTreemap;
 use scylla::client::execution_profile::{ExecutionProfile, ExecutionProfileHandle};
 use scylla::client::session::Session;
@@ -1734,6 +1734,31 @@ impl MetaStore for CassandraStore {
         applied(r)
     }
 
+    async fn status(&self) -> Vec<String> {
+        let version = async {
+            let c = self.conn().await?;
+            let r = c
+                .session
+                .execute_unpaged(&c.st.release_version, &[])
+                .await
+                .map_err(unavailable)?
+                .into_rows_result()
+                .map_err(err)?;
+            let v = r.maybe_first_row::<(String,)>().map_err(err)?;
+            Ok::<_, Error>(v.map(|v| v.0).unwrap_or_default())
+        };
+        match version.await {
+            Ok(v) => vec![format!(
+                "Datastore-Query: OK (Cassandra {v}, keyspace {}, write dc {})",
+                self.cfg.keyspace, self.cfg.write_datacenter
+            )],
+            Err(e) => vec![format!("Datastore-Query: FAIL ({e})")],
+        }
+    }
+}
+
+#[async_trait]
+impl ServiceKeyStore for CassandraStore {
     // Rows are clustered by service key then key, so results come sorted.
     async fn meta_service_keys(&self, service: &str) -> Result<Vec<String>> {
         self.meta_strings(true, vec![service.to_string()]).await
@@ -1767,28 +1792,6 @@ impl MetaStore for CassandraStore {
         let st = &self.meta_stmts(c).await?.del;
         c.session.execute_unpaged(st, (service, service_key, key)).await.map_err(unavailable)?;
         Ok(())
-    }
-
-    async fn status(&self) -> Vec<String> {
-        let version = async {
-            let c = self.conn().await?;
-            let r = c
-                .session
-                .execute_unpaged(&c.st.release_version, &[])
-                .await
-                .map_err(unavailable)?
-                .into_rows_result()
-                .map_err(err)?;
-            let v = r.maybe_first_row::<(String,)>().map_err(err)?;
-            Ok::<_, Error>(v.map(|v| v.0).unwrap_or_default())
-        };
-        match version.await {
-            Ok(v) => vec![format!(
-                "Datastore-Query: OK (Cassandra {v}, keyspace {}, write dc {})",
-                self.cfg.keyspace, self.cfg.write_datacenter
-            )],
-            Err(e) => vec![format!("Datastore-Query: FAIL ({e})")],
-        }
     }
 }
 

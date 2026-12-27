@@ -7,7 +7,10 @@
 //! others, whichever endpoint the request came through (queries, tag
 //! queries, metric and tag listings, exports, asset values, deletes).
 
-use crate::{MetaStore, Metric, PointStore, ScanOptions, SeriesData, SeriesIndex, Storage, StorageTopology, TagFilter};
+use crate::{
+    MetaStore, Metric, PointStore, ScanOptions, SeriesData, SeriesIndex, ServiceKeyStore, Storage, StorageTopology,
+    TagFilter,
+};
 use async_trait::async_trait;
 use futures::{StreamExt, TryStreamExt};
 use kairox_core::{Error, Result, Tags, Timestamp, WriteBatch};
@@ -277,6 +280,16 @@ impl MetaStore for ScopedStore {
     fn metrics(&self) -> Vec<Metric> {
         self.inner.metrics()
     }
+    async fn try_lease(&self, name: &str, holder: &str, ttl: std::time::Duration) -> Result<bool> {
+        self.inner.try_lease(name, holder, ttl).await
+    }
+    async fn topology(&self) -> Result<Option<StorageTopology>> {
+        self.inner.topology().await
+    }
+}
+
+#[async_trait]
+impl ServiceKeyStore for ScopedStore {
     async fn meta_service_keys(&self, service: &str) -> Result<Vec<String>> {
         self.inner.meta_service_keys(service).await
     }
@@ -291,12 +304,6 @@ impl MetaStore for ScopedStore {
     }
     async fn meta_delete(&self, service: &str, service_key: &str, key: &str) -> Result<()> {
         self.inner.meta_delete(service, service_key, key).await
-    }
-    async fn try_lease(&self, name: &str, holder: &str, ttl: std::time::Duration) -> Result<bool> {
-        self.inner.try_lease(name, holder, ttl).await
-    }
-    async fn topology(&self) -> Result<Option<StorageTopology>> {
-        self.inner.topology().await
     }
 }
 

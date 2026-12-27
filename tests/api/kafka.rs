@@ -252,6 +252,10 @@ impl kairox_storage::MetaStore for Failing {
     async fn health(&self) -> kairox_core::Result<()> {
         Ok(())
     }
+}
+
+#[async_trait::async_trait]
+impl kairox_storage::ServiceKeyStore for Failing {
     async fn meta_get(&self, s: &str, k: &str, key: &str) -> kairox_core::Result<Option<String>> {
         self.inner.meta_get(s, k, key).await
     }
