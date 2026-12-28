@@ -284,14 +284,23 @@ export function rangeLabel(r: Range): string {
  * uPlot's aligned format: shared x (seconds), one y array per result.
  * Booleans plot as 0 and 1; text values (states) as 0, 1, 2... in the
  * order each state first appears, so state changes show as steps.
+ *
+ * Raw values carry a quality: one of bad quality is a gap (`null`), which
+ * breaks the line, while a time only another line has is `undefined`, which
+ * does not. After aggregators such a time is a gap too: a bucket without data.
  */
-export function alignSeries(results: QueryResult[]): [number[], ...(number | null)[][]] {
+export function alignSeries(results: QueryResult[]): [number[], ...(number | null | undefined)[][]] {
   const xs = [...new Set(results.flatMap((r) => r.values.map(([t]) => t)))].sort((a, b) => a - b)
   const index = new Map(xs.map((t, i) => [t, i]))
   const ys = results.map((r) => {
-    const y: (number | null)[] = new Array<number | null>(xs.length).fill(null)
+    const readings = (r.values as DataPoint[]).some(([, , q]) => q !== undefined)
+    const y = new Array<number | null | undefined>(xs.length).fill(readings ? undefined : null)
     const states = new Map<string, number>()
-    for (const [t, v] of r.values as DataPoint[]) {
+    for (const [t, v, q] of r.values as DataPoint[]) {
+      if (q === 'bad') {
+        y[index.get(t)!] = null
+        continue
+      }
       let n: number | null
       if (typeof v === 'boolean') n = v ? 1 : 0
       else if (typeof v === 'string') {

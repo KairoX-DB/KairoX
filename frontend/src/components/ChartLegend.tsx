@@ -13,7 +13,7 @@ interface Props {
   /** Full labels, unique: the tooltip, and the key in `hidden`. */
   labels: string[]
   colors: string[]
-  data: [number[], ...(number | null)[][]]
+  data: [number[], ...(number | null | undefined)[][]]
   hidden: ReadonlySet<string>
   onHidden: (hidden: ReadonlySet<string>) => void
   onHighlight: (i: number | null) => void

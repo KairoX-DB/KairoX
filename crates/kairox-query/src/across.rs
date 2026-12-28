@@ -18,7 +18,7 @@
 //! the bucket end. A series without a value in a bucket is left out of that
 //! bucket; `series_count` in the answer says how many took part.
 
-use crate::agg::{Aggregator, GAP, RangeKind, is_gap};
+use crate::agg::{self, Aggregator, GAP, RangeKind, is_gap};
 use crate::group::Pt;
 use kairox_core::{Quality, Value};
 use serde::Deserialize;
@@ -123,19 +123,20 @@ impl Combined {
     /// Run `chain` on each series of `points` (sorted by time) and combine
     /// the results per timestamp. Text values are left out.
     pub fn new(chain: &[Aggregator], points: Vec<Pt>, start: i64, end: i64) -> Combined {
-        let mut by_series: BTreeMap<usize, Vec<(i64, Value)>> = BTreeMap::new();
+        // Per series, its good points and the times of its bad ones.
+        type Series = (Vec<(i64, Value)>, Vec<i64>);
+        let mut by_series: BTreeMap<usize, Series> = BTreeMap::new();
         for (t, rank, v, quality, _) in points {
-            let series = by_series.entry(rank).or_default();
-            if quality != Quality::Bad {
-                series.push((t, v));
+            let (good, breaks) = by_series.entry(rank).or_default();
+            if quality == Quality::Bad {
+                breaks.push(t);
+            } else {
+                good.push((t, v));
             }
         }
-        Combined::of(by_series.into_values().map(|mut values| {
-            for a in chain {
-                values = a.apply(&values, start, end);
-            }
-            values
-        }))
+        Combined::of(
+            by_series.into_values().map(|(values, breaks)| agg::run(chain, values, &breaks, start, end, |_, _| {})),
+        )
     }
 
     /// Step 2 only: combine series that went through the chain.

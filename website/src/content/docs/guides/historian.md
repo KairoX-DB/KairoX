@@ -44,7 +44,15 @@ can pass the code through.
   never pulled down by a sensor fault.
 - **Raw queries** return the quality with `"include_quality": true`; values
   come back as `[timestamp, value, quality]`.
-- The **Query Explorer** marks bad and uncertain points on the chart.
+- **Time-weighted aggregates stop at a bad value.** `twa`, `interpolate`,
+  `at_time` and `duration_in_state` leave out the time from a bad value to the
+  next good one. See [Gaps](../../reference/aggregators/historian/).
+- In the **Query Explorer** the line of raw values breaks at a bad value, and
+  the table marks bad and uncertain ones.
+
+So a collector that loses its device can write one bad value, and everyone
+sees missing data instead of a flat line. The OPC UA connector does this by
+itself.
 
 ## Source and server timestamps
 

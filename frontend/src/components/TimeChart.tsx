@@ -18,7 +18,7 @@ export interface SeriesStyle {
 
 export interface TimeChartProps {
   /** uPlot's aligned data: x in seconds, then one array per series. */
-  data: [number[], ...(number | null)[][]]
+  data: [number[], ...(number | null | undefined)[][]]
   series: SeriesStyle[]
   /** Format y-axis ticks (left, right). */
   format?: [(v: number) => string, ((v: number) => string)?]

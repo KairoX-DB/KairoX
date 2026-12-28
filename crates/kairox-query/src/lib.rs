@@ -3,8 +3,9 @@
 //! bin ([`group`]), the aggregator chain ([`agg`]), limit and order.
 //!
 //! Data quality (KairoX extension): values with bad quality are left out
-//! before aggregators run, as OPC UA aggregates do; raw queries return every
-//! value. `"include_quality": true` on a raw metric query returns values as
+//! before aggregators run, as OPC UA aggregates do, and the historian
+//! aggregates do not reach across them ([`historian`]); raw queries return
+//! every value. `"include_quality": true` on a raw metric query returns values as
 //! `[timestamp, value, quality]`; `"include_server_time": true` as
 //! `[timestamp, value, quality, server_timestamp]` (`null` when the value
 //! has none). The timestamp is always the source timestamp.
@@ -513,7 +514,7 @@ async fn run_metric<S: Storage + ?Sized>(
             if across.is_empty() {
                 // One series per group; its first aggregator has run.
                 for values in g.series {
-                    let values = run_chain(m, &aggs[1..], &g.key, values, start, end, &mut answers.saves);
+                    let values = run_chain(m, &aggs[1..], &g.key, values, &[], start, end, &mut answers.saves);
                     answers.values(&tags, group_by.clone(), rendered(values, desc));
                 }
             } else {
@@ -709,25 +710,34 @@ fn render(
         }
         return out;
     }
-    let values: Vec<(i64, Value)> = points.into_iter().filter(|p| p.3 != Quality::Bad).map(|p| (p.0, p.2)).collect();
-    rendered(run_chain(m, aggs, group_key, values, start, end, saves), desc)
+    // Where several series share a group, or a grouper split the points, a bad
+    // value does not mean that nothing is known at that time.
+    let one_series = m.group_by.iter().all(|g| g.name == "tag") && points.windows(2).all(|w| w[0].1 == w[1].1);
+    let mut breaks = Vec::new();
+    let mut values = Vec::with_capacity(points.len());
+    for (t, _, v, quality, _) in points {
+        if quality != Quality::Bad {
+            values.push((t, v));
+        } else if one_series {
+            breaks.push(t);
+        }
+    }
+    rendered(run_chain(m, aggs, group_key, values, &breaks, start, end, saves), desc)
 }
 
-/// Run `aggs` in order, collecting `save_as` writes.
+/// Run `aggs` in order ([`agg::run`]), collecting `save_as` writes.
+#[allow(clippy::too_many_arguments)]
 fn run_chain(
     m: &MetricQuery,
     aggs: &[Aggregator],
     group_key: &BTreeMap<String, String>,
-    mut values: Vec<(i64, Value)>,
+    values: Vec<(i64, Value)>,
+    breaks: &[i64],
     start: i64,
     end: i64,
     saves: &mut Vec<WriteBatch>,
 ) -> Vec<(i64, Value)> {
-    for a in aggs {
-        values = a.apply(&values, start, end);
-        save(m, a, group_key, None, &values, saves);
-    }
-    values
+    agg::run(aggs, values, breaks, start, end, |a, values| save(m, a, group_key, None, values, saves))
 }
 
 /// `[timestamp, value]` pairs in the order asked for.
