@@ -20,6 +20,10 @@ All notable changes to KairoX are recorded here. The format follows
   short names (`Pune`, not `aqms.pm10 {city=Pune}`), a colour for each line, a
   search, and buttons to hide lines or show only one.
 - Charts show the date and time at the cursor.
+- Query Explorer: the slot time zone list has India as `Asia/Kolkata` (it was only
+  under the old name `Asia/Calcutta`). Zones can be found by country, short name
+  or offset (`India`, `IST`, `+05:30`), and this computer's zone is at the top.
+  Each zone shows its difference to UTC.
 - Chart axes: the date no longer overlaps the time, and the text is no longer tiny
   on high-resolution screens.
 - With swinging-door compression, the newest reading now shows at once on

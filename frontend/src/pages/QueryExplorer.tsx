@@ -46,6 +46,7 @@ import {
   type Unit,
   UNITS,
 } from '../query/build.ts'
+import { allTimeZones } from '../query/timeZones.ts'
 import type { HelpTopic } from '../help/topics.tsx'
 import { aggChain, aggDetail, BY_NAME, CATALOG } from '../query/catalog.ts'
 
@@ -71,13 +72,6 @@ const ALIGN: { value: AggRow['align']; label: string }[] = [
   { value: 'end', label: 'Slot end' },
   { value: 'none', label: 'First point' },
 ]
-const TIME_ZONES: string[] = (() => {
-  try {
-    return Intl.supportedValuesOf('timeZone')
-  } catch {
-    return []
-  }
-})()
 const localInput = (d: Date) => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16)
 const num = (v: number) =>
   Math.abs(v) >= 1e6 ? `${(v / 1e6).toFixed(2)}M` : Math.abs(v) >= 1e4 ? `${(v / 1e3).toFixed(1)}k` : `${+v.toFixed(2)}`
@@ -859,8 +853,7 @@ export default function QueryExplorer() {
                   <div className="flex-fill min-w-0">
                     <Combobox
                       value={state.timeZone}
-                      options={TIME_ZONES}
-                      free
+                      options={allTimeZones()}
                       onChange={(z) => update({ timeZone: z })}
                       placeholder="UTC"
                       ariaLabel="Time zone"

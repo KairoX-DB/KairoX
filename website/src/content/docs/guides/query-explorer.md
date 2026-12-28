@@ -64,6 +64,11 @@ To choose how several series are combined, see
 [Across series](#across-series). Every aggregator has a worked example in the
 [reference](../../reference/aggregators/).
 
+**Slot time zone** decides where a day or an hour starts. In UTC, a daily
+average for a plant in India runs from 5:30 to 5:30. Choose
+`Asia/Kolkata (+05:30)` and it runs from midnight to midnight. Type a city, a
+country, a short name or a difference: `kolkata`, `India`, `IST` or `+5:30`.
+
 ### Order matters
 
 Aggregators run from top to bottom, each on the result of the one above. For
