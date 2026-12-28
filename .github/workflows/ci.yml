@@ -3,7 +3,11 @@ name: CI
 # The "changes" job looks at which files changed and the other jobs run only
 # if those files affect them: scripts/ci/changed-areas.sh has the rules. A
 # change to the website, docs or README runs no Rust, Cassandra or Docker job.
-# "Run workflow" runs every job.
+#
+# Pull requests skip the two slow release builds, the Docker image and the
+# benchmarks; they run after the merge, on main. A pull request that changes
+# the Dockerfile still builds the image, in bundle.yml. "Run workflow" on a
+# branch runs every job.
 on:
   push:
     branches: [main]
@@ -63,7 +67,9 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked
       - run: cargo test --workspace --locked
+      # Clippy above already type-checks the benchmarks on pull requests.
       - name: Benchmarks compile
+        if: github.event_name != 'pull_request'
         run: cargo bench -p kairox-benches --no-run --locked
 
   cassandra:
@@ -135,8 +141,9 @@ jobs:
     name: Docker image builds
     runs-on: ubuntu-latest
     needs: [changes, rust, frontend]
-    # Still builds when rust or frontend was skipped, but not when one failed.
-    if: ${{ !failure() && !cancelled() && needs.changes.outputs.docker == 'true' }}
+    # Not on pull requests. Still builds when rust or frontend was skipped, but
+    # not when one failed.
+    if: ${{ !failure() && !cancelled() && github.event_name != 'pull_request' && needs.changes.outputs.docker == 'true' }}
     steps:
       - uses: actions/checkout@v7
       - uses: docker/setup-buildx-action@v3
