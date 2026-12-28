@@ -389,7 +389,8 @@ mod tests {
     #[tokio::test]
     async fn unknown_names_and_the_builtin_admin() {
         let s = with_user(Arc::new(MemorySecretStore::default())).await;
-        s.setup(&s.setup_token().unwrap(), "admin password 12").await.unwrap();
+        let (pw, wrong) = (crate::security::random_id(), crate::security::random_id());
+        s.setup(&s.setup_token().unwrap(), &pw).await.unwrap();
         // A name that is no account locks the same way (nothing is stored).
         for _ in 0..3 {
             let _ = s.login_from("nobody", "x", "10.1.1.1").await;
@@ -400,30 +401,30 @@ mod tests {
         assert!(s.store.list().await.unwrap().iter().all(|(k, _)| !k.contains("nobody")));
         // The built-in admin is locked from the network, never from the server itself.
         for _ in 0..3 {
-            let _ = s.login_from(ADMIN_USER, "wrong", "192.0.2.10").await;
+            let _ = s.login_from(ADMIN_USER, &wrong, "192.0.2.10").await;
         }
-        assert!(s.login_from(ADMIN_USER, "admin password 12", "192.0.2.10").await.is_err());
-        assert!(s.login_from(ADMIN_USER, "admin password 12", "127.0.0.1").await.is_ok(), "loopback recovers");
+        assert!(s.login_from(ADMIN_USER, &pw, "192.0.2.10").await.is_err());
+        assert!(s.login_from(ADMIN_USER, &pw, "127.0.0.1").await.is_ok(), "loopback recovers");
         assert!(s.lockouts().is_empty(), "and the sign-in cleared the lock");
-        assert!(s.login_from(ADMIN_USER, "admin password 12", "192.0.2.10").await.is_ok());
+        assert!(s.login_from(ADMIN_USER, &pw, "192.0.2.10").await.is_ok());
         // On the server itself wrong passwords slow the next tries down.
         for _ in 0..3 {
-            let _ = s.login_from(ADMIN_USER, "wrong", "127.0.0.1").await;
+            let _ = s.login_from(ADMIN_USER, &wrong, "127.0.0.1").await;
         }
-        let e = s.login_from(ADMIN_USER, "admin password 12", "127.0.0.1").await.unwrap_err();
+        let e = s.login_from(ADMIN_USER, &pw, "127.0.0.1").await.unwrap_err();
         assert!(matches!(&e, AuthError::Unauthenticated(m) if m.contains("too many wrong passwords")), "{e:?}");
         // The wait ends by itself, and `kairox unlock admin` ends it at once.
         lock(&s.lockout.local_admin).1 = Instant::now().checked_sub(LOCAL_ADMIN_EVERY);
-        assert!(s.login_from(ADMIN_USER, "wrong", "::1").await.is_err());
-        assert!(s.login_from(ADMIN_USER, "admin password 12", "::1").await.is_err(), "one try at a time");
+        assert!(s.login_from(ADMIN_USER, &wrong, "::1").await.is_err());
+        assert!(s.login_from(ADMIN_USER, &pw, "::1").await.is_err(), "one try at a time");
         s.unlock(ADMIN_USER).await.unwrap();
-        assert!(s.login_from(ADMIN_USER, "admin password 12", "127.0.0.1").await.is_ok());
+        assert!(s.login_from(ADMIN_USER, &pw, "127.0.0.1").await.is_ok());
         // Through a proxy on the server it is an ordinary remote sign-in.
         for _ in 0..3 {
-            let _ = s.login_from(ADMIN_USER, "wrong", "127.0.0.1 (proxy)").await;
+            let _ = s.login_from(ADMIN_USER, &wrong, "127.0.0.1 (proxy)").await;
         }
-        assert!(s.login_from(ADMIN_USER, "admin password 12", "127.0.0.1 (proxy)").await.is_err());
-        assert!(s.login_from(ADMIN_USER, "admin password 12", "127.0.0.1").await.is_ok(), "recovery still works");
+        assert!(s.login_from(ADMIN_USER, &pw, "127.0.0.1 (proxy)").await.is_err());
+        assert!(s.login_from(ADMIN_USER, &pw, "127.0.0.1").await.is_ok(), "recovery still works");
     }
 
     fn base64_of(u: &str, p: &str) -> String {
