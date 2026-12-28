@@ -172,11 +172,16 @@ pub fn need_for(method: &Method, path: &str) -> Need {
     if first == "assets" && method != Method::GET {
         return Need::Write;
     }
-    if let Some(m) = api.strip_prefix("metadata/")
-        && (method == Method::POST || method == Method::DELETE)
-    {
-        // Services starting with `_` hold KairoX's own records (rollups).
-        return if decoded(m).starts_with('_') { Need::Admin } else { Need::Write };
+    if let Some(m) = api.strip_prefix("metadata/") {
+        // Services starting with `_` hold KairoX's own records (roll-ups,
+        // alert rules, assets); they have their own endpoints, which show
+        // each caller only what it may see.
+        if decoded(m).starts_with('_') {
+            return Need::Admin;
+        }
+        if method == Method::POST || method == Method::DELETE {
+            return Need::Write;
+        }
     }
     match (method, api) {
         (&Method::POST, "annotations") => Need::Write,
@@ -310,6 +315,13 @@ impl Access {
         self.security.check_metrics(&self.principal, metrics, perm).map_err(auth_error)
     }
 
+    /// The caller may read every one of `metrics`, so it may see a record
+    /// that names them.
+    pub fn sees(&self, metrics: Vec<String>) -> bool {
+        let n = metrics.len();
+        self.readable(metrics).len() == n
+    }
+
     /// 401 or 403 unless the caller is an administrator.
     pub fn admin(&self) -> Result<(), Response> {
         self.security.authorize(&self.principal, Need::Admin).map_err(auth_error)
@@ -403,8 +415,29 @@ fn now_ms() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
 }
 
+/// The client address. A proxy on this server connects from a loopback
+/// address too, but its clients are not on the server itself: they do not
+/// get what only local clients may do.
 fn source(req: &Request) -> String {
-    req.extensions().get::<ConnectInfo<SocketAddr>>().map(|c| c.0.ip().to_string()).unwrap_or_default()
+    let Some(ip) = req.extensions().get::<ConnectInfo<SocketAddr>>().map(|c| c.0.ip()) else {
+        return String::new();
+    };
+    if ip.is_loopback() && proxied(req.headers()) { format!("{ip} (proxy)") } else { ip.to_string() }
+}
+
+/// A reverse proxy passed this request on.
+pub(crate) fn proxied(headers: &HeaderMap) -> bool {
+    ["forwarded", "x-forwarded-for", "x-forwarded-host", "x-forwarded-proto", "x-real-ip", "via"]
+        .iter()
+        .any(|h| headers.contains_key(*h))
+}
+
+/// The browser reached this server over HTTPS that ends at a proxy: the
+/// proxy says so, or the page that sent the request was loaded that way.
+fn https_at_proxy(headers: &HeaderMap) -> bool {
+    let text = |h: &str| headers.get(h).and_then(|v| v.to_str().ok()).map(|v| v.trim().to_ascii_lowercase());
+    text("x-forwarded-proto").is_some_and(|p| p.split(',').next().is_some_and(|p| p.trim() == "https"))
+        || text("origin").is_some_and(|o| o.starts_with("https://"))
 }
 
 impl AuthState {
@@ -508,9 +541,14 @@ pub async fn middleware(State(st): State<AuthState>, req: Request, next: Next) -
     // sign-in box and then sends those credentials with every request
     // (which also defeats signing out). API clients still get the header.
     let from_ui = req.headers().contains_key("x-requested-with") || cookie(req.headers(), SESSION_COOKIE).is_some();
+    // Answers depend on who asks: browsers and proxies must not keep them.
+    let private = req.uri().path().starts_with("/api/") || req.uri().path() == "/metrics";
     let mut res = authenticated(st, req, next).await;
     if from_ui {
         res.headers_mut().remove(header::WWW_AUTHENTICATE);
+    }
+    if private {
+        res.headers_mut().entry(header::CACHE_CONTROL).or_insert(HeaderValue::from_static("no-store"));
     }
     res
 }
@@ -766,6 +804,7 @@ pub(crate) fn internal(e: impl std::fmt::Display) -> Response {
 
 async fn status(State(st): State<AuthState>, req: Request) -> Response {
     let principal = req.extensions().get::<Principal>().cloned().unwrap_or(Principal::Anonymous);
+    let can_write = st.security.authorize(&principal, Need::Write).is_ok();
     let who = match principal {
         Principal::Anonymous => json!({ "kind": "anonymous" }),
         Principal::Admin => json!({ "kind": "admin" }),
@@ -783,6 +822,7 @@ async fn status(State(st): State<AuthState>, req: Request) -> Response {
     let (banner, must_accept) = st.security.login_banner();
     Json(json!({
         "access_mode": st.security.mode(),
+        "can_write": can_write,
         "setup_required": st.security.ready() && !st.security.admin_set(),
         "ready": st.security.ready(),
         "principal": who,
@@ -842,14 +882,15 @@ fn admin() -> String {
     kairox_auth::security::ADMIN_USER.to_string()
 }
 
-fn session_cookie(st: &AuthState, value: &str, max_age: u64) -> HeaderValue {
-    let secure = if st.secure_cookie { "; Secure" } else { "" };
+fn session_cookie(st: &AuthState, https: bool, value: &str, max_age: u64) -> HeaderValue {
+    let secure = if st.secure_cookie || https { "; Secure" } else { "" };
     let c = format!("{SESSION_COOKIE}={value}; Path=/; HttpOnly; SameSite=Strict; Max-Age={max_age}{secure}");
     HeaderValue::from_str(&c).unwrap_or_else(|_| HeaderValue::from_static(""))
 }
 
 async fn login(State(st): State<AuthState>, req: Request) -> Response {
     let src = source(&req);
+    let https = https_at_proxy(req.headers());
     let body = match axum::body::to_bytes(req.into_body(), 64 << 10).await {
         Ok(b) => b,
         Err(e) => return bad_request(e.to_string()),
@@ -900,7 +941,7 @@ async fn login(State(st): State<AuthState>, req: Request) -> Response {
         Ok(token) => {
             let mut r = StatusCode::NO_CONTENT.into_response();
             let ttl = kairox_auth::security::SESSION_TTL.as_secs();
-            r.headers_mut().insert(header::SET_COOKIE, session_cookie(&st, &token, ttl));
+            r.headers_mut().insert(header::SET_COOKIE, session_cookie(&st, https, &token, ttl));
             r
         }
         Err(e) => auth_error(e),
@@ -912,7 +953,7 @@ async fn logout(State(st): State<AuthState>, headers: HeaderMap) -> Response {
         st.security.logout(s);
     }
     let mut r = StatusCode::NO_CONTENT.into_response();
-    r.headers_mut().insert(header::SET_COOKIE, session_cookie(&st, "", 0));
+    r.headers_mut().insert(header::SET_COOKIE, session_cookie(&st, https_at_proxy(&headers), "", 0));
     r
 }
 

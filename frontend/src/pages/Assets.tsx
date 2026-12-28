@@ -47,10 +47,9 @@ function useAssets() {
   return useQuery({ queryKey: ['assets'], queryFn: () => api.assets(), refetchInterval: 60_000 })
 }
 
-/** Edit controls: shown unless the server needs a login nobody gave (it still checks every change). */
+/** Edit controls: shown to people who may write something (the server still checks every change). */
 function useCanEdit() {
-  const auth = useAuth()
-  return auth.isAdmin || auth.signedIn || auth.status?.access_mode !== 'authenticated'
+  return useAuth().status?.can_write ?? false
 }
 
 function LevelBadge({ level, levels }: { level: string; levels: Map<string, AssetLevelInfo> }) {

@@ -1,6 +1,6 @@
 import type { Icon } from '@tabler/icons-react'
 import { Fragment, type ReactNode } from 'react'
-import { NavLink, Outlet } from 'react-router'
+import { NavLink, Outlet, matchPath, useLocation } from 'react-router'
 import { useAuth } from '../auth.tsx'
 import type { HelpTopic } from '../help/topics.tsx'
 import { Help } from './Help.tsx'
@@ -10,7 +10,7 @@ export interface SectionItem {
   to: string
   label: string
   icon: Icon
-  /** Hidden from signed-out and read-only users. */
+  /** For administrators: others do not see the item, and its page says so when opened by address. */
   adminOnly?: boolean
   /** Small text under the label, e.g. a count. */
   hint?: ReactNode
@@ -40,6 +40,9 @@ export default function SectionLayout({
   description?: ReactNode
 }) {
   const auth = useAuth()
+  const { pathname } = useLocation()
+  const here = items.find((i) => matchPath(i.to ? `${base}/${i.to}` : base, pathname))
+  const refused = here?.adminOnly && !auth.isAdmin
   const visible = items.filter((i) => !i.adminOnly || auth.isAdmin)
   return (
     <div className="kx-section">
@@ -60,7 +63,18 @@ export default function SectionLayout({
         {description && <div className="kx-side-note">{description}</div>}
       </nav>
       <div className="kx-section-body">
-        <Outlet />
+        {refused ? auth.status && <NeedsAdmin /> : <Outlet />}
+      </div>
+    </div>
+  )
+}
+
+/** Shown in place of a page only administrators may use. */
+export function NeedsAdmin() {
+  return (
+    <div className="kx-glass kx-panel kx-empty">
+      <div className="fw-semibold" style={{ color: 'var(--kx-text)', fontSize: 16 }}>
+        This page needs an administrator
       </div>
     </div>
   )

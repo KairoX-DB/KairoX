@@ -177,6 +177,20 @@ async fn deletes_need_a_signature() {
 }
 
 #[tokio::test]
+async fn compressing_stored_data_is_a_deletion() {
+    let n = node().await;
+    n.security.signature_policy().set(SignedAction::Deletes, true);
+    let job = |dry: bool| {
+        Some(json!({"type": "compress", "metrics": ["m"], "start": 0, "dry_run": dry,
+            "rule": {"metric": "m", "mode": "deadband", "deviation": 1}}))
+    };
+    assert_eq!(n.call("POST", "/api/v1/jobs", &admin(), job(true), None).await.0, 202);
+    let (s, e) = n.call("POST", "/api/v1/jobs", &admin(), job(false), None).await;
+    assert_eq!((s, &e["signature_required"]["action"]), (428, &json!("deletes")), "{e}");
+    assert_eq!(n.call("POST", "/api/v1/jobs", &admin(), job(false), Some(sig(ADMIN_PW))).await.0, 202);
+}
+
+#[tokio::test]
 async fn setting_changes_need_a_signature() {
     let n = node().await;
     n.security.signature_policy().set(SignedAction::Settings, true);
@@ -212,6 +226,12 @@ async fn user_and_access_changes_need_a_signature() {
     );
     assert_eq!(n.call("DELETE", "/api/v1/users/carol", &bob(), None, None).await.0, 428);
     assert_eq!(n.call("DELETE", "/api/v1/users/carol", &bob(), None, Some(sig(BOB_PW))).await.0, 204);
+    // How people sign in and what they may use count too.
+    let mode = Some(json!({"mode": "off"}));
+    assert_eq!(n.call("PUT", "/api/v1/certauth", &admin(), mode.clone(), None).await.0, 428);
+    assert_eq!(n.call("PUT", "/api/v1/certauth", &admin(), mode, Some(sig(ADMIN_PW))).await.0, 200);
+    assert_eq!(n.call("POST", "/api/v1/certauth/mappings", &admin(), Some(json!({})), None).await.0, 428);
+    assert_eq!(n.call("PUT", "/api/v1/limits/user/bob", &admin(), Some(json!({})), None).await.0, 428);
     // A malformed block is a 400.
     let (s, _) = n.call("DELETE", "/api/v1/groups/x", &bob(), None, Some(json!({"meaning": "Approved"}))).await;
     assert_eq!(s, 400);
@@ -244,6 +264,16 @@ async fn restores_need_a_signature() {
     // A preview changes nothing: no signature needed.
     let preview = json!({"file": file, "passphrase": pass});
     assert_eq!(n.call("POST", "/api/v1/config/restore", &admin(), Some(preview.clone()), None).await.0, 200);
+    // A body in another form is no preview.
+    let list = json!([file, pass, "RESTORE"]);
+    assert_eq!(n.call("POST", "/api/v1/config/restore", &admin(), Some(list), None).await.0, 428);
+    // Restoring stored data is signed; a dry run and other jobs are not.
+    let restore = json!({"type": "db_restore", "snapshot": "none", "confirm": "RESTORE"});
+    let (s, e) = n.call("POST", "/api/v1/jobs", &admin(), Some(restore.clone()), None).await;
+    assert_eq!((s, &e["signature_required"]["action"]), (428, &json!("restores")), "{e}");
+    assert_ne!(n.call("POST", "/api/v1/jobs", &admin(), Some(restore), Some(sig(ADMIN_PW))).await.0, 428);
+    let dry = json!({"type": "db_restore", "snapshot": "none", "dry_run": true});
+    assert_ne!(n.call("POST", "/api/v1/jobs", &admin(), Some(dry), None).await.0, 428);
     let mut apply = preview;
     apply["confirm"] = json!("RESTORE");
     assert_eq!(n.call("POST", "/api/v1/config/restore", &admin(), Some(apply.clone()), None).await.0, 428);

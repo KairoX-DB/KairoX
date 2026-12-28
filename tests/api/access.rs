@@ -214,10 +214,112 @@ async fn encoded_names_do_not_open_kairox_records() {
                 assert_eq!(s, refused, "{mode:?} {metric}: {v}");
             }
         }
-        // Administrators still can, and other services stay open to users.
+        // Administrators still can, and other services stay open to writers.
         assert_eq!(t.admin("POST", "/api/v1/metadata/%5Frollups/k/n", Some(json!({}))).await.0, 204);
         assert_eq!(t.admin("DELETE", "/api/v1/metadata/_rollups/k/n", None).await.0, 204);
+        let rule = json!({"subject": {"kind": "user", "name": "ann"}, "pattern": "app.*", "permission": "write"});
+        assert_eq!(t.admin("POST", "/api/v1/acl", Some(rule)).await.0, 201);
         assert_eq!(t.call("POST", "/api/v1/metadata/my%5Fapp/k/n", Some(&ann), Some(json!({}))).await.0, 204);
+    }
+}
+
+/// A user whose rules only let it read changes nothing, also not records
+/// that belong to no metric.
+#[tokio::test]
+async fn read_only_users_change_no_shared_records() {
+    let t = T::new(AccessMode::Authenticated).await;
+    for (name, permission) in [("ann", "read"), ("oli", "read_write")] {
+        t.admin("POST", "/api/v1/users", Some(json!({"name": name, "password": USER_PW}))).await;
+        let rule = json!({"subject": {"kind": "user", "name": name}, "pattern": "pub.*", "permission": permission});
+        assert_eq!(t.admin("POST", "/api/v1/acl", Some(rule)).await.0, 201);
+    }
+    let asset = |name: &str| json!({"name": name, "level": "enterprise"});
+    for (user, may) in [("ann", false), ("oli", true)] {
+        let who = basic(user, USER_PW);
+        let id = t.admin("POST", "/api/v1/assets", Some(asset(user))).await.1["id"].as_str().unwrap().to_string();
+        let (s, note) = t.admin("POST", "/api/v1/annotations", Some(json!({"start": 1000, "text": "stop"}))).await;
+        assert_eq!(s, 201, "{note}");
+        let note = note["id"].as_str().unwrap().to_string();
+        let changes = [
+            ("PUT", format!("/api/v1/assets/{id}"), Some(asset("renamed")), 200),
+            ("DELETE", format!("/api/v1/assets/{id}"), None, 200),
+            ("POST", "/api/v1/annotations".into(), Some(json!({"start": 1000, "text": "x"})), 201),
+            ("DELETE", format!("/api/v1/annotations/{note}"), None, 204),
+            ("POST", "/api/v1/metadata/app/k/n".into(), Some(json!({})), 204),
+        ];
+        for (method, path, body, done) in changes {
+            let (s, v) = t.call(method, &path, Some(&who), body).await;
+            assert_eq!(s, if may { done } else { 403 }, "{user} {method} {path}: {v}");
+        }
+        let (_, st) = t.call("GET", "/api/v1/auth/status", Some(&who), None).await;
+        assert_eq!(st["can_write"], json!(may), "the UI hides what would be refused");
+        assert_eq!(t.call("GET", "/api/v1/assets", Some(&who), None).await.0, 200);
+    }
+}
+
+/// Records that name metrics show a caller only the metrics it may read.
+#[tokio::test]
+async fn protected_metrics_do_not_leak_through_other_records() {
+    for mode in [AccessMode::Mixed, AccessMode::Authenticated] {
+        let t = T::new(mode).await;
+        for m in ["secret.m", "pub.m"] {
+            assert_eq!(t.admin("POST", "/api/v1/datapoints", Some(points(m))).await.0, 204);
+        }
+        t.admin("POST", "/api/v1/users", Some(json!({"name": "oli", "password": USER_PW}))).await;
+        t.admin("POST", "/api/v1/groups", Some(json!({"name": "few"}))).await;
+        for (kind, name, pattern) in [("user", "oli", "pub.*"), ("group", "few", "secret.*")] {
+            let rule = json!({"subject": {"kind": kind, "name": name}, "pattern": pattern, "permission": "read_write"});
+            assert_eq!(t.admin("POST", "/api/v1/acl", Some(rule)).await.0, 201);
+        }
+        let oli = basic("oli", USER_PW);
+        let bind = |m: &str| json!({"name": m, "metric": m});
+        let body = json!({"name": "Plant", "level": "enterprise", "bindings": [bind("secret.m"), bind("pub.m")]});
+        let id = t.admin("POST", "/api/v1/assets", Some(body)).await.1["id"].as_str().unwrap().to_string();
+        let note = json!({"metric": "secret.m", "start": 1000, "text": "secret note"});
+        assert_eq!(t.admin("POST", "/api/v1/annotations", Some(note)).await.0, 201);
+        let fix = json!({"name": "secret.m", "tags": {"h": "a"}, "datapoints": [[1000, 2]], "reason": "r"});
+        assert_eq!(t.admin("POST", "/api/v1/datapoints/corrections", Some(fix)).await.0, 200);
+        let task = json!({"name": "hourly", "execution_interval": {"value": 1, "unit": "hours"}, "rollups": [
+            {"save_as": "secret.hourly", "query": {"start_relative": {"value": 1, "unit": "hours"}, "metrics": [
+                {"name": "secret.m", "aggregators": [{"name": "avg", "sampling": {"value": 1, "unit": "hours"}}]}]}}]});
+        let (s, r) = t.admin("POST", "/api/v1/rollups", Some(task)).await;
+        assert_eq!(s, 200, "{r}");
+        let task = r["id"].as_str().unwrap().to_string();
+        let rule = json!({"metric": "secret.m", "mode": "deadband", "deviation": 1});
+        let (s, r) = t.admin("POST", "/api/v1/compression/rules", Some(rule)).await;
+        assert!(s < 300, "{r}");
+
+        for m in ["_kairox.annotations", "_kairox.corrections"] {
+            let (s, v) = t.call("POST", "/api/v1/datapoints/query", Some(&oli), Some(query(m))).await;
+            assert_eq!(s, 403, "{mode:?} {m}: {v}");
+            assert_eq!(t.call("POST", "/api/v1/datapoints/query", None, Some(query(m))).await.0, 401);
+            assert_eq!(t.admin("POST", "/api/v1/datapoints/query", Some(query(m))).await.0, 200);
+        }
+        for path in [
+            "/api/v1/assets".to_string(),
+            "/api/v1/assets?q=secret".into(),
+            "/api/v1/assets?metric=secret.m".into(),
+            format!("/api/v1/assets/{id}"),
+            format!("/api/v1/assets/{id}/values"),
+            "/api/v1/rollups".into(),
+            "/api/v1/compression".into(),
+            "/api/v1/metricnames?prefix=_kairox.".into(),
+        ] {
+            let (s, v) = t.call("GET", &path, Some(&oli), None).await;
+            assert_eq!(s, 200, "{path}: {v}");
+            assert!(!v.to_string().contains("secret"), "{mode:?} {path}: {v}");
+        }
+        assert_eq!(t.call("GET", &format!("/api/v1/rollups/{task}"), Some(&oli), None).await.0, 404);
+        for service in ["_assets", "%5Fassets", "_rollups"] {
+            assert_eq!(t.call("GET", &format!("/api/v1/metadata/{service}"), Some(&oli), None).await.0, 403);
+        }
+        // Editing an asset keeps the bindings the editor does not see.
+        let edit = json!({"name": "Plant 1", "level": "enterprise", "bindings": [bind("pub.m")]});
+        let (s, v) = t.call("PUT", &format!("/api/v1/assets/{id}"), Some(&oli), Some(edit)).await;
+        assert_eq!(s, 200, "{v}");
+        assert!(!v.to_string().contains("secret"), "{v}");
+        let (_, v) = t.admin("GET", &format!("/api/v1/assets/{id}"), None).await;
+        assert_eq!((v["name"].clone(), v["bindings"].as_array().unwrap().len()), (json!("Plant 1"), 2), "{v}");
     }
 }
 

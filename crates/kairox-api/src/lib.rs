@@ -882,15 +882,22 @@ async fn metric_names(State(api): State<Ctx>, access: AccessExt, Query(q): Query
 /// Largest metadata value. GUESS: 1 MiB; KairosDB has no limit.
 const META_VALUE_LIMIT: usize = 1 << 20;
 
-async fn meta_service_keys(State(api): State<Ctx>, Path(service): Path<String>) -> Response {
+async fn meta_service_keys(State(api): State<Ctx>, access: AccessExt, Path(service): Path<String>) -> Response {
+    if let Err(r) = meta_allowed(&access, &service) {
+        return r;
+    }
     results(api.store.meta_service_keys(&service).await)
 }
 
 async fn meta_keys(
     State(api): State<Ctx>,
+    access: AccessExt,
     Path((service, key)): Path<(String, String)>,
     Query(q): Query<HashMap<String, String>>,
 ) -> Response {
+    if let Err(r) = meta_allowed(&access, &service) {
+        return r;
+    }
     results(api.store.meta_keys(&service, &key).await.map(|mut keys| {
         if let Some(prefix) = q.get("startsWith") {
             keys.retain(|k| k.starts_with(prefix.as_str()));
@@ -901,9 +908,13 @@ async fn meta_keys(
 
 async fn meta_get(
     State(api): State<Ctx>,
+    access: AccessExt,
     Path((service, key, name)): Path<(String, String, String)>,
     headers: axum::http::HeaderMap,
 ) -> Response {
+    if let Err(r) = meta_allowed(&access, &service) {
+        return r;
+    }
     match api.store.meta_get(&service, &key, &name).await {
         Ok(Some(v)) => ([(axum::http::header::CONTENT_TYPE, "text/plain; charset=utf-8")], v).into_response(),
         // KairosDB sends the error text only to clients that did not ask for plain text.
@@ -916,9 +927,9 @@ async fn meta_get(
 }
 
 /// Services starting with `_` hold KairoX's own records (roll-ups, alert
-/// rules, assets): only an administrator changes them here. The middleware
-/// checks this too, from the path.
-fn meta_change_allowed(access: &AccessExt, service: &str) -> Result<(), Response> {
+/// rules, assets): only an administrator reads or changes them here. The
+/// middleware checks this too, from the path.
+fn meta_allowed(access: &AccessExt, service: &str) -> Result<(), Response> {
     match access {
         Some(a) if service.starts_with('_') => a.admin(),
         _ => Ok(()),
@@ -931,7 +942,7 @@ async fn meta_put(
     Path((service, key, name)): Path<(String, String, String)>,
     body: Bytes,
 ) -> Response {
-    if let Err(r) = meta_change_allowed(&access, &service) {
+    if let Err(r) = meta_allowed(&access, &service) {
         return r;
     }
     if body.len() > META_VALUE_LIMIT {
@@ -951,7 +962,7 @@ async fn meta_delete(
     access: AccessExt,
     Path((service, key, name)): Path<(String, String, String)>,
 ) -> Response {
-    if let Err(r) = meta_change_allowed(&access, &service) {
+    if let Err(r) = meta_allowed(&access, &service) {
         return r;
     }
     match api.store.meta_delete(&service, &key, &name).await {

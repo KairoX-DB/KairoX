@@ -53,7 +53,8 @@ the security pages, API key management and password changes.
   with an **Unlock** button (also for the built-in `admin`); or
   `DELETE /api/v1/lockouts/<name>`. If every administrator is locked out:
   the built-in `admin` can always sign in from the server itself
-  (`http://localhost:8080`), or run `kairox unlock <name>` on a server (it
+  (`http://localhost:8080`; after too many wrong passwords there, one try is
+  checked every 10 seconds), or run `kairox unlock <name>` on a server (it
   uses the same configuration file and is audited).
 
 ## Audit-safe changes

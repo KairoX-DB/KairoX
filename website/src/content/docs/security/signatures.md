@@ -17,10 +17,10 @@ at once:
 | Setting | Signed actions |
 |---|---|
 | Sign corrected values | Correcting stored values |
-| Sign deletions | Deleting data points, metrics, annotations, assets and roll-up tasks |
+| Sign deletions | Deleting data points, metrics, annotations, assets and roll-up tasks; compressing stored history with a rule (a dry run is not signed) |
 | Sign setting changes | Server settings, alert rules, compression rules |
-| Sign user and access changes | Users, groups, metric access rules, API keys |
-| Sign restores | Applying a configuration backup (a preview is not signed) |
+| Sign user and access changes | Users, groups, metric access rules, API keys, limits, client certificate sign-in |
+| Sign restores | Applying a configuration backup or a database snapshot (a preview or dry run is not signed) |
 
 All are off by default. The switches apply to every server of a cluster:
 they are kept with the users and access rules in the shared security store,

@@ -11,8 +11,8 @@
 //! | `DELETE /api/v1/assets/{id}`           | `?recursive=true` deletes everything below too   |
 //! | `GET    /api/v1/assets/{id}/values`    | latest value of each bound series                |
 //!
-//! Binding a metric needs read access to it; values are shown only for
-//! metrics the caller may read.
+//! Binding a metric needs read access to it; bindings and values are shown
+//! only for metrics the caller may read.
 
 use crate::{AccessExt, Caller, Ctx, auth, errors, now_ms, parse_json, storage_error};
 use axum::Json;
@@ -37,6 +37,15 @@ fn asset_error(e: AssetError) -> Response {
         AssetError::Conflict(m) => errors(StatusCode::CONFLICT, vec![m]),
         AssetError::Storage(e) => storage_error(e),
     }
+}
+
+/// The asset without bindings to metrics the caller may not read.
+fn shown(access: &AccessExt, a: &Asset) -> Asset {
+    let mut a = a.clone();
+    if let Some(x) = access {
+        a.bindings.retain(|b| x.sees(vec![b.metric.clone()]));
+    }
+    a
 }
 
 /// An asset as returned: the stored record plus its place in the tree.
@@ -66,7 +75,7 @@ pub struct ListQuery {
     metric: Option<String>,
 }
 
-pub async fn list(State(api): State<Ctx>, Query(lq): Query<ListQuery>) -> Response {
+pub async fn list(State(api): State<Ctx>, access: AccessExt, Query(lq): Query<ListQuery>) -> Response {
     let tree = match assets::load(api.store.as_ref()).await {
         Ok(t) => t,
         Err(e) => return storage_error(e),
@@ -75,6 +84,7 @@ pub async fn list(State(api): State<Ctx>, Query(lq): Query<ListQuery>) -> Respon
     let mut out: Vec<(String, J)> = tree
         .assets
         .values()
+        .map(|a| shown(&access, a))
         .filter(|a| lq.metric.as_ref().is_none_or(|m| a.bindings.iter().any(|b| &b.metric == m)))
         .map(|a| (tree.path(&a.id), a))
         .filter(|(path, a)| {
@@ -84,13 +94,13 @@ pub async fn list(State(api): State<Ctx>, Query(lq): Query<ListQuery>) -> Respon
                 || a.attributes.iter().any(|(k, v)| k.to_lowercase().contains(n) || v.to_lowercase().contains(n))
                 || a.bindings.iter().any(|b| b.metric.to_lowercase().contains(n) || b.name.to_lowercase().contains(n))
         })
-        .map(|(path, a)| (path, view(&tree, a)))
+        .map(|(path, a)| (path, view(&tree, &a)))
         .collect();
     out.sort_by(|a, b| a.0.cmp(&b.0));
     Json(json!({"assets": out.into_iter().map(|(_, v)| v).collect::<Vec<_>>()})).into_response()
 }
 
-pub async fn get_one(State(api): State<Ctx>, Path(id): Path<String>) -> Response {
+pub async fn get_one(State(api): State<Ctx>, access: AccessExt, Path(id): Path<String>) -> Response {
     let tree = match assets::load(api.store.as_ref()).await {
         Ok(t) => t,
         Err(e) => return storage_error(e),
@@ -98,7 +108,7 @@ pub async fn get_one(State(api): State<Ctx>, Path(id): Path<String>) -> Response
     let Some(a) = tree.assets.get(&id) else {
         return errors(StatusCode::NOT_FOUND, vec![format!("no asset {id}")]);
     };
-    let mut v = view(&tree, a);
+    let mut v = view(&tree, &shown(&access, a));
     let mut kids: Vec<&Asset> = tree.children(Some(&id)).collect();
     kids.sort_by(|x, y| x.name.cmp(&y.name));
     v["children"] =
@@ -145,7 +155,7 @@ pub async fn update(
     Path(id): Path<String>,
     body: Bytes,
 ) -> Response {
-    let input = match parse_input(&body) {
+    let mut input = match parse_input(&body) {
         Ok(i) => i,
         Err(r) => return r,
     };
@@ -153,8 +163,20 @@ pub async fn update(
         return r;
     }
     let _guard = api.asset_lock.lock().await;
+    // The caller sends the asset as it sees it: keep the bindings it does
+    // not see.
+    if let Some(x) = &access {
+        match assets::load(api.store.as_ref()).await {
+            Ok(tree) => {
+                if let Some(a) = tree.assets.get(&id) {
+                    input.bindings.extend(a.bindings.iter().filter(|b| !x.sees(vec![b.metric.clone()])).cloned());
+                }
+            }
+            Err(e) => return storage_error(e),
+        }
+    }
     match assets::update(api.store.as_ref(), &id, input, &who(caller), now_ms()).await {
-        Ok(a) => Json(a).into_response(),
+        Ok(a) => Json(shown(&access, &a)).into_response(),
         Err(e) => asset_error(e),
     }
 }
@@ -237,7 +259,11 @@ pub async fn values(
                     }
                 })
             };
-            if !readable.contains(&b.metric) || outside() {
+            if !readable.contains(&b.metric) {
+                // Not even its name is shown.
+                continue;
+            }
+            if outside() {
                 row["forbidden"] = json!(true);
                 out.push(row);
                 continue;

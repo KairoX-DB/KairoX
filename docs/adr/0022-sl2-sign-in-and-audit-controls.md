@@ -40,7 +40,9 @@ access modes, one kairox and one Cassandra per server, no sidecars.
    (`account.lock`, actor `system`); unlocks too (`account.unlock`).
    Recovery, so no one is locked out for good: locks expire; administrators
    unlock on the Users page (`DELETE /api/v1/lockouts/{name}`); the built-in
-   `admin` is never locked from a loopback address (the server itself); and
+   `admin` is never locked from a loopback address (the server itself, not
+   a proxy on it, known by its forwarding headers), where tries after too
+   many failures are 10 seconds apart; and
    `kairox unlock <name>` on a server clears the record in the store the
    configuration names, and audits it.
 4. **Browser headers and Origin check.** Every response carries

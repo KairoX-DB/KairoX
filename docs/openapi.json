@@ -6558,6 +6558,7 @@
         "type": "object",
         "required": [
           "access_mode",
+          "can_write",
           "setup_required",
           "ready",
           "principal",
@@ -6568,6 +6569,10 @@
         "properties": {
           "access_mode": {
             "$ref": "#/components/schemas/AccessMode"
+          },
+          "can_write": {
+            "type": "boolean",
+            "description": "The caller may write something: some metrics, assets, annotations."
           },
           "setup_required": {
             "type": "boolean",

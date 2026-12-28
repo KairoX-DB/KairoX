@@ -2177,6 +2177,8 @@ export interface components {
         AuditOutcome: "ok" | "denied" | "failed" | "pending";
         AuthStatus: {
             access_mode: components["schemas"]["AccessMode"];
+            /** @description The caller may write something: some metrics, assets, annotations. */
+            can_write: boolean;
             /** @description True until the admin password is set. */
             setup_required: boolean;
             /** @description False while the security records cannot be read. */

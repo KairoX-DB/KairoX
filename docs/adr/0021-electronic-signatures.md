@@ -76,3 +76,9 @@ rules, session time-outs, and a record of failed attempts.
 - No account lockout after failed sign-ins or signatures yet (failed
   attempts are delayed 0.5 s and audited); listed as a gap in
   docs/validation.
+
+## Update 2026-12-28
+
+`accounts` also covers limits and client certificate sign-in, `restores`
+database snapshots, and `deletes` compressing stored data. The last two are
+jobs, so the middleware reads the job from the body; dry runs are not signed.
