@@ -85,6 +85,8 @@ export interface QueryResponse {
    * the write-ahead log are in it).
    */
   partial?: string
+  /** Set by the client from the `Server-Timing` header: how long the query itself took on the server. */
+  queryMs?: number
 }
 
 /** How an across-series step combines the series of a time slot. */
@@ -246,6 +248,12 @@ async function requestWithHeaders<T>(path: string, init?: RequestInit): Promise<
   return { body: (await res.json()) as T, headers: res.headers }
 }
 
+/** The `query` entry of a Server-Timing header, in ms; undefined from a server that does not send it. */
+export function serverQueryMs(header: string | null): number | undefined {
+  const m = /(?:^|,)\s*query\s*;\s*dur=([\d.]+)/.exec(header ?? '')
+  return m ? Number(m[1]) : undefined
+}
+
 const post = (body: unknown): RequestInit => ({ method: 'POST', body: JSON.stringify(body) })
 
 export const api = {
@@ -305,7 +313,8 @@ export const api = {
   query: (q: QueryRequest) =>
     requestWithHeaders<QueryResponse>('/api/v1/datapoints/query', post(q)).then(({ body, headers }) => {
       const partial = headers.get('X-KairoX-Partial')
-      return partial ? { ...body, partial } : body
+      const queryMs = serverQueryMs(headers.get('Server-Timing'))
+      return { ...body, ...(partial ? { partial } : {}), ...(queryMs == null ? {} : { queryMs }) }
     }),
   /** Tag keys and values of the series matching a query. */
   queryTags: (q: QueryRequest) =>

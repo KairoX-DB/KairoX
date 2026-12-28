@@ -64,6 +64,11 @@ To choose how several series are combined, see
 [Across series](#across-series). Every aggregator has a worked example in the
 [reference](../../reference/aggregators/).
 
+**Slot time zone** decides where a day or an hour starts. In UTC, a daily
+average for a plant in India runs from 5:30 to 5:30. Choose
+`Asia/Kolkata (+05:30)` and it runs from midnight to midnight. Type a city, a
+country, a short name or a difference: `kolkata`, `India`, `IST` or `+5:30`.
+
 ### Order matters
 
 Aggregators run from top to bottom, each on the result of the one above. For
@@ -109,6 +114,32 @@ A filter. Only series that match are read, which also makes the query faster.
 - `meter` = M1 and `site` = pune: both must match.
 
 **Filter or group?** Filter to leave series out. Group to see them apart.
+
+## Reading the chart
+
+Each line has its name in the list next to the chart (below it when there are
+few lines). The list shows only what differs: grouped by `meter`, the names
+are `M1` and `M2`.
+
+- Move over the chart: the time shows at the foot of the cursor line, and the
+  list shows the value of every line at that time.
+- Point at a name to bring out its line.
+- Click a name to hide its line, and again to show it. **only** shows that
+  line alone; **Show all** brings the others back.
+- With more than 12 lines, type in **Find a line** to shorten the list.
+
+## Query time and response time
+
+Above the chart are two times:
+
+| Time | What it covers |
+|---|---|
+| **Query time** | The work on the server: reading the points and running the aggregators |
+| **Response time** | What you wait, from pressing **Run query** until the result is on the screen: the query, sending the points, reading them in the browser and drawing the chart |
+
+Point at the response time to see its parts. A long response with a short
+query time means that many points travel to the browser: add an aggregator,
+such as *Average, every 1 hour*, to send fewer.
 
 ## Next
 

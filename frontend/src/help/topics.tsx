@@ -343,6 +343,27 @@ const topics = {
     ),
     doc: 'guides/query-explorer/#aggregators',
   },
+  queryTimes: {
+    title: 'Query time and response time',
+    body: (
+      <>
+        <p>
+          <strong>Query time</strong> is the work on the server: reading the points and running the aggregators.
+        </p>
+        <p>
+          <strong>Response time</strong> is what you wait, from pressing Run query until the result is on the screen. It
+          adds sending the points to your browser, reading them there and drawing the chart. Point at it to see the parts.
+        </p>
+      </>
+    ),
+    example: (
+      <p>
+        Hundreds of thousands of raw points can have a short query time and a long response time. An average per hour
+        sends far fewer points, so the response comes much sooner.
+      </p>
+    ),
+    doc: 'guides/query-explorer/#query-time-and-response-time',
+  },
   queryAcross: {
     title: 'Across series',
     body: (

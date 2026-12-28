@@ -6,7 +6,9 @@ import {
   buildQuery,
   DEFAULT_STATE,
   decodeState,
+  duration,
   encodeState,
+  legendNames,
   newAggregator,
   newGroup,
   qualityFlags,
@@ -111,6 +113,41 @@ describe('results', () => {
     const r = { name: 'cpu', tags: { host: ['a'], dc: ['x', 'y'] }, group_by: [{ name: 'tag', tags: ['host'] }], values: [] }
     expect(seriesLabel(r)).toBe('cpu {host=a}')
     expect(seriesLabel({ name: 'cpu', tags: { dc: ['x', 'y'] }, values: [] })).toBe('cpu')
+  })
+
+  it('names legend lines by what differs', () => {
+    const r = (tags: Record<string, string>, keys: string[], name = 'aqms.pm10'): QueryResult => ({
+      name,
+      tags: Object.fromEntries(Object.entries(tags).map(([k, v]) => [k, [v]])),
+      group_by: [{ name: 'tag', tags: keys }],
+      values: [],
+    })
+    expect(legendNames([r({ city: 'Pune' }, ['city']), r({ city: 'Surat' }, ['city'])])).toEqual({
+      heading: 'city',
+      names: ['Pune', 'Surat'],
+    })
+    // The same state everywhere says nothing; two tags that differ are both shown.
+    const keys = ['state', 'city', 'station']
+    expect(
+      legendNames([
+        r({ state: 'MH', city: 'Pune', station: '1' }, keys),
+        r({ state: 'MH', city: 'Pune', station: '2' }, keys),
+        r({ state: 'MH', city: 'Mumbai', station: '1' }, keys),
+      ]),
+    ).toEqual({ heading: 'city · station', names: ['Pune · 1', 'Pune · 2', 'Mumbai · 1'] })
+    // One line, or lines the short names cannot tell apart, keep the full label.
+    expect(legendNames([r({ city: 'Pune' }, ['city'])]).names).toEqual(['aqms.pm10 {city=Pune}'])
+    expect(legendNames([r({}, []), r({}, [], 'other')]).names).toEqual(['aqms.pm10', 'other'])
+  })
+
+  it('writes durations for people', () => {
+    expect([0.2, 412.7, 7190, 12_340, 65_000].map(duration)).toEqual([
+      'under 1 ms',
+      '413 ms',
+      '7.19 s',
+      '12.3 s',
+      '1 min 5 s',
+    ])
   })
 
   it('labels combined series and counts who took part', () => {

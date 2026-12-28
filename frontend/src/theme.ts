@@ -55,3 +55,24 @@ export function palette(t: Theme) {
         warn: '#9A5B00',
       }
 }
+
+/** Colour of line `i`: the palette first, then generated ones, so that many lines do not share a colour. */
+export function seriesColor(t: Theme, i: number): string {
+  const base = palette(t).series
+  if (i < base.length) return base[i]
+  const n = i - base.length
+  const light = t === 'dark' ? [0.7, 0.58, 0.82] : [0.36, 0.28, 0.45]
+  // The golden angle keeps neighbours far apart on the colour wheel.
+  return hslToHex((20 + n * 137.508) % 360, t === 'dark' ? 0.78 : 0.7, light[n % light.length])
+}
+
+function hslToHex(h: number, s: number, l: number): string {
+  const a = s * Math.min(l, 1 - l)
+  const channel = (n: number) => {
+    const k = (n + h / 30) % 12
+    return Math.round(255 * (l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1))))
+      .toString(16)
+      .padStart(2, '0')
+  }
+  return `#${channel(0)}${channel(8)}${channel(4)}`
+}

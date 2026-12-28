@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { api, ApiError } from './client.ts'
+import { api, ApiError, serverQueryMs } from './client.ts'
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -7,6 +7,15 @@ describe('api client', () => {
   it('unwraps metric names', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ results: ['cpu'] }), { status: 200 })))
     await expect(api.metricNames()).resolves.toEqual(['cpu'])
+  })
+
+  it('reads the query time from Server-Timing', async () => {
+    expect(serverQueryMs('query;dur=412.7')).toBe(412.7)
+    expect(serverQueryMs('proxy;dur=3, query;dur=12')).toBe(12)
+    expect(serverQueryMs(null)).toBeUndefined()
+    const headers = { 'Server-Timing': 'query;dur=5.5' }
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ queries: [] }), { headers })))
+    await expect(api.query({ metrics: [] })).resolves.toEqual({ queries: [], queryMs: 5.5 })
   })
 
   it('turns KairosDB error bodies into ApiError', async () => {

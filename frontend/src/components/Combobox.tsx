@@ -6,6 +6,8 @@ export interface Option {
   label?: string
   /** Shown under the label, smaller. */
   hint?: string
+  /** Not shown, but typing them finds the option. */
+  keywords?: string
 }
 
 const asOptions = (o: (string | Option)[]): Option[] => o.map((x) => (typeof x === 'string' ? { value: x } : x))
@@ -72,14 +74,23 @@ function List({
   )
 }
 
+/** Options that match: those with the text as a whole word first (at the start, then elsewhere), then those that start with it, then the rest. */
+export function filterOptions(options: Option[], filter: string): Option[] {
+  const f = filter.trim().toLowerCase()
+  if (!f) return options
+  const found: Option[][] = [[], [], [], []]
+  for (const o of options) {
+    const all = `${text(o)} ${o.hint ?? ''} ${o.keywords ?? ''}`.toLowerCase()
+    if (!all.includes(f)) continue
+    const starts = all.startsWith(f)
+    const word = all.split(/[^\p{L}\p{N}]+/u).includes(f)
+    found[word ? (starts ? 0 : 1) : starts ? 2 : 3].push(o)
+  }
+  return found.flat()
+}
+
 function useFilter(options: Option[], filter: string) {
-  return useMemo(() => {
-    const f = filter.trim().toLowerCase()
-    if (!f) return options
-    const starts = options.filter((o) => text(o).toLowerCase().startsWith(f))
-    const has = options.filter((o) => !text(o).toLowerCase().startsWith(f) && `${text(o)} ${o.hint ?? ''}`.toLowerCase().includes(f))
-    return [...starts, ...has]
-  }, [options, filter])
+  return useMemo(() => filterOptions(options, filter), [options, filter])
 }
 
 /**

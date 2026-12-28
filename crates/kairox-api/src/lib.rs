@@ -743,12 +743,30 @@ async fn query(
     let store = auth::store_for(&access, &live::store(&api));
     let mut env = if by_series { kairox_query::QueryEnv::default() } else { api.env() };
     env.max_points = info.limits.max_points_per_query;
-    let run = run_query(&api, info, kairox_query::execute_with(store.as_ref(), req, now_ms(), env));
-    match kairox_storage::partial::scope(run).await {
-        (Ok(v), partial) => partial_header(Json(v).into_response(), partial),
+    // Timed inside the query slot: waiting for one is not part of the query time.
+    let timed = async {
+        let t = Instant::now();
+        let v = kairox_query::execute_with(store.as_ref(), req, now_ms(), env).await?;
+        Ok((v, t.elapsed()))
+    };
+    match kairox_storage::partial::scope(run_query(&api, info, timed)).await {
+        (Ok((v, took)), partial) => timing_header(partial_header(Json(v).into_response(), partial), took),
         (Err(r), _) => r,
     }
 }
+
+/// Say how long the query itself took (reading and aggregating), without
+/// writing and sending the answer. Browsers show this header in their tools.
+fn timing_header(mut r: Response, took: Duration) -> Response {
+    let ms = took.as_secs_f64() * 1000.0;
+    if let Ok(v) = axum::http::HeaderValue::from_str(&format!("query;dur={ms:.1}")) {
+        r.headers_mut().insert(TIMING_HEADER, v);
+    }
+    r
+}
+
+/// Response header with the query time: `query;dur=<milliseconds>`.
+pub const TIMING_HEADER: &str = "server-timing";
 
 /// Mark an answer made without the storage backend (it was down; only the
 /// points still in the write-ahead log are in it).

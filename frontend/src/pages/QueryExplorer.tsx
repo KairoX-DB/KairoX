@@ -28,6 +28,7 @@ import {
   buildQuery,
   canCombine,
   decodeState,
+  duration,
   encodeState,
   type ExplorerState,
   type GroupRow,
@@ -35,6 +36,7 @@ import {
   newAggregator,
   newGroup,
   qualityFlags,
+  legendNames,
   rawValues,
   type Range,
   rangeLabel,
@@ -44,6 +46,7 @@ import {
   type Unit,
   UNITS,
 } from '../query/build.ts'
+import { allTimeZones } from '../query/timeZones.ts'
 import type { HelpTopic } from '../help/topics.tsx'
 import { aggChain, aggDetail, BY_NAME, CATALOG } from '../query/catalog.ts'
 
@@ -69,13 +72,6 @@ const ALIGN: { value: AggRow['align']; label: string }[] = [
   { value: 'end', label: 'Slot end' },
   { value: 'none', label: 'First point' },
 ]
-const TIME_ZONES: string[] = (() => {
-  try {
-    return Intl.supportedValuesOf('timeZone')
-  } catch {
-    return []
-  }
-})()
 const localInput = (d: Date) => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16)
 const num = (v: number) =>
   Math.abs(v) >= 1e6 ? `${(v / 1e6).toFixed(2)}M` : Math.abs(v) >= 1e4 ? `${(v / 1e3).toFixed(1)}k` : `${+v.toFixed(2)}`
@@ -602,6 +598,8 @@ export default function QueryExplorer() {
   const [state, setState] = useState<ExplorerState>(() => decodeState(params.get('q')))
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem('kairox-query-collapsed') === '1')
   const [view, setView] = useState<View>('Line')
+  // By label, so lines stay hidden when the query runs again or the table was shown in between.
+  const [hidden, setHidden] = useState<ReadonlySet<string>>(new Set())
   const [noteOpen, setNoteOpen] = useState(false)
   const [dialog, setDialog] = useState<{ idx: number; row: AggRow } | null>(null)
   const update = (patch: Partial<ExplorerState>) => setState((s) => ({ ...s, ...patch }))
@@ -622,7 +620,7 @@ export default function QueryExplorer() {
       setParams({ q: encodeState(s) }, { replace: true })
       const t0 = performance.now()
       const r = await api.query(buildQuery(s))
-      return { response: r, ms: Math.round(performance.now() - t0), state: s }
+      return { response: r, t0, receivedMs: performance.now() - t0, state: s }
     },
   })
   const runNow = () => {
@@ -635,6 +633,24 @@ export default function QueryExplorer() {
     () => results.map((r) => ({ label: seriesLabel(r), area: view === 'Area' })),
     [results, view],
   )
+  const lines = useMemo(() => legendNames(results), [results])
+  // Response time: from pressing Run until the result is on the screen.
+  const [drawn, setDrawn] = useState<{ of: unknown; ms: number } | null>(null)
+  useEffect(() => {
+    const of = run.data
+    if (!of) return
+    let timer: number | undefined
+    const done = () => setDrawn({ of, ms: performance.now() - of.t0 })
+    // A frame callback runs before the browser paints, a timer set in it after. A hidden tab gets no frames.
+    const frame = document.hidden ? undefined : requestAnimationFrame(() => (timer = window.setTimeout(done)))
+    if (frame === undefined) timer = window.setTimeout(done)
+    return () => {
+      if (frame !== undefined) cancelAnimationFrame(frame)
+      window.clearTimeout(timer)
+    }
+  }, [run.data])
+  const queryMs = run.data?.response.queryMs
+  const responseMs = run.data && drawn?.of === run.data ? drawn.ms : undefined
   const flags = useMemo(() => qualityFlags(results), [results])
   const raw = useMemo(() => rawValues(results), [results])
   const span = data[0].length ? [data[0][0] * 1000, data[0][data[0].length - 1] * 1000] : null
@@ -837,8 +853,7 @@ export default function QueryExplorer() {
                   <div className="flex-fill min-w-0">
                     <Combobox
                       value={state.timeZone}
-                      options={TIME_ZONES}
-                      free
+                      options={allTimeZones()}
                       onChange={(z) => update({ timeZone: z })}
                       placeholder="UTC"
                       ariaLabel="Time zone"
@@ -943,9 +958,28 @@ export default function QueryExplorer() {
             </h2>
             <span className="kx-sub text-truncate" style={{ fontSize: 12.5 }}>
               {run.data
-                ? `${rangeLabel(run.data.state.range)} · ${aggChain(run.data.state.aggregators, acrossOf(run.data.state))} · ${run.data.ms} ms`
+                ? `${rangeLabel(run.data.state.range)} · ${aggChain(run.data.state.aggregators, acrossOf(run.data.state))}`
                 : 'Pick a metric and press Run query (Ctrl+Enter).'}
             </span>
+            {run.data && (
+              <span className="kx-sub d-flex flex-wrap align-items-center column-gap-3" style={{ fontSize: 12.5 }}>
+                {queryMs != null && (
+                  <span>
+                    Query time <strong className="kx-num">{duration(queryMs)}</strong>
+                  </span>
+                )}
+                <span
+                  title={
+                    queryMs != null && responseMs != null
+                      ? `Query ${duration(queryMs)}, sending and reading the answer ${duration(Math.max(0, run.data.receivedMs - queryMs))}, drawing ${duration(responseMs - run.data.receivedMs)}`
+                      : undefined
+                  }
+                >
+                  Response time <strong className="kx-num">{responseMs == null ? '…' : duration(responseMs)}</strong>
+                </span>
+                <Help topic="queryTimes" />
+              </span>
+            )}
           </div>
           {run.data && (
             <div className="kx-seg big">
@@ -983,7 +1017,7 @@ export default function QueryExplorer() {
           </div>
         )}
         {result && points === 0 && <div className="kx-empty">No data in this time range.</div>}
-        {result && points > 0 && view !== 'Table' && <TimeChart data={data} series={series} marks={marks} />}
+        {result && points > 0 && view !== 'Table' && <TimeChart data={data} series={series} marks={marks} list={lines} hidden={hidden} onHidden={setHidden} />}
         {result && points > 0 && view === 'Table' && (
           <div className="kx-table-wrap">
             <table className="table table-sm mb-0">

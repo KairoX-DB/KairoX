@@ -1081,6 +1081,159 @@ pre {
 .kx-chart .u-legend .u-marker {
   border-radius: 3px;
 }
+/* A chart with its own list of lines (components/ChartLegend.tsx). */
+.kx-chart-box {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  container-type: inline-size;
+}
+.kx-chart-row {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.kx-legend {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 0;
+  max-height: 132px;
+  font-size: 12.5px;
+}
+.kx-legend-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.kx-legend-links {
+  order: 1;
+  display: flex;
+  gap: 10px;
+  margin-left: auto;
+}
+.kx-legend-find {
+  flex: none;
+}
+.kx-legend-time {
+  flex: none;
+  min-height: 18px;
+  color: var(--kx-text);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.kx-legend-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr));
+  align-content: start;
+  column-gap: 12px;
+}
+.kx-legend-list li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 0 6px;
+  border-radius: 7px;
+}
+.kx-legend-list li:hover {
+  background: var(--kx-chip);
+}
+.kx-legend-list li.off {
+  opacity: 0.45;
+}
+.kx-legend-item {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 0;
+  border: 0;
+  background: none;
+  color: var(--kx-text);
+  font-weight: 600;
+  text-align: left;
+}
+.kx-legend-mark {
+  flex: none;
+  width: 12px;
+  height: 4px;
+  border-radius: 2px;
+}
+.kx-legend-val {
+  flex: none;
+  color: var(--kx-muted);
+  font-variant-numeric: tabular-nums;
+}
+.kx-legend-link {
+  flex: none;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--kx-link);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.kx-legend-link:hover {
+  text-decoration: underline;
+}
+.kx-legend-link.only {
+  opacity: 0;
+}
+.kx-legend-list li:hover .only,
+.kx-legend-link.only:focus-visible {
+  opacity: 1;
+}
+/* Many lines: the list stands beside the plot and uses its full height. */
+@container (min-width: 620px) {
+  .kx-chart-row.side {
+    flex-direction: row;
+    gap: 14px;
+  }
+  .kx-chart-row.side > .kx-chart {
+    width: auto;
+    min-width: 0;
+  }
+  .kx-chart-row.side > .kx-legend {
+    width: 232px;
+    max-height: none;
+  }
+  .kx-chart-row.side .kx-legend-head {
+    flex-wrap: wrap;
+    row-gap: 4px;
+  }
+  .kx-chart-row.side .kx-legend-time {
+    order: 2;
+    width: 100%;
+  }
+}
+.kx-cursor-time {
+  position: absolute;
+  bottom: 4px;
+  z-index: 3;
+  padding: 3px 9px;
+  border: 1px solid var(--kx-line);
+  border-radius: 8px;
+  background: var(--kx-popover);
+  color: var(--kx-text);
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  pointer-events: none;
+}
 .kx-chart .u-select {
   background: rgba(255, 92, 138, 0.15);
 }
@@ -1753,6 +1906,16 @@ pre {
   .kx-q-form,
   .kx-q-result {
     min-height: 480px;
+  }
+  .kx-q-result {
+    flex: none;
+  }
+  .kx-chart-box {
+    flex: none;
+    height: 440px;
+  }
+  .kx-legend {
+    max-height: 190px;
   }
   .kx-stats {
     grid-auto-flow: row;
