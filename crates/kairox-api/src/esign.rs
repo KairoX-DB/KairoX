@@ -51,6 +51,7 @@ pub fn action_for(method: &Method, path: &str) -> Option<SignedAction> {
         ["compression", "rules", ..] => Some(Settings),
         ["acl", "check"] => None,
         ["users", ..] | ["groups", ..] | ["acl", ..] | ["apikeys", ..] | ["lockouts", ..] => Some(Accounts),
+        ["connectors", "requests", _, "accept"] => Some(Accounts),
         ["certauth", "inspect"] => None,
         ["certauth", ..] | ["limits", ..] => Some(Accounts),
         ["config", "restore"] => Some(Restores),

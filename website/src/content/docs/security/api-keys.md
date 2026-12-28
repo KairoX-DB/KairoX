@@ -33,6 +33,30 @@ curl -u admin:"$ADMIN_PASSWORD" -X POST localhost:8080/api/v1/apikeys \
   -d '{"name":"line1-collector","permission":"write","metrics":["plant1.line1.*"]}'
 ```
 
+## Connectors that ask
+
+:::note
+Coming in the next release.
+:::
+
+A connector such as the [OPC UA connector](../../connectors/opc-ua/) can find
+this server on the network and ask for its key, so nobody has to copy one:
+
+1. In the connector, choose this server and press **Connect**. It shows a code
+   such as `K7M-2QX`.
+2. In KairoX, open **Security → API keys**. The connector is at the top, with
+   the same code and the metrics it will write, for example `acme.kolkata.*`.
+3. Press **Accept**. The connector gets a key that may only write those
+   metrics. You can revoke it like any other key.
+
+Accept only when both codes are the same. A request ends after 15 minutes, and
+every request and answer is in the audit log.
+
+To hide this server from the search and give out keys by hand only, turn off
+**Settings → Connectors → Let connectors ask for access**
+(`connectors.requests`). The search uses UDP port 8093 and stays inside one
+network; from another network, type the server's address in the connector.
+
 ## Expiry
 
 A key can stop working on a date: choose **Expires on** when creating it,

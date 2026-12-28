@@ -187,7 +187,9 @@ Separately released connectors over the gRPC plugin interface. Not in phase
 4; how connectors are packaged (possibly as plugins in their own Docker
 containers) is still to be decided.
 
-- [ ] OPC UA client connector
+- [ ] OPC UA client connector: built in
+  [its own repository](https://github.com/KairoX-DB/OPCUA-Connector), first release open.
+  It finds KairoX and asks for access (ADR 0024)
 - [ ] MQTT and Sparkplug B connector
 - [ ] OTLP metrics connector
 - [ ] Edge store-and-forward agent

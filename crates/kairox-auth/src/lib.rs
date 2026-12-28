@@ -11,6 +11,7 @@ pub mod accounts;
 pub mod acl;
 pub mod audit;
 pub mod cert;
+pub mod connreq;
 pub mod esign;
 pub mod limits;
 pub mod lockout;

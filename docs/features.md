@@ -122,7 +122,10 @@ level), 🚧 in progress, ⏳ planned.
 Available: [Grafana data source](https://github.com/KairoX-DB/kairox-grafana-connector)
 (unsigned until it is in the Grafana catalog).
 
-Planned: OPC UA client, MQTT / Sparkplug B, OTLP, edge store-and-forward agent, OPC UA
+In testing: [OPC UA client](https://github.com/KairoX-DB/OPCUA-Connector). Connectors find KairoX on the
+network and ask for a key that an administrator accepts (ADR 0024).
+
+Planned: MQTT / Sparkplug B, OTLP, edge store-and-forward agent, OPC UA
 Historical Access server, Modbus TCP.
 
 ## Operations (Linux)

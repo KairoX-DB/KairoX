@@ -113,6 +113,9 @@ pub struct ConnectorSettings {
     pub self_signed_tls: bool,
     /// Most points in one write batch. Default 50000.
     pub max_batch_points: u32,
+    /// Let connectors find this server on the network and ask for an API
+    /// key, which an administrator accepts. Default true.
+    pub requests: bool,
 }
 
 impl Default for ConnectorSettings {
@@ -123,6 +126,7 @@ impl Default for ConnectorSettings {
             tls: None,
             self_signed_tls: false,
             max_batch_points: kairox_api::connector::DEFAULT_MAX_BATCH_POINTS,
+            requests: true,
         }
     }
 }
@@ -991,6 +995,12 @@ pub fn registry() -> Registry {
         "connectors",
         "Connectors",
         "Programs that collect data from machines and other systems (OPC UA, MQTT, Modbus...) and send it to KairoX over gRPC.",
+    )
+    .add(
+        Setting::bool("connectors.requests", "Let connectors ask for access")
+            .default(true)
+            .live()
+            .help("Connectors on the network can find this server and ask for an API key; an administrator accepts each one under Security, API keys. Turn off to hide this server from the search and give out keys by hand only."),
     )
     .add(
         Setting::bool("connectors.enabled", "Accept connectors")

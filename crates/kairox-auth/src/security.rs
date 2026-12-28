@@ -354,6 +354,9 @@ pub struct Security {
     /// Web addresses (`https://host:port`) besides the server's own that
     /// may send changes with the session cookie (reverse proxies).
     trusted_origins: RwLock<Vec<String>>,
+    /// When connectors asked for access lately ([`crate::connreq`]); held
+    /// while a request changes.
+    pub(crate) asking: tokio::sync::Mutex<Vec<i64>>,
 }
 
 /// Concurrent Argon2 computations (19 MiB each).
@@ -436,6 +439,7 @@ impl Security {
             audit_required: Default::default(),
             key_max_days: AtomicU64::new(0),
             trusted_origins: RwLock::new(vec![]),
+            asking: Default::default(),
         }
     }
 

@@ -131,6 +131,13 @@ pub fn need_for(method: &Method, path: &str) -> Need {
     if matches!(api, "cluster/joining/hello" | "cluster/joining/accept" | "cluster/about" | "cluster/join-request") {
         return Need::Nothing;
     }
+    // A connector looks at this server and asks for access; it collects its
+    // key with the token it got. The rest of `connectors/` is for administrators.
+    match (method, api.split('/').collect::<Vec<_>>().as_slice()) {
+        (&Method::GET, ["connectors", "about"])
+        | (&Method::POST, ["connectors", "requests"] | ["connectors", "requests", _, "key"]) => return Need::Nothing,
+        _ => {}
+    }
     if api.starts_with("auth/") {
         // `auth/password` checks that the caller signed in.
         return Need::Nothing;
@@ -148,6 +155,7 @@ pub fn need_for(method: &Method, path: &str) -> Need {
             | "queries"
             | "settings"
             | "cluster"
+            | "connectors"
             | "certauth"
             | "limits"
             | "lockouts"
@@ -225,6 +233,11 @@ pub fn audit_action(method: &Method, path: &str) -> Option<(String, String)> {
         ["apikeys"] => Some(("apikey.create".into(), String::new())),
         ["apikeys", id] if *method == Method::DELETE => Some(("apikey.revoke".into(), id.to_string())),
         ["apikeys", id] => Some(("apikey.update".into(), id.to_string())),
+        ["connectors", "requests"] => Some(("connector.request".into(), String::new())),
+        // Polled; making the key is recorded by the handler.
+        ["connectors", "requests", _, "key"] => None,
+        ["connectors", "requests", id, "accept"] => Some(("connector.accept".into(), id.to_string())),
+        ["connectors", "requests", id] => Some(("connector.decline".into(), id.to_string())),
         ["lockouts", name] => Some(("account.unlock".into(), name.to_string())),
         ["users", ..] => named("user"),
         ["groups", ..] => named("group"),
@@ -1174,6 +1187,12 @@ mod tests {
         assert_eq!(need_for(&Method::GET, "/api/v1/apikeys"), Need::Admin);
         assert_eq!(need_for(&Method::DELETE, "/api/v1/apikeys/abc"), Need::Admin);
         assert_eq!(need_for(&Method::GET, "/api/v1/users"), Need::Admin);
+        assert_eq!(need_for(&Method::GET, "/api/v1/connectors/about"), Need::Nothing);
+        assert_eq!(need_for(&Method::POST, "/api/v1/connectors/requests"), Need::Nothing);
+        assert_eq!(need_for(&Method::POST, "/api/v1/connectors/requests/ab/key"), Need::Nothing);
+        assert_eq!(need_for(&Method::GET, "/api/v1/connectors/requests"), Need::Admin);
+        assert_eq!(need_for(&Method::POST, "/api/v1/connectors/requests/ab/accept"), Need::Admin);
+        assert_eq!(need_for(&Method::DELETE, "/api/v1/connectors/requests/ab"), Need::Admin);
         assert_eq!(need_for(&Method::PUT, "/api/v1/users/bob"), Need::Admin);
         assert_eq!(need_for(&Method::POST, "/api/v1/groups"), Need::Admin);
         assert_eq!(need_for(&Method::POST, "/api/v1/acl/check"), Need::Admin);

@@ -2448,6 +2448,206 @@
         ]
       }
     },
+    "/api/v1/connectors/about": {
+      "get": {
+        "tags": [
+          "connectors"
+        ],
+        "operationId": "about",
+        "responses": {
+          "200": {
+            "description": "What a connector needs to know to connect",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServerAbout"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Requests from connectors are turned off"
+          }
+        }
+      }
+    },
+    "/api/v1/connectors/requests": {
+      "get": {
+        "tags": [
+          "connectors"
+        ],
+        "summary": "Connectors waiting for an administrator.",
+        "operationId": "list",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WaitingConnectors"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "basic": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "connectors"
+        ],
+        "summary": "Ask for an API key that may write metrics under a prefix. An administrator\naccepts it under Security, API keys within 15 minutes.",
+        "operationId": "ask",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AccessRequestBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Waiting for an administrator",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessRequested"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A name or prefix that is not plain text"
+          },
+          "404": {
+            "description": "Requests from connectors are turned off"
+          },
+          "409": {
+            "description": "This server needs no key"
+          },
+          "429": {
+            "description": "Too many requests are waiting"
+          }
+        }
+      }
+    },
+    "/api/v1/connectors/requests/{id}": {
+      "delete": {
+        "tags": [
+          "connectors"
+        ],
+        "summary": "Decline a connector.",
+        "operationId": "decline",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Request id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Declined"
+          },
+          "404": {
+            "description": "No such request, or it expired"
+          }
+        },
+        "security": [
+          {
+            "basic": []
+          }
+        ]
+      }
+    },
+    "/api/v1/connectors/requests/{id}/accept": {
+      "post": {
+        "tags": [
+          "connectors"
+        ],
+        "summary": "Accept a connector: it collects an API key limited to its prefix.",
+        "operationId": "accept",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Request id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Accepted"
+          },
+          "404": {
+            "description": "No such request, or it expired"
+          }
+        },
+        "security": [
+          {
+            "basic": []
+          }
+        ]
+      }
+    },
+    "/api/v1/connectors/requests/{id}/key": {
+      "post": {
+        "tags": [
+          "connectors"
+        ],
+        "summary": "How a request stands. Once accepted, the answer has the API key.",
+        "operationId": "collect",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Request id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CollectBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "How it stands",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Collection"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such request, another token, or it expired"
+          }
+        }
+      }
+    },
     "/api/v1/datapoints": {
       "post": {
         "tags": [
@@ -5370,6 +5570,65 @@
           "authenticated"
         ]
       },
+      "AccessRequestBody": {
+        "type": "object",
+        "description": "A connector asking for access.",
+        "required": [
+          "name",
+          "kind",
+          "version",
+          "prefix"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "The connector's name.",
+            "example": "kolkata-1"
+          },
+          "kind": {
+            "type": "string",
+            "description": "What it reads.",
+            "example": "OPC UA"
+          },
+          "version": {
+            "type": "string",
+            "example": "0.1.0"
+          },
+          "prefix": {
+            "type": "string",
+            "description": "It will write metrics that start with this and a dot.",
+            "example": "acme.kolkata"
+          }
+        }
+      },
+      "AccessRequested": {
+        "type": "object",
+        "required": [
+          "id",
+          "token",
+          "code",
+          "expires"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "token": {
+            "type": "string",
+            "description": "Collects the key; keep it secret."
+          },
+          "code": {
+            "type": "string",
+            "description": "Show it to the person: the administrator sees the same code.",
+            "example": "K7M-2QX"
+          },
+          "expires": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When the request ends without an answer, ms since the epoch."
+          }
+        }
+      },
       "Acknowledge": {
         "type": "object",
         "required": [
@@ -7137,6 +7396,45 @@
           },
           "counters": {
             "$ref": "#/components/schemas/ClusterCounters"
+          }
+        }
+      },
+      "CollectBody": {
+        "type": "object",
+        "required": [
+          "token"
+        ],
+        "properties": {
+          "token": {
+            "type": "string",
+            "description": "The token from the request."
+          }
+        }
+      },
+      "Collection": {
+        "type": "object",
+        "required": [
+          "state"
+        ],
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "`waiting`, `accepted` or `declined`."
+          },
+          "key": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The API key, once accepted. Asking again makes another and revokes this one."
+          },
+          "key_expires": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When the key stops working (ms since the epoch), if it does."
           }
         }
       },
@@ -10455,6 +10753,60 @@
           }
         }
       },
+      "ServerAbout": {
+        "type": "object",
+        "description": "What this server tells a connector that looks for one.",
+        "required": [
+          "product",
+          "id",
+          "name",
+          "http_port",
+          "https",
+          "version",
+          "needs_key",
+          "web_ui"
+        ],
+        "properties": {
+          "product": {
+            "type": "string",
+            "description": "Always `kairox`."
+          },
+          "id": {
+            "type": "string",
+            "description": "Tells servers apart: one with two network addresses answers twice.\nNew at every start."
+          },
+          "name": {
+            "type": "string"
+          },
+          "cluster": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The cluster it belongs to."
+          },
+          "http_port": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Port of its web API, on the address that answers.",
+            "minimum": 0
+          },
+          "https": {
+            "type": "boolean"
+          },
+          "version": {
+            "type": "string"
+          },
+          "needs_key": {
+            "type": "boolean",
+            "description": "Writing needs an API key. Without it, a connector can start at once."
+          },
+          "web_ui": {
+            "type": "boolean",
+            "description": "The web UI is at the same address (not on a port of its own)."
+          }
+        }
+      },
       "SettingAction": {
         "type": "object",
         "description": "A section button, e.g. \"Test connection\".",
@@ -11323,6 +11675,70 @@
             "description": "The join key from a server already in the cluster."
           }
         }
+      },
+      "WaitingConnector": {
+        "type": "object",
+        "description": "A request as an administrator sees it.",
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "version",
+          "metrics",
+          "code",
+          "source",
+          "created",
+          "expires"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          },
+          "metrics": {
+            "type": "string",
+            "description": "What the key will allow writing.",
+            "example": "acme.kolkata.*"
+          },
+          "code": {
+            "type": "string",
+            "description": "The connector shows the same code."
+          },
+          "source": {
+            "type": "string",
+            "description": "Network address it asked from."
+          },
+          "created": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "expires": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "WaitingConnectors": {
+        "type": "object",
+        "required": [
+          "requests"
+        ],
+        "properties": {
+          "requests": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WaitingConnector"
+            }
+          }
+        }
       }
     },
     "securitySchemes": {
@@ -11350,6 +11766,10 @@
     {
       "name": "security",
       "description": "Sign-in, passwords, API keys, users, groups, metric access rules and the audit log"
+    },
+    {
+      "name": "connectors",
+      "description": "Connectors that find this server and ask for an API key"
     },
     {
       "name": "jobs",

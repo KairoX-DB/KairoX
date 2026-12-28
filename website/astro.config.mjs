@@ -112,6 +112,7 @@ export default defineConfig({
           items: [
             { label: 'Overview', slug: 'connectors' },
             { label: 'Grafana', slug: 'connectors/grafana' },
+            { label: 'OPC UA', slug: 'connectors/opc-ua' },
             { label: 'AI assistants (MCP)', slug: 'connectors/ai-assistants' },
           ],
         },

@@ -842,6 +842,94 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/connectors/about": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["about"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/connectors/requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Connectors waiting for an administrator. */
+        get: operations["list"];
+        put?: never;
+        /**
+         * Ask for an API key that may write metrics under a prefix. An administrator
+         *     accepts it under Security, API keys within 15 minutes.
+         */
+        post: operations["ask"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/connectors/requests/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Decline a connector. */
+        delete: operations["decline"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/connectors/requests/{id}/accept": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Accept a connector: it collects an API key limited to its prefix. */
+        post: operations["accept"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/connectors/requests/{id}/key": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** How a request stands. Once accepted, the answer has the API key. */
+        post: operations["collect"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/datapoints": {
         parameters: {
             query?: never;
@@ -1736,6 +1824,41 @@ export interface components {
         };
         /** @enum {string} */
         AccessMode: "passwordless" | "mixed" | "authenticated";
+        /** @description A connector asking for access. */
+        AccessRequestBody: {
+            /**
+             * @description The connector's name.
+             * @example kolkata-1
+             */
+            name: string;
+            /**
+             * @description What it reads.
+             * @example OPC UA
+             */
+            kind: string;
+            /** @example 0.1.0 */
+            version: string;
+            /**
+             * @description It will write metrics that start with this and a dot.
+             * @example acme.kolkata
+             */
+            prefix: string;
+        };
+        AccessRequested: {
+            id: string;
+            /** @description Collects the key; keep it secret. */
+            token: string;
+            /**
+             * @description Show it to the person: the administrator sees the same code.
+             * @example K7M-2QX
+             */
+            code: string;
+            /**
+             * Format: int64
+             * @description When the request ends without an answer, ms since the epoch.
+             */
+            expires: number;
+        };
         Acknowledge: {
             /** @description What is being done about it (required, up to 1,000 characters). */
             note: string;
@@ -2373,6 +2496,21 @@ export interface components {
             /** @description Owner of each of the `virtual_shards` shards (empty when no node owns shards). */
             shards: number[];
             counters: components["schemas"]["ClusterCounters"];
+        };
+        CollectBody: {
+            /** @description The token from the request. */
+            token: string;
+        };
+        Collection: {
+            /** @description `waiting`, `accepted` or `declined`. */
+            state: string;
+            /** @description The API key, once accepted. Asking again makes another and revokes this one. */
+            key?: string | null;
+            /**
+             * Format: int64
+             * @description When the key stops working (ms since the epoch), if it does.
+             */
+            key_expires?: number | null;
         };
         CompressionMetricStats: {
             metric: string;
@@ -3606,6 +3744,30 @@ export interface components {
             across_series?: components["schemas"]["AcrossSeriesResult"] | null;
             values: components["schemas"]["DataPoint"][];
         };
+        /** @description What this server tells a connector that looks for one. */
+        ServerAbout: {
+            /** @description Always `kairox`. */
+            product: string;
+            /**
+             * @description Tells servers apart: one with two network addresses answers twice.
+             *     New at every start.
+             */
+            id: string;
+            name: string;
+            /** @description The cluster it belongs to. */
+            cluster?: string | null;
+            /**
+             * Format: int32
+             * @description Port of its web API, on the address that answers.
+             */
+            http_port: number;
+            https: boolean;
+            version: string;
+            /** @description Writing needs an API key. Without it, a connector can start at once. */
+            needs_key: boolean;
+            /** @description The web UI is at the same address (not on a port of its own). */
+            web_ui: boolean;
+        };
         /** @description A section button, e.g. "Test connection". */
         SettingAction: {
             id: string;
@@ -3891,6 +4053,29 @@ export interface components {
         WaitBody: {
             /** @description The join key from a server already in the cluster. */
             key: string;
+        };
+        /** @description A request as an administrator sees it. */
+        WaitingConnector: {
+            id: string;
+            name: string;
+            kind: string;
+            version: string;
+            /**
+             * @description What the key will allow writing.
+             * @example acme.kolkata.*
+             */
+            metrics: string;
+            /** @description The connector shows the same code. */
+            code: string;
+            /** @description Network address it asked from. */
+            source: string;
+            /** Format: int64 */
+            created: number;
+            /** Format: int64 */
+            expires: number;
+        };
+        WaitingConnectors: {
+            requests: components["schemas"]["WaitingConnector"][];
         };
     };
     responses: never;
@@ -5796,6 +5981,194 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["Errors"];
                 };
+            };
+        };
+    };
+    about: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What a connector needs to know to connect */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServerAbout"];
+                };
+            };
+            /** @description Requests from connectors are turned off */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    list: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WaitingConnectors"];
+                };
+            };
+        };
+    };
+    ask: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccessRequestBody"];
+            };
+        };
+        responses: {
+            /** @description Waiting for an administrator */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessRequested"];
+                };
+            };
+            /** @description A name or prefix that is not plain text */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Requests from connectors are turned off */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description This server needs no key */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Too many requests are waiting */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    decline: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Request id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Declined */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such request, or it expired */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    accept: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Request id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Accepted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such request, or it expired */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    collect: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Request id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CollectBody"];
+            };
+        };
+        responses: {
+            /** @description How it stands */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Collection"];
+                };
+            };
+            /** @description No such request, another token, or it expired */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
