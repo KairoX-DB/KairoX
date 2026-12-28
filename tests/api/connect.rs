@@ -19,10 +19,12 @@ async fn start(mode: AccessMode) -> T {
     use base64::Engine;
     let security = Arc::new(Security::in_memory(mode));
     let token = security.setup_token().unwrap_or_default();
-    assert!(security.setup(&token, "a-Long-pass-1").await.is_ok());
+    let made = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let password = format!("Test-{made}-{token}");
+    assert!(security.setup(&token, &password).await.is_ok());
     let api = Api::new(Arc::new(MemoryStore::new()), Limits::default());
     let opts = ApiOptions { security, secure_cookie: false, ui_dir: None, admin: true, jobs: None };
-    let admin = format!("Basic {}", base64::engine::general_purpose::STANDARD.encode("admin:a-Long-pass-1"));
+    let admin = format!("Basic {}", base64::engine::general_purpose::STANDARD.encode(format!("admin:{password}")));
     T { app: router_with(api, opts), admin }
 }
 
