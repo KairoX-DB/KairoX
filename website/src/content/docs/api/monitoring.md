@@ -22,11 +22,14 @@ history starts again when the node restarts. `range` is `15m`, `1h`, `6h`, `24h`
 ```json
 {
   "interval_secs": 10,
-  "host": { "cpus": 8, "cpu": 12.5, "memory_used": 3000000000, "memory_total": 8000000000,
+  "host": { "cpus": 8, "usable_cpus": 4, "cpu": 12.5, "memory_used": 3000000000, "memory_total": 8000000000,
             "disk_used": 17000000000, "disk_total": 28000000000, "uptime_secs": 86400 },
   "samples": [{ "t": 1796918400000, "ingest": 1200.0, "queries": 0.5, "latency_ms": 40.0, "cpu": 12.5, "memory": 37.5 }]
 }
 ```
+
+`usable_cpus` is how many cores KairoX may use, counted when it starts. It is
+lower than `cpus` in a container with a CPU limit.
 
 `disk_*` is the disk that holds the data directory. It needs read access, like the data API.
 

@@ -682,8 +682,8 @@ const topics = {
     title: 'Beast mode',
     body: (
       <p>
-        Long queries use every CPU core of this server and run one after the other. Short queries do not wait for them.
-        Off by default.
+        Long queries use every CPU core and run one after the other. Short queries do not wait for them. Off by default.
+        In a cluster, one switch turns it on for every server.
       </p>
     ),
     example: <p>A chart of the last four years: turn it on. Mostly charts of today: you do not need it.</p>,

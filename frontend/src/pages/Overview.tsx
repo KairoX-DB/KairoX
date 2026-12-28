@@ -106,7 +106,7 @@ function BeastBadge({ waiting, link }: { waiting: number; link: boolean }) {
       {waiting > 0 && <span className="fw-normal"> · {waiting} waiting</span>}
     </>
   )
-  const title = 'Beast mode is on: long queries use every CPU core of this server, one after the other'
+  const title = 'Beast mode is on: long queries use every CPU core, one after the other'
   return link ? (
     <Link to="/settings/performance" className="kx-beast-badge" title={title}>
       {label}

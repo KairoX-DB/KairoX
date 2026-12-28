@@ -27,6 +27,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { createContext, useContext, useMemo, useState, type ReactNode } from 'react'
 import { Alert, Button, Card, Form, InputGroup } from 'react-bootstrap'
 import { Link, Navigate, useParams } from 'react-router'
+import { api } from '../api/client.ts'
 import { useAuth } from '../auth.tsx'
 import BeastModeDialog from '../components/BeastModeDialog.tsx'
 import SectionLayout, { SubPageHeader, type SectionItem } from '../components/SectionLayout.tsx'
@@ -534,6 +535,8 @@ function Badge({ kind = '', children }: { kind?: string; children: ReactNode }) 
 function BeastModeSwitch({ e, id, disabled }: { e: SettingEntry; id: string; disabled: boolean }) {
   const { saveNow, saving } = useSettings()
   const [asking, setAsking] = useState(false)
+  const cluster = useQuery({ queryKey: ['cluster'], queryFn: api.cluster })
+  const servers = cluster.data?.enabled ? cluster.data.members.length : 1
   const on = e.value === true
   return (
     <>
@@ -545,8 +548,12 @@ function BeastModeSwitch({ e, id, disabled }: { e: SettingEntry; id: string; dis
         disabled={disabled || saving}
         onChange={(ev) => (ev.target.checked ? setAsking(true) : saveNow(e, false))}
       />
+      {servers > 1 && (
+        <div className="kx-set-note">The same on all {servers} servers. A change reaches the others in about 30 seconds.</div>
+      )}
       <BeastModeDialog
         show={asking}
+        servers={servers}
         onCancel={() => setAsking(false)}
         onConfirm={() => {
           // Closed first: the server may ask for an electronic signature.

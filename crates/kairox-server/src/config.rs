@@ -616,11 +616,10 @@ pub fn check(tree: &Value, changed: &BTreeSet<String>) -> Vec<Problem> {
     p
 }
 
-/// Every setting of `kairox.toml`, described for the Settings page.
-/// Other crates add their own sections here (see [`kairox_core::settings`]).
-/// Security policy settings kept cluster-wide in the shared security store
-/// (with users, rules and limits), so every server applies the same policy
-/// (21 CFR Part 11, IEC 62443). The rest of the settings are per server.
+/// Settings kept cluster-wide in the shared security store (with users,
+/// rules and limits): the security policy, so every server applies the same
+/// one (21 CFR Part 11, IEC 62443), and beast mode, so a query gets the same
+/// treatment whichever server answers it. The rest are per server.
 pub const CLUSTER_WIDE_SETTINGS: &[&str] = &[
     "security.password_min_length",
     "security.session_max_hours",
@@ -637,8 +636,12 @@ pub const CLUSTER_WIDE_SETTINGS: &[&str] = &[
     "security.signatures.settings",
     "security.signatures.accounts",
     "security.signatures.restores",
+    "performance.beast_mode",
+    "performance.long_query_wait_secs",
 ];
 
+/// Every setting of `kairox.toml`, described for the Settings page.
+/// Other crates add their own sections here (see [`kairox_core::settings`]).
 pub fn registry() -> Registry {
     let mut r = Registry::new();
     r.section("node", "General", "What this server does and where it keeps its files.")
@@ -724,12 +727,12 @@ pub fn registry() -> Registry {
                 .help("Folder with the built web UI. Only change it for a custom build."),
         );
 
-    r.section("performance", "Performance", "How this server shares its CPU between queries.")
+    r.section("performance", "Performance", "How KairoX shares the CPU between queries. These settings apply to every server of the cluster.")
         .add(
             Setting::bool("performance.beast_mode", "Beast mode")
                 .default(false)
                 .live()
-                .help("Use every CPU core to aggregate long ranges, such as years of history. Long queries then run one after the other, and short ones do not wait for them. While a long query runs, this server is very busy. In a cluster, turn it on for each server."),
+                .help("Use every CPU core to aggregate long ranges, such as years of history. Long queries then run one after the other, and short ones do not wait for them. While a long query runs, the server that answers it is very busy."),
         )
         .add(
             Setting::int("performance.long_query_wait_secs", "Long query wait limit", 1, 3600)

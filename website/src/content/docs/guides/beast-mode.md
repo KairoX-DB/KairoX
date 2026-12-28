@@ -26,8 +26,16 @@ queries are waiting, the label also says how many.
 
 ![The Overview page with the Beast mode label next to its title.](../../../assets/beast-mode/overview.png)
 
-In a cluster the switch is for one server. Turn it on for each server that
-answers queries.
+The popup shows how many cores KairoX may use on this server. It counts them
+when it starts, so restart KairoX after you add or remove cores. In a container
+with a CPU limit, it counts the limit, not the whole machine.
+
+### In a cluster
+
+One switch is enough. Turn beast mode on or off on any server, and every server
+of the cluster follows within about 30 seconds. The popup says how many servers
+will change. Each server has its own line of long queries, so a cluster of
+three can run three long queries at once, one on each server.
 
 ## Turn it off
 
@@ -98,5 +106,6 @@ beast_mode = true            # default false
 long_query_wait_secs = 60    # how long a long query waits for its turn
 ```
 
-A change made on the Settings page wins over the file. `/metrics` has
+These two settings are [the same on every server](../../reference/configuration/#cluster-wide-settings)
+of a cluster. A change made on the Settings page wins over the file. `/metrics` has
 [`kairox_beast_mode` and `kairox_long_queries_waiting`](../../api/monitoring/).

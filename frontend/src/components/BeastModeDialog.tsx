@@ -1,4 +1,4 @@
-import { IconBolt, IconCpu, IconFlame, IconHourglass, type Icon } from '@tabler/icons-react'
+import { IconBolt, IconCpu, IconFlame, IconHourglass, IconServer2, type Icon } from '@tabler/icons-react'
 import { useQuery } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import { Button, Modal } from 'react-bootstrap'
@@ -22,15 +22,21 @@ function Fact({ icon: I, title, children }: { icon: Icon; title: string; childre
 /** Says what beast mode does before it is turned on. */
 export default function BeastModeDialog({
   show,
+  servers,
   onCancel,
   onConfirm,
 }: {
   show: boolean
+  /** Servers in the cluster; 1 without one. */
+  servers: number
   onCancel: () => void
   onConfirm: () => void
 }) {
   const stats = useQuery({ queryKey: ['stats', '15m'], queryFn: () => api.stats('15m'), enabled: show })
-  const cpus = stats.data?.host?.cpus
+  // Not the host's count: a container may have a CPU limit.
+  const cpus = stats.data?.host?.usable_cpus
+  const cores =
+    servers > 1 || !cpus ? 'Uses every CPU core' : cpus === 1 ? 'Uses the 1 CPU core it has' : `Uses all ${cpus} CPU cores`
   return (
     <Modal show={show} onHide={onCancel} centered aria-labelledby="kx-beast-title" contentClassName="kx-beast">
       <Modal.Body>
@@ -40,11 +46,17 @@ export default function BeastModeDialog({
         <h2 id="kx-beast-title">Turn on beast mode?</h2>
         <p className="kx-sub">Charts over years of history load faster.</p>
         <ul>
-          <Fact icon={IconCpu} title={cpus ? `Uses all ${cpus} CPU cores` : 'Uses every CPU core'}>
-            A long query aggregates on every core of this server, so CPU use can reach 100% while it runs.
+          {servers > 1 && (
+            <Fact icon={IconServer2} title={`Turns on for all ${servers} servers`}>
+              This server changes at once, the others within about 30 seconds.
+            </Fact>
+          )}
+          <Fact icon={IconCpu} title={cores}>
+            A long query aggregates on every core KairoX may use, so CPU use can reach 100% while it runs.
+            {servers > 1 && cpus ? ` This server has ${cpus}.` : ''}
           </Fact>
           <Fact icon={IconHourglass} title="Long queries wait in line">
-            They run one at a time, each at full speed. Others wait for their turn.
+            {servers > 1 ? 'Each server runs one at a time' : 'They run one at a time'}, at full speed. Others wait for their turn.
           </Fact>
           <Fact icon={IconBolt} title="Short queries do not wait in that line">
             Everyday dashboards keep working while a long query runs.
