@@ -425,11 +425,13 @@ fn source(req: &Request) -> String {
     if ip.is_loopback() && proxied(req.headers()) { format!("{ip} (proxy)") } else { ip.to_string() }
 }
 
+/// Headers that a reverse proxy adds.
+pub(crate) const PROXY_HEADERS: [&str; 6] =
+    ["forwarded", "x-forwarded-for", "x-forwarded-host", "x-forwarded-proto", "x-real-ip", "via"];
+
 /// A reverse proxy passed this request on.
 pub(crate) fn proxied(headers: &HeaderMap) -> bool {
-    ["forwarded", "x-forwarded-for", "x-forwarded-host", "x-forwarded-proto", "x-real-ip", "via"]
-        .iter()
-        .any(|h| headers.contains_key(*h))
+    PROXY_HEADERS.iter().any(|h| headers.contains_key(*h))
 }
 
 /// The browser reached this server over HTTPS that ends at a proxy: the
@@ -542,7 +544,8 @@ pub async fn middleware(State(st): State<AuthState>, req: Request, next: Next) -
     // (which also defeats signing out). API clients still get the header.
     let from_ui = req.headers().contains_key("x-requested-with") || cookie(req.headers(), SESSION_COOKIE).is_some();
     // Answers depend on who asks: browsers and proxies must not keep them.
-    let private = req.uri().path().starts_with("/api/") || req.uri().path() == "/metrics";
+    let private =
+        req.uri().path().starts_with("/api/") || req.uri().path() == "/metrics" || req.uri().path() == crate::mcp::PATH;
     let mut res = authenticated(st, req, next).await;
     if from_ui {
         res.headers_mut().remove(header::WWW_AUTHENTICATE);

@@ -19,7 +19,7 @@ use crate::{Ctx, VERSION, errors};
 use axum::Router;
 use axum::body::{Body, Bytes, to_bytes};
 use axum::extract::{ConnectInfo, Request, State};
-use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
+use axum::http::{HeaderMap, HeaderName, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use base64::Engine;
@@ -272,7 +272,9 @@ fn finish(mut r: J, method: &str, modern: bool) -> J {
 /// This server's REST API, called as the MCP client's user.
 struct Rest {
     app: Router,
-    authorization: Option<HeaderValue>,
+    /// The caller's credentials, and what says that a proxy sent the
+    /// request: its clients do not count as local.
+    headers: HeaderMap,
     source: Option<ConnectInfo<SocketAddr>>,
     certificate: Option<Arc<axum_server::tls::TlsInfo>>,
 }
@@ -287,7 +289,10 @@ impl Rest {
     fn new(app: &Router, parts: &axum::http::request::Parts) -> Self {
         Rest {
             app: app.clone(),
-            authorization: parts.headers.get(header::AUTHORIZATION).cloned(),
+            headers: std::iter::once("authorization")
+                .chain(crate::auth::PROXY_HEADERS)
+                .filter_map(|h| Some((HeaderName::from_static(h), parts.headers.get(h)?.clone())))
+                .collect(),
             source: parts.extensions.get().cloned(),
             certificate: parts.extensions.get().cloned(),
         }
@@ -303,11 +308,13 @@ impl Rest {
 
     /// The error is text for the model: what the REST API said.
     async fn send(&self, method: Method, path: &str, body: Bytes) -> Result<Answer, String> {
-        let mut req = Request::builder().method(method).uri(path).header(header::CONTENT_TYPE, "application/json");
-        if let Some(a) = &self.authorization {
-            req = req.header(header::AUTHORIZATION, a);
-        }
-        let mut req = req.body(Body::from(body)).map_err(|e| e.to_string())?;
+        let mut req = Request::builder()
+            .method(method)
+            .uri(path)
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(body))
+            .map_err(|e| e.to_string())?;
+        req.headers_mut().extend(self.headers.clone());
         if let Some(s) = &self.source {
             req.extensions_mut().insert(*s);
         }

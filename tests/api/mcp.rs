@@ -334,3 +334,61 @@ async fn keys_limit_what_an_assistant_sees() {
     let write = key("write").await;
     assert_eq!(send_full(&t.app, request(&[("authorization", &write)], &ping)).await.0, 403);
 }
+
+/// KairoX's own records and names in other records stay protected, and a
+/// call that came through a proxy is not taken for a local one.
+#[tokio::test]
+async fn tools_follow_the_access_rules_in_mixed_mode() {
+    use axum::extract::ConnectInfo;
+    let t = start(AccessMode::Mixed);
+    let password = kairox_auth::security::random_id();
+    t.security.setup(&t.security.setup_token().unwrap(), &password).await.unwrap();
+    let admin = format!("Basic {}", base64::engine::general_purpose::STANDARD.encode(format!("admin:{password}")));
+    let rest = async |path: &str, body: Value| {
+        let req = Request::post(path).header("authorization", &admin).body(Body::from(body.to_string())).unwrap();
+        let (s, _, r) = send_full(&t.app, req).await;
+        assert!(s < 300, "{path}: {r}");
+    };
+    for m in ["secret.m", "pub.m"] {
+        rest("/api/v1/datapoints", json!([{"name": m, "tags": {"h": "a"}, "datapoints": [[TEN, 1]]}])).await;
+    }
+    rest("/api/v1/groups", json!({"name": "few"})).await;
+    let rule = json!({"subject": {"kind": "group", "name": "few"}, "pattern": "secret.*", "permission": "read"});
+    rest("/api/v1/acl", rule).await;
+    rest("/api/v1/annotations", json!({"metric": "secret.m", "start": TEN, "text": "secret note"})).await;
+    let bind = |m: &str| json!({"name": m, "metric": m});
+    let asset = json!({"name": "Plant", "level": "enterprise", "bindings": [bind("secret.m"), bind("pub.m")]});
+    rest("/api/v1/assets", asset).await;
+
+    for (name, args) in [
+        ("list_metrics", json!({})),
+        ("list_assets", json!({})),
+        ("list_annotations", json!({"start": "2026-12-01", "end": "2026-12-02"})),
+    ] {
+        let (text, _) = tool_as(&t.app, "", name, args).await;
+        assert!(!text.contains("secret"), "{name}: {text}");
+    }
+    let own = json!({"query": {"start_absolute": 0, "metrics": [{"name": "_kairox.annotations"}]}});
+    let (text, failed) = tool_as(&t.app, "", "run_query", own.clone()).await;
+    assert!(failed && text.contains("401"), "{text}");
+
+    // The same call through a proxy on this server: the audit log says so.
+    let body =
+        json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "run_query", "arguments": own}});
+    let headers = [("x-forwarded-for", "10.1.2.3"), ("authorization", "Bearer kx_wrong")];
+    let mut req = request(&headers[..1], &body);
+    req.extensions_mut().insert(ConnectInfo("127.0.0.1:5000".parse::<std::net::SocketAddr>().unwrap()));
+    let (s, h, r) = send_full(&t.app, req).await;
+    assert_eq!((s, &r["result"]["isError"]), (200, &json!(true)));
+    assert_eq!(h["cache-control"], "no-store");
+    let all =
+        kairox_auth::audit::AuditQuery { from: 0, to: i64::MAX, limit: 100, actor: None, action: None, outcome: None };
+    let events = t.security.audit_events(&all).await.unwrap();
+    let denied: Vec<_> = events.iter().filter(|e| e.target.contains("datapoints/query")).collect();
+    assert!(denied.iter().any(|e| e.source == "127.0.0.1 (proxy)"), "{denied:?}");
+
+    // Credentials are checked before any tool runs, and web pages of other sites are refused.
+    assert_eq!(send_full(&t.app, request(&headers, &body)).await.0, 401);
+    let page = [("origin", "https://evil.example"), ("host", "kairox:8080")];
+    assert_eq!(send_full(&t.app, request(&page, &body)).await.0, 403);
+}
