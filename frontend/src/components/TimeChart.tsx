@@ -92,6 +92,26 @@ function fade(color: string, u: uPlot) {
   return g
 }
 
+/** A label at the foot of the cursor line with the time of the values shown. */
+function cursorTime() {
+  const el = document.createElement('div')
+  el.className = 'kx-cursor-time'
+  el.hidden = true
+  return {
+    init: (u: uPlot) => u.over.appendChild(el),
+    move: (u: uPlot) => {
+      const { idx, left = -1 } = u.cursor
+      const t = idx == null || left < 0 ? undefined : u.data[0][idx]
+      el.hidden = t == null
+      if (t == null) return
+      el.textContent = new Date(t * 1000).toLocaleString()
+      // Centred on the reading, and kept inside the plot at both ends.
+      const max = u.over.clientWidth - el.offsetWidth
+      el.style.left = `${Math.max(0, Math.min(max, u.valToPos(t, 'x') - el.offsetWidth / 2))}px`
+    },
+  }
+}
+
 /** Line chart that fills its container (width and height) and follows the theme. */
 export default function TimeChart(props: TimeChartProps) {
   const { data, series, format, legend = true, list, hidden = NONE, onHidden, marks, fitY } = props
@@ -121,6 +141,7 @@ export default function TimeChart(props: TimeChartProps) {
       values: (_u, vals) => vals.map((v) => (v == null ? '' : fmt(v))),
     })
     const many = data[0].length
+    const time = cursorTime()
     const opts: uPlot.Options = {
       width: Math.max(100, el.clientWidth),
       height: Math.max(120, el.clientHeight),
@@ -166,6 +187,8 @@ export default function TimeChart(props: TimeChartProps) {
       focus: { alpha: 0.15 },
       legend: { show: legend && !listed, live: true },
       hooks: {
+        init: [time.init],
+        setCursor: [time.move],
         ...(marks?.length ? { draw: [(u: uPlot) => drawMarks(u, marks, p.axis)] } : {}),
         ...(listed ? { setLegend: [(u: uPlot) => legendRef.current?.at(u.cursor.idx ?? null)] } : {}),
       },

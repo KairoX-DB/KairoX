@@ -116,7 +116,8 @@ Each line has its name in the list next to the chart (below it when there are
 few lines). The list shows only what differs: grouped by `meter`, the names
 are `M1` and `M2`.
 
-- Move over the chart to see the time and the value of every line there.
+- Move over the chart: the time shows at the foot of the cursor line, and the
+  list shows the value of every line at that time.
 - Point at a name to bring out its line.
 - Click a name to hide its line, and again to show it. **only** shows that
   line alone; **Show all** brings the others back.

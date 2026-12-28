@@ -1122,6 +1122,8 @@ pre {
 .kx-legend-time {
   flex: none;
   min-height: 18px;
+  color: var(--kx-text);
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
 .kx-legend-list {
@@ -1216,6 +1218,21 @@ pre {
     order: 2;
     width: 100%;
   }
+}
+.kx-cursor-time {
+  position: absolute;
+  bottom: 4px;
+  z-index: 3;
+  padding: 3px 9px;
+  border: 1px solid var(--kx-line);
+  border-radius: 8px;
+  background: var(--kx-popover);
+  color: var(--kx-text);
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  pointer-events: none;
 }
 .kx-chart .u-select {
   background: rgba(255, 92, 138, 0.15);
