@@ -36,6 +36,8 @@ All notable changes to KairoX are recorded here. The format follows
 - Query Explorer: **Query time** (the work on the server) and **Response time**
   (until the chart is on the screen) in place of one number. Query answers
   carry the query time in the `Server-Timing` header.
+- Docs: **Lost admin password**, how to look up the saved password or reset it
+  from the server without losing data.
 - **Per-series and across-series aggregation.** With the new query field
   `across_series`, the aggregators run on each series on its own, then the
   series are combined per time slot by `avg`, `min`, `max`, `sum` or `count`,

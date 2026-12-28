@@ -33,6 +33,7 @@ the security pages, API key management and password changes.
   bursts cannot stall ingest.
 - A successful Basic check is cached for 5 minutes. UI sessions last
   12 hours in an HttpOnly, SameSite=Strict cookie (Secure over HTTPS).
+- Forgot it? See [Lost admin password](../../security/lost-password/).
 
 ## Sign-in notice and account lockout
 
