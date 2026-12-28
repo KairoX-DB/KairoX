@@ -53,7 +53,8 @@ the security pages, API key management and password changes.
   with an **Unlock** button (also for the built-in `admin`); or
   `DELETE /api/v1/lockouts/<name>`. If every administrator is locked out:
   the built-in `admin` can always sign in from the server itself
-  (`http://localhost:8080`), or run `kairox unlock <name>` on a server (it
+  (`http://localhost:8080`; after too many wrong passwords there, one try is
+  checked every 10 seconds), or run `kairox unlock <name>` on a server (it
   uses the same configuration file and is audited).
 
 ## Audit-safe changes
@@ -90,8 +91,8 @@ Changes, sign-ins and refused requests go to the [audit log](../../security/audi
   only the server's own scripts (no inline scripts, no framing),
   Referrer-Policy `same-origin`, Permissions-Policy, X-Content-Type-Options,
   X-Frame-Options, Cross-Origin-Opener-Policy, and HSTS over HTTPS
-- Changes made with the UI's session cookie must come from the server's own
-  pages (`Origin` check besides the SameSite cookie). Behind a reverse proxy,
+- Changes sent by a web page must come from the server's own pages, signed in
+  or not (`Origin` check besides the SameSite cookie). Behind a reverse proxy,
   pass the original `Host` header or list the public address in
   Settings > Security > *Trusted web addresses*. API keys and Basic
   credentials are not affected
@@ -107,3 +108,8 @@ Changes, sign-ins and refused requests go to the [audit log](../../security/audi
 | 4 | Tag conditions in ACL rules, client-certificate login, per-user query limits, electronic signatures, IEC 62443 SL2 readiness review, sign-in notice, account lockout, API key expiry, Content-Security-Policy, audit-safe changes |
 
 LDAP and OIDC are out of scope for now.
+
+## Audits
+
+The [security audit reports](../../security/audits/) list the tests performed on
+KairoX, what they found and how it was fixed.

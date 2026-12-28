@@ -32,7 +32,8 @@ pub const HEADER: &str = "x-kairox-signature";
 
 /// The kind of signable action a request is, from its method and path.
 /// A configuration restore is one only when it is confirmed (a preview
-/// changes nothing); that is checked on the body.
+/// changes nothing), and a job only when it restores or deletes stored data;
+/// that is checked on the body.
 pub fn action_for(method: &Method, path: &str) -> Option<SignedAction> {
     if *method == Method::GET || *method == Method::HEAD || *method == Method::OPTIONS {
         return None;
@@ -50,7 +51,22 @@ pub fn action_for(method: &Method, path: &str) -> Option<SignedAction> {
         ["compression", "rules", ..] => Some(Settings),
         ["acl", "check"] => None,
         ["users", ..] | ["groups", ..] | ["acl", ..] | ["apikeys", ..] | ["lockouts", ..] => Some(Accounts),
+        ["certauth", "inspect"] => None,
+        ["certauth", ..] | ["limits", ..] => Some(Accounts),
         ["config", "restore"] => Some(Restores),
+        // Only some jobs: [`job_action`] looks at the body.
+        ["jobs"] => Some(Restores),
+        _ => None,
+    }
+}
+
+/// The signable action of a submitted job, read exactly as the jobs handler
+/// reads it. Dry runs change nothing.
+fn job_action(body: &[u8]) -> Option<SignedAction> {
+    use kairox_jobs::JobSpec;
+    match serde_json::from_slice(body).ok()? {
+        JobSpec::DbRestore(r) if !r.dry_run => Some(SignedAction::Restores),
+        JobSpec::Compress(c) if !c.dry_run => Some(SignedAction::Deletes),
         _ => None,
     }
 }
@@ -119,15 +135,24 @@ pub async fn check(
     // A JSON object body may carry the block; it is removed before hashing.
     let mut obj = serde_json::from_slice::<Value>(&bytes).ok().filter(Value::is_object);
     let body_block = obj.as_mut().and_then(|o| o.as_object_mut()).and_then(|o| o.remove("signature"));
-    let preview =
-        action == SignedAction::Restores && obj.as_ref().is_none_or(|o| o.get("confirm").is_none_or(Value::is_null));
+    let job = parts.uri.path().trim_end_matches('/') == "/api/v1/jobs";
+    // Only an object without `confirm` is a preview; any other body is not.
+    let mut unsigned = !job
+        && action == SignedAction::Restores
+        && obj.as_ref().is_some_and(|o| o.get("confirm").is_none_or(Value::is_null));
     let body: Bytes = match (&body_block, &obj) {
         (Some(_), Some(o)) => Bytes::from(serde_json::to_vec(o).unwrap_or_default()),
         _ => bytes,
     };
+    let mut action = action;
+    if job {
+        match job_action(&body) {
+            Some(a) => action = a,
+            None => unsigned = true,
+        }
+    }
     parts.headers.remove(header::CONTENT_LENGTH);
-    // A restore only changes anything when confirmed.
-    if preview {
+    if unsigned {
         return Outcome::Go(Box::new(Request::from_parts(parts, Body::from(body))), None);
     }
     let block = match (body_block, header_block) {
@@ -176,8 +201,24 @@ mod tests {
         assert_eq!(a(Method::DELETE, "/api/v1/apikeys/ab"), Some("accounts"));
         assert_eq!(a(Method::POST, "/api/v1/acl/check"), None);
         assert_eq!(a(Method::POST, "/api/v1/config/restore"), Some("restores"));
+        assert_eq!(a(Method::PUT, "/api/v1/certauth"), Some("accounts"));
+        assert_eq!(a(Method::POST, "/api/v1/certauth/mappings"), Some("accounts"));
+        assert_eq!(a(Method::POST, "/api/v1/certauth/inspect"), None);
+        assert_eq!(a(Method::PUT, "/api/v1/limits/user/bob"), Some("accounts"));
+        assert_eq!(a(Method::POST, "/api/v1/jobs/x/cancel"), None);
         assert_eq!(a(Method::POST, "/api/v1/datapoints"), None);
         assert_eq!(a(Method::GET, "/api/v1/users"), None);
+    }
+
+    #[test]
+    fn jobs() {
+        let a = |b: &str| job_action(b.as_bytes()).map(SignedAction::as_str);
+        assert_eq!(a(r#"{"type":"db_restore","snapshot":"x","confirm":"RESTORE"}"#), Some("restores"));
+        // Whatever form the handler accepts.
+        assert_eq!(a(r#"["db_restore","x","merge",false,"RESTORE"]"#), Some("restores"));
+        assert_eq!(a(r#"{"type":"db_restore","snapshot":"x","dry_run":true}"#), None);
+        assert_eq!(a(r#"{"type":"db_snapshot"}"#), None);
+        assert_eq!(a("not json"), None);
     }
 
     #[test]

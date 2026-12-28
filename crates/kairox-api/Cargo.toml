@@ -24,6 +24,7 @@ kairox-ingest.workspace = true
 kairox-jobs.workspace = true
 kairox-query.workspace = true
 kairox-storage.workspace = true
+percent-encoding.workspace = true
 reqwest.workspace = true
 serde.workspace = true
 rcgen.workspace = true

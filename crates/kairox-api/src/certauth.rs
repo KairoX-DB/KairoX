@@ -90,6 +90,7 @@ async fn put_settings(
     State(st): State<AuthState>,
     tls: Option<Extension<Arc<TlsInfo>>>,
     from: Option<Extension<ConnectInfo<SocketAddr>>>,
+    headers: axum::http::HeaderMap,
     body: Bytes,
 ) -> Response {
     let b: SettingsBody = match parse(&body) {
@@ -104,7 +105,7 @@ async fn put_settings(
     // Requiring certificates from a browser that has none would lock the
     // administrator out at once (the server's own address excepted).
     let has_cert = tls.is_some_and(|t| !t.0.peer_certificates.is_empty());
-    let local = from.is_some_and(|c| c.0.0.ip().is_loopback());
+    let local = from.is_some_and(|c| c.0.0.ip().is_loopback()) && !crate::auth::proxied(&headers);
     if b.mode == Some(CertMode::Required) && st.security.cert_auth().mode != CertMode::Required && !has_cert && !local {
         return bad_request(
             "this browser did not send a client certificate, so requiring one would lock you out: install your certificate, reload the page (mode optional), then require certificates".into(),

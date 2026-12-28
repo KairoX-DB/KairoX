@@ -129,6 +129,18 @@ fn allowed(st: &JobsState, p: &Principal, need: Need) -> Result<(), Response> {
     })
 }
 
+/// The metrics in an import file are known only once it is read, so a caller
+/// limited to some metrics may only try a file (dry run).
+fn import_allowed(st: &JobsState, p: &Principal) -> Result<(), Response> {
+    if st.security.unrestricted(p, Permission::Write) {
+        return Ok(());
+    }
+    Err(err(
+        StatusCode::FORBIDDEN,
+        "importing writes any metric in the file: it needs an administrator or a key or user allowed to write every metric (a dry run is fine)",
+    ))
+}
+
 /// An export by a caller limited to some metrics may name only metrics it
 /// may read, and no patterns (they could match more later).
 fn export_allowed(st: &JobsState, p: &Principal, metrics: &[String]) -> Result<(), Response> {
@@ -250,6 +262,12 @@ async fn submit(State(st): State<JobsState>, req: Request) -> Response {
     if let Err(r) = allowed(&st, &p, need) {
         return r;
     }
+    if let JobSpec::Import(i) = &spec
+        && !i.dry_run
+        && let Err(r) = import_allowed(&st, &p)
+    {
+        return r;
+    }
     let mut spec = spec;
     if let JobSpec::Export(e) = &mut spec
         && let Err(r) = export_allowed(&st, &p, &e.metrics).and_then(|()| export_tags(&st, &p, e))
@@ -332,13 +350,10 @@ async fn import(State(st): State<JobsState>, Query(q): Query<ImportParams>, req:
     if let Err(r) = allowed(&st, &p, if q.dry_run { Need::Read } else { Need::Write }) {
         return r;
     }
-    // The metrics in the file are known only once it is read, so a caller
-    // limited to some metrics may only try a file (dry run).
-    if !q.dry_run && !st.security.unrestricted(&p, Permission::Write) {
-        return err(
-            StatusCode::FORBIDDEN,
-            "importing writes any metric in the file: it needs an administrator or a key or user allowed to write every metric (a dry run is fine)",
-        );
+    if !q.dry_run
+        && let Err(r) = import_allowed(&st, &p)
+    {
+        return r;
     }
     let passphrase = req.headers().get(PASSPHRASE).and_then(|v| v.to_str().ok()).map(str::to_string);
     let (id, dir) = match st.jobs.new_id() {

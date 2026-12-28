@@ -83,7 +83,13 @@ curl -u admin:"$ADMIN_PASSWORD" -X POST localhost:8080/api/v1/acl/check \
   batch is not allowed. Nothing in the batch is stored.
 - A query is refused if any metric it reads, or any `save_as` metric it
   writes, is not allowed.
-- Metric name lists show only the names the caller may read.
+- Metric name lists, assets, roll-up tasks and compression rules show only the
+  metrics the caller may read.
+- Assets, notes on every metric and metadata belong to no single metric. In
+  `authenticated` mode a user needs at least one rule that lets it write to
+  change them.
+- KairoX's own metrics (`_kairox.*`: notes and corrections of every metric) are
+  protected in `mixed` mode as soon as there is any rule.
 - Exports by a user or key with limited access must name their metrics
   (no `*` patterns). Imports need unrestricted write access.
 - Rules are cached on every node and reloaded every 30 seconds, so checks

@@ -305,6 +305,29 @@ async fn browser_security_headers() {
 }
 
 #[tokio::test]
+async fn answers_are_not_cached_and_the_cookie_is_secure_behind_an_https_proxy() {
+    let n = node(false, None).await;
+    for (path, auth) in [("/api/v1/users", true), ("/api/v1/users", false), ("/api/v1/auth/status", false)] {
+        let a = admin();
+        let headers = if auth { vec![("authorization", a.as_str())] } else { vec![] };
+        let (_, h, _) = n.full("GET", path, &headers, None).await;
+        assert_eq!(h["cache-control"], "no-store", "{path}");
+    }
+    let origin = format!("https://{HOST}");
+    let login = json!({"username": "ann", "password": ANN_PW});
+    for (headers, secure) in [
+        (vec![], false),
+        (vec![("x-forwarded-proto", "http")], false),
+        (vec![("x-forwarded-proto", "https")], true),
+        (vec![("origin", origin.as_str())], true),
+    ] {
+        let (s, h, _) = n.full("POST", "/api/v1/auth/login", &headers, Some(login.clone())).await;
+        assert_eq!(s, 204);
+        assert_eq!(h["set-cookie"].to_str().unwrap().contains("; Secure"), secure, "{headers:?}");
+    }
+}
+
+#[tokio::test]
 async fn changes_with_the_session_cookie_must_come_from_this_server() {
     let n = node(false, None).await;
     let (s, _, cookie) = n.login("admin", ADMIN_PW, json!({})).await;

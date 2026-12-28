@@ -125,6 +125,8 @@ export default defineConfig({
             { label: 'Electronic signatures', slug: 'security/signatures' },
             { label: 'TLS', slug: 'security/tls' },
             { label: 'Hardening', slug: 'security/hardening' },
+            { label: 'Audit reports', slug: 'security/audits' },
+            { label: 'App pages, December 2026', slug: 'security/audits/2026-12-28-app-pages' },
           ],
         },
         {

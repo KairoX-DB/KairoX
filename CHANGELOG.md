@@ -6,6 +6,33 @@ All notable changes to KairoX are recorded here. The format follows
 
 ## [Unreleased]
 
+### Security
+
+- Access checks look at names in a request's path the way the server reads them.
+- Importing a file from job storage needs the same rights as uploading one: an
+  administrator, or a user or key allowed to write every metric. A dry run
+  still needs only write access.
+- Changes sent by a web page at another address are refused in every access
+  mode, also without a sign-in. Clients that are not web pages, and requests
+  with an API key or Basic credentials, are not affected. Behind a reverse
+  proxy that does not pass the `Host` header, set `security.trusted_origins`.
+- In `authenticated` mode, users whose rules only let them read can no longer
+  change assets, notes on every metric or metadata.
+- Assets, roll-up tasks and compression rules show a user only the metrics it
+  may read. In `mixed` mode, KairoX's own `_kairox.*` metrics are protected as
+  soon as there is any metric access rule. Metadata services that start with
+  `_` need an administrator, also to read.
+- Built-in `admin` on the server itself: after too many wrong passwords, one try
+  is checked every 10 seconds. Clients of a reverse proxy on the same server
+  (one that sends `X-Forwarded-For` or a similar header) no longer count as
+  local: the lockout applies to them, and so do required client certificates.
+- Electronic signatures also cover limits, client certificate sign-in, database
+  snapshot restores and compressing stored history.
+- The audit log's CSV shows text that looks like a formula as plain text.
+- API answers carry `Cache-Control: no-store`, and the session cookie is `Secure`
+  when HTTPS ends at a reverse proxy.
+- Pages for administrators say so when another user opens them by address.
+
 ### Fixed
 
 - **New roll-up** with the aggregator `percentile` was refused by the server; it

@@ -404,6 +404,8 @@ pub struct KeyRule {
 #[derive(Serialize, Deserialize, ToSchema)]
 pub struct AuthStatus {
     pub access_mode: AccessMode,
+    /// The caller may write something: some metrics, assets, annotations.
+    pub can_write: bool,
     /// True until the admin password is set.
     pub setup_required: bool,
     /// False while the security records cannot be read.

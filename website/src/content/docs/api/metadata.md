@@ -64,6 +64,9 @@ are grouped by a service and a service key. Values are plain text, up to 1 MiB.
 | `POST /api/v1/metadata/{service}/{serviceKey}/{key}` | write | Body: the value. `204` |
 | `DELETE /api/v1/metadata/{service}/{serviceKey}/{key}` | write | `204` |
 
+Services that start with `_` hold KairoX's own records (roll-ups, assets, alert
+rules) and need an administrator, also to read.
+
 ```sh
 curl -X POST --data 'Boiler 1 outlet temperature, °C' \
   http://localhost:8080/api/v1/metadata/docs/boiler.temp/description

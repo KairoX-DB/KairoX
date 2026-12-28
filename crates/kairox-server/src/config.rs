@@ -1300,14 +1300,18 @@ pub fn registry() -> Registry {
             "Sign corrected values",
             "Correcting stored values (the originals are kept in the correction history).",
         ),
-        ("deletes", "Sign deletions", "Deleting data points, metrics, annotations, assets and roll-up tasks."),
+        (
+            "deletes",
+            "Sign deletions",
+            "Deleting data points, metrics, annotations, assets and roll-up tasks, and compressing stored history with a rule.",
+        ),
         ("settings", "Sign setting changes", "Changing server settings, alert rules and compression rules."),
         (
             "accounts",
             "Sign user and access changes",
-            "Creating, changing and deleting users, groups, metric access rules and API keys.",
+            "Creating, changing and deleting users, groups, metric access rules and API keys, and changing limits and client certificate sign-in.",
         ),
-        ("restores", "Sign restores", "Applying a configuration backup."),
+        ("restores", "Sign restores", "Applying a configuration backup or a database snapshot."),
     ] {
         r.add(Setting::bool(&format!("security.signatures.{key}"), label).default(false).live().help(help));
     }
