@@ -31,6 +31,7 @@
 //! `GET /api/v1/openapi.json`.
 
 pub mod accounts;
+pub mod admission;
 pub mod alerts;
 pub mod annotations;
 pub mod assets;
@@ -56,6 +57,7 @@ pub mod stats;
 pub mod storage_join;
 pub mod tls;
 
+use admission::Place;
 use axum::{
     Json, Router,
     body::Bytes,
@@ -95,6 +97,10 @@ pub struct Limits {
     pub max_concurrent_queries: usize,
     /// How long a query waits for a slot before it gets 503.
     pub query_queue_timeout: Duration,
+    /// Long queries use every core, one after the other ([`admission`]).
+    pub beast_mode: bool,
+    /// How long a long query waits for its turn in beast mode before it gets 503.
+    pub long_query_wait: Duration,
     /// Points further ahead of the server clock than this are counted and
     /// logged as clock drift (they are still stored).
     pub max_clock_drift: Duration,
@@ -116,6 +122,8 @@ impl Default for Limits {
         Limits {
             max_concurrent_queries: cpus * 2,
             query_queue_timeout: Duration::from_secs(10),
+            beast_mode: false,
+            long_query_wait: admission::DEFAULT_LONG_QUERY_WAIT,
             max_clock_drift: Duration::from_secs(300),
             query_cache_points: DEFAULT_QUERY_CACHE_POINTS,
             stamp_server_time: false,
@@ -132,6 +140,7 @@ pub struct Api {
     metrics: Metrics,
     stats: stats::Stats,
     query_slots: Semaphore,
+    beast: admission::Beast,
     /// Live copies of [`Limits`] that the settings page can change.
     query_queue_timeout_ms: AtomicU64,
     max_clock_drift_ms: AtomicU64,
@@ -175,6 +184,7 @@ impl Api {
             metrics: Metrics::default(),
             stats: stats::Stats::default(),
             query_slots: Semaphore::new(limits.max_concurrent_queries.max(1)),
+            beast: admission::Beast::new(limits.beast_mode, limits.long_query_wait),
             cache: kairox_query::cache::QueryCache::new(limits.query_cache_points),
             query_queue_timeout_ms: AtomicU64::new(limits.query_queue_timeout.as_millis() as u64),
             max_clock_drift_ms: AtomicU64::new(limits.max_clock_drift.as_millis() as u64),
@@ -325,7 +335,7 @@ impl Api {
     }
 
     fn env(&self) -> kairox_query::QueryEnv<'_> {
-        kairox_query::QueryEnv { cache: Some(&self.cache), max_points: None }
+        kairox_query::QueryEnv { cache: Some(&self.cache), ..Default::default() }
     }
 }
 
@@ -521,6 +531,8 @@ fn query_error(e: QueryError) -> Response {
                 "the query reads more than {n} points, the most allowed for this caller; narrow the time range or the tags (limit set under Security, Limits)"
             )],
         ),
+        // Only asked for by `query`, which runs it again.
+        QueryError::Long => errors(StatusCode::SERVICE_UNAVAILABLE, vec!["long query; retry shortly".into()]),
     }
 }
 
@@ -595,18 +607,6 @@ fn check_clock_drift(api: &Api, batches: &[kairox_core::WriteBatch]) {
     }
 }
 
-/// Wait for a query slot; 503 when none frees up in time.
-async fn query_slot(api: &Api) -> Result<tokio::sync::SemaphorePermit<'_>, Response> {
-    let wait = Duration::from_millis(api.query_queue_timeout_ms.load(Relaxed));
-    match tokio::time::timeout(wait, api.query_slots.acquire()).await {
-        Ok(Ok(p)) => Ok(p),
-        _ => {
-            api.metrics.queries_rejected.fetch_add(1, Relaxed);
-            Err(errors(StatusCode::SERVICE_UNAVAILABLE, vec!["too many queries are running; retry shortly".into()]))
-        }
-    }
-}
-
 /// Who sent a request, for the running query list.
 type Caller = Option<axum::Extension<kairox_auth::Principal>>;
 
@@ -674,23 +674,19 @@ fn check_query(access: &AccessExt, req: &kairox_query::QueryRequest, perm: Permi
     auth::check_access(access, targets, Permission::Write)
 }
 
-/// Run one query under a slot, with metrics, listed as running until it
+/// Run one query under a `place`, with metrics, listed as running until it
 /// ends; `DELETE /api/v1/queries/{id}` stops it.
-async fn run_query<T>(
-    api: &Api,
+async fn run_query<'a, T>(
+    api: &'a Api,
     info: QueryInfo,
+    place: &Place<'a>,
     f: impl Future<Output = Result<T, QueryError>>,
 ) -> Result<T, Response> {
     let _mine = api.quotas.start_query(&info.principal, &info.limits)?;
-    let _slot = query_slot(api).await?;
+    place.take(api).await?;
     let who = info.principal.clone();
     let max_time = info.limits.max_query_seconds;
-    let f = async {
-        match max_time {
-            None => Some(f.await),
-            Some(s) => tokio::time::timeout(Duration::from_secs(s.into()), f).await.ok(),
-        }
-    };
+    let f = admission::within(max_time.map(|s| Duration::from_secs(s.into())), place, f);
     let m = &api.metrics;
     m.queries.fetch_add(1, Relaxed);
     m.queries_in_flight.fetch_add(1, Relaxed);
@@ -701,10 +697,11 @@ async fn run_query<T>(
         _ = reg.cancel.notified() => None,
     };
     drop(reg);
+    let ran = t.elapsed().saturating_sub(place.waited()).as_micros() as u64;
+    m.query_micros.fetch_add(ran, Relaxed);
     m.queries_in_flight.fetch_sub(1, Relaxed);
     let r = match r {
         Some(None) => {
-            m.query_micros.fetch_add(t.elapsed().as_micros() as u64, Relaxed);
             m.query_errors.fetch_add(1, Relaxed);
             api.quotas.hit(quota::Limit::QueryTime, &who);
             let s = max_time.unwrap_or_default();
@@ -722,11 +719,9 @@ async fn run_query<T>(
         api.quotas.hit(quota::Limit::QueryPoints, &who);
     }
     let Some(r) = r else {
-        m.query_micros.fetch_add(t.elapsed().as_micros() as u64, Relaxed);
         m.query_errors.fetch_add(1, Relaxed);
         return Err(errors(StatusCode::CONFLICT, vec!["query cancelled".into()]));
     };
-    m.query_micros.fetch_add(t.elapsed().as_micros() as u64, Relaxed);
     r.map_err(|e| {
         m.query_errors.fetch_add(1, Relaxed);
         query_error(e)
@@ -759,14 +754,33 @@ async fn query(
     let store = auth::store_for(&access, &live::store(&api));
     let mut env = if by_series { kairox_query::QueryEnv::default() } else { api.env() };
     env.max_points = info.limits.max_points_per_query;
-    // Timed inside the query slot: waiting for one is not part of the query time.
+    let beast = api.beast_mode();
+    env.all_cores = beast;
+    env.long_after = beast.then_some(admission::LONG_QUERY_POINTS);
+    let place = Place::default();
+    // Timed while the query has its place: waiting for one is not part of the query time.
     let timed = async {
+        let (now, t) = (now_ms(), Instant::now());
+        match kairox_query::execute_with(store.as_ref(), req, now, env).await {
+            Err(QueryError::Long) => {}
+            r => return Ok(Ok((r?, t.elapsed()))),
+        }
+        // Start again as a long query: what it read so far is a small part.
+        if let Err(r) = place.take_long(&api).await {
+            return Ok(Err(r));
+        }
+        let req = match parse_query(&body) {
+            Ok(r) => r,
+            Err(r) => return Ok(Err(r)),
+        };
         let t = Instant::now();
-        let v = kairox_query::execute_with(store.as_ref(), req, now_ms(), env).await?;
-        Ok((v, t.elapsed()))
+        let env = kairox_query::QueryEnv { long_after: None, ..env };
+        let v = kairox_query::execute_with(store.as_ref(), req, now, env).await?;
+        Ok(Ok((v, t.elapsed())))
     };
-    match kairox_storage::partial::scope(run_query(&api, info, timed)).await {
-        (Ok((v, took)), partial) => timing_header(partial_header(Json(v).into_response(), partial), took),
+    match kairox_storage::partial::scope(run_query(&api, info, &place, timed)).await {
+        (Ok(Err(r)), _) => r,
+        (Ok(Ok((v, took))), partial) => timing_header(partial_header(Json(v).into_response(), partial), took),
         (Err(r), _) => r,
     }
 }
@@ -807,7 +821,8 @@ async fn query_tags(State(api): State<Ctx>, caller: Caller, access: AccessExt, b
     }
     let info = QueryInfo::new("query_tags", &req, caller, &access);
     let store = auth::store_for(&access, &live::store(&api));
-    let run = run_query(&api, info, kairox_query::query_tags(store.as_ref(), req, now_ms()));
+    let place = Place::default();
+    let run = run_query(&api, info, &place, kairox_query::query_tags(store.as_ref(), req, now_ms()));
     match kairox_storage::partial::scope(run).await {
         (Ok(v), partial) => partial_header(Json(v).into_response(), partial),
         (Err(r), _) => r,
@@ -830,13 +845,22 @@ async fn delete_points(State(api): State<Ctx>, caller: Caller, access: AccessExt
     let info = QueryInfo::new("delete", &req, caller, &access);
     // Rules with tag conditions: only the series they allow are deleted.
     let store = auth::store_for(&access, &live::store(&api));
-    match run_query(&api, info, kairox_query::delete_with(store.as_ref(), req, now_ms(), api.env())).await {
+    let place = Place::default();
+    let run = kairox_query::delete_with(store.as_ref(), req, now_ms(), api.env());
+    match run_query(&api, info, &place, run).await {
         Ok(()) => auth::noted(StatusCode::NO_CONTENT.into_response(), Some(names.join(", ")), ""),
         Err(r) => r,
     }
 }
 
 async fn delete_metric(State(api): State<Ctx>, access: AccessExt, Path(name): Path<String>) -> Response {
+    // KairoX's own metrics (correction history): administrators only.
+    if name.starts_with(kairox_query::corrections::RESERVED)
+        && let Some(a) = &access
+        && let Err(r) = a.admin()
+    {
+        return r;
+    }
     if let Err(r) = auth::check_access(&access, [name.as_str()], Permission::Write) {
         return r;
     }
@@ -891,15 +915,22 @@ async fn metric_names(State(api): State<Ctx>, access: AccessExt, Query(q): Query
 /// Largest metadata value. GUESS: 1 MiB; KairosDB has no limit.
 const META_VALUE_LIMIT: usize = 1 << 20;
 
-async fn meta_service_keys(State(api): State<Ctx>, Path(service): Path<String>) -> Response {
+async fn meta_service_keys(State(api): State<Ctx>, access: AccessExt, Path(service): Path<String>) -> Response {
+    if let Err(r) = meta_allowed(&access, &service) {
+        return r;
+    }
     results(api.store.meta_service_keys(&service).await)
 }
 
 async fn meta_keys(
     State(api): State<Ctx>,
+    access: AccessExt,
     Path((service, key)): Path<(String, String)>,
     Query(q): Query<HashMap<String, String>>,
 ) -> Response {
+    if let Err(r) = meta_allowed(&access, &service) {
+        return r;
+    }
     results(api.store.meta_keys(&service, &key).await.map(|mut keys| {
         if let Some(prefix) = q.get("startsWith") {
             keys.retain(|k| k.starts_with(prefix.as_str()));
@@ -910,9 +941,13 @@ async fn meta_keys(
 
 async fn meta_get(
     State(api): State<Ctx>,
+    access: AccessExt,
     Path((service, key, name)): Path<(String, String, String)>,
     headers: axum::http::HeaderMap,
 ) -> Response {
+    if let Err(r) = meta_allowed(&access, &service) {
+        return r;
+    }
     match api.store.meta_get(&service, &key, &name).await {
         Ok(Some(v)) => ([(axum::http::header::CONTENT_TYPE, "text/plain; charset=utf-8")], v).into_response(),
         // KairosDB sends the error text only to clients that did not ask for plain text.
@@ -924,11 +959,25 @@ async fn meta_get(
     }
 }
 
+/// Services starting with `_` hold KairoX's own records (roll-ups, alert
+/// rules, assets): only an administrator reads or changes them here. The
+/// middleware checks this too, from the path.
+fn meta_allowed(access: &AccessExt, service: &str) -> Result<(), Response> {
+    match access {
+        Some(a) if service.starts_with('_') => a.admin(),
+        _ => Ok(()),
+    }
+}
+
 async fn meta_put(
     State(api): State<Ctx>,
+    access: AccessExt,
     Path((service, key, name)): Path<(String, String, String)>,
     body: Bytes,
 ) -> Response {
+    if let Err(r) = meta_allowed(&access, &service) {
+        return r;
+    }
     if body.len() > META_VALUE_LIMIT {
         return errors(StatusCode::PAYLOAD_TOO_LARGE, vec![format!("a value may be at most {META_VALUE_LIMIT} bytes")]);
     }
@@ -941,7 +990,14 @@ async fn meta_put(
     }
 }
 
-async fn meta_delete(State(api): State<Ctx>, Path((service, key, name)): Path<(String, String, String)>) -> Response {
+async fn meta_delete(
+    State(api): State<Ctx>,
+    access: AccessExt,
+    Path((service, key, name)): Path<(String, String, String)>,
+) -> Response {
+    if let Err(r) = meta_allowed(&access, &service) {
+        return r;
+    }
     match api.store.meta_delete(&service, &key, &name).await {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(e) => storage_error(e),
@@ -1019,6 +1075,12 @@ async fn prometheus(State(api): State<Ctx>) -> Response {
     ] {
         metrics::sample(&mut body, name, help, counter, v);
     }
+    for (name, help, v) in [
+        ("kairox_beast_mode", "1 while long queries use every core, one after the other", i64::from(api.beast_mode())),
+        ("kairox_long_queries_waiting", "Long queries waiting for their turn (beast mode)", api.long_queries_waiting()),
+    ] {
+        metrics::sample(&mut body, name, help, false, v as f64);
+    }
     api.connectors.render(&mut body);
     cluster::render(&api, &mut body);
     ([(axum::http::header::CONTENT_TYPE, "text/plain; version=0.0.4")], body).into_response()
@@ -1039,12 +1101,67 @@ mod tests {
         };
         let t = Instant::now();
         let never = std::future::pending::<Result<(), QueryError>>();
-        let r = run_query(&api, info, never).await.err().unwrap();
+        let place = Place::default();
+        let r = run_query(&api, info, &place, never).await.err().unwrap();
         assert_eq!(r.status(), StatusCode::GATEWAY_TIMEOUT);
         assert!(t.elapsed() >= Duration::from_secs(1));
         let mut out = String::new();
         api.quotas.render(&mut out);
         assert!(out.contains("limit=\"query_time\",principal=\"user:slow\"} 1"), "{out}");
         assert_eq!(api.running.list().len(), 0, "no longer listed as running");
+    }
+
+    fn api_with(places: usize, long_wait: Duration) -> Arc<Api> {
+        let store = Arc::new(kairox_storage::memory::MemoryStore::new());
+        let limits = Limits {
+            max_concurrent_queries: places,
+            query_queue_timeout: Duration::from_millis(200),
+            beast_mode: true,
+            long_query_wait: long_wait,
+            ..Default::default()
+        };
+        Api::new(store, limits)
+    }
+
+    #[tokio::test]
+    async fn long_queries_wait_in_their_own_line() {
+        let api = api_with(1, Duration::from_millis(200));
+        let first = Place::default();
+        first.take(&api).await.unwrap();
+        let second = Place::default();
+        assert!(second.take(&api).await.is_err(), "the only place is taken");
+        first.take_long(&api).await.unwrap();
+        second.take(&api).await.expect("a long query gives its place back");
+
+        // One long query at a time; the next waits, holding no normal place.
+        let refused = tokio::join!(second.take_long(&api), async {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            assert_eq!(api.long_queries_waiting(), 1);
+            Place::default().take(&api).await.expect("short queries still run");
+        });
+        assert_eq!(refused.0.err().unwrap().status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(api.long_queries_waiting(), 0);
+        assert!(second.waited() >= Duration::from_millis(200));
+        drop(first);
+        second.take_long(&api).await.expect("its turn");
+    }
+
+    #[tokio::test]
+    async fn waiting_for_a_turn_does_not_use_up_the_time_limit() {
+        let api = api_with(2, Duration::from_secs(5));
+        let running = Place::default();
+        running.take_long(&api).await.unwrap();
+        let place = Place::default();
+        let work = async {
+            place.take_long(&api).await.unwrap();
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        };
+        let limit = Some(Duration::from_millis(300));
+        let (r, _) = tokio::join!(admission::within(limit, &place, work), async {
+            tokio::time::sleep(Duration::from_millis(700)).await;
+            drop(running);
+        });
+        assert!(r.is_some(), "700 ms of waiting are not counted");
+        assert!(admission::within(limit, &place, std::future::pending::<()>()).await.is_none());
     }
 }

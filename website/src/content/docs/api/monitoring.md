@@ -22,11 +22,14 @@ history starts again when the node restarts. `range` is `15m`, `1h`, `6h`, `24h`
 ```json
 {
   "interval_secs": 10,
-  "host": { "cpus": 8, "cpu": 12.5, "memory_used": 3000000000, "memory_total": 8000000000,
+  "host": { "cpus": 8, "usable_cpus": 4, "cpu": 12.5, "memory_used": 3000000000, "memory_total": 8000000000,
             "disk_used": 17000000000, "disk_total": 28000000000, "uptime_secs": 86400 },
   "samples": [{ "t": 1796918400000, "ingest": 1200.0, "queries": 0.5, "latency_ms": 40.0, "cpu": 12.5, "memory": 37.5 }]
 }
 ```
+
+`usable_cpus` is how many cores KairoX may use, counted when it starts. It is
+lower than `cpus` in a container with a CPU limit.
 
 `disk_*` is the disk that holds the data directory. It needs read access, like the data API.
 
@@ -92,6 +95,8 @@ scrape_configs:
 | `kairox_query_errors_total` | counter | Queries that failed |
 | `kairox_queries_rejected_total` | counter | Queries refused because every query slot was busy (503) |
 | `kairox_queries_in_flight` | gauge | Queries running now |
+| `kairox_beast_mode` | gauge | 1 while [beast mode](../../guides/beast-mode/) is on |
+| `kairox_long_queries_waiting` | gauge | Long queries waiting for their turn in beast mode |
 | `kairox_query_seconds_total` | counter | Time spent running queries |
 | `kairox_query_cache_hits_total` | counter | Metric reads answered from the query cache (`cache_time`) |
 | `kairox_query_cache_misses_total` | counter | Metric reads with `cache_time` that read storage |
@@ -115,6 +120,9 @@ a fixed number of slots (`max_concurrent_queries`, default 2 × CPUs). When
 every slot is busy, a query waits up to `query_queue_timeout_secs` and then
 gets 503 with a message to retry. Writes do not use slots, so a burst of
 heavy dashboard queries cannot slow ingestion down.
+
+With [beast mode](../../guides/beast-mode/) on, long queries give their slot
+back and wait in a line of their own, so they cannot fill the slots.
 
 To keep the web UI and the login and API key endpoints off the data port,
 set `admin_listen`, for example to `127.0.0.1:8081`. Port 8080 then serves

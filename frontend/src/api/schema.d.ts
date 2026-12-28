@@ -2177,6 +2177,8 @@ export interface components {
         AuditOutcome: "ok" | "denied" | "failed" | "pending";
         AuthStatus: {
             access_mode: components["schemas"]["AccessMode"];
+            /** @description The caller may write something: some metrics, assets, annotations. */
+            can_write: boolean;
             /** @description True until the admin password is set. */
             setup_required: boolean;
             /** @description False while the security records cannot be read. */
@@ -7433,7 +7435,8 @@ export interface operations {
                      *         "disk_used": 17000000000,
                      *         "memory_total": 8000000000,
                      *         "memory_used": 3000000000,
-                     *         "uptime_secs": 86400
+                     *         "uptime_secs": 86400,
+                     *         "usable_cpus": 8
                      *       },
                      *       "interval_secs": 10,
                      *       "samples": [

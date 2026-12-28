@@ -404,6 +404,8 @@ pub struct KeyRule {
 #[derive(Serialize, Deserialize, ToSchema)]
 pub struct AuthStatus {
     pub access_mode: AccessMode,
+    /// The caller may write something: some metrics, assets, annotations.
+    pub can_write: bool,
     /// True until the admin password is set.
     pub setup_required: bool,
     /// False while the security records cannot be read.
@@ -1559,7 +1561,7 @@ fn health_status() {}
     responses(
         (status = 200, description = "Host resources now and the load history", body = Object, example = json!({
             "interval_secs": 10,
-            "host": {"cpus": 8, "cpu": 12.5, "memory_used": 3_000_000_000_u64, "memory_total": 8_000_000_000_u64,
+            "host": {"cpus": 8, "usable_cpus": 8, "cpu": 12.5, "memory_used": 3_000_000_000_u64, "memory_total": 8_000_000_000_u64,
                 "disk_used": 17_000_000_000_u64, "disk_total": 28_000_000_000_u64, "uptime_secs": 86400},
             "samples": [{"t": 1_796_918_400_000_i64, "ingest": 1200.0, "queries": 0.5, "latency_ms": 40.0, "cpu": 12.5, "memory": 37.5}]
         })),

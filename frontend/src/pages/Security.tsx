@@ -26,8 +26,9 @@ import {
   api,
 } from '../api/client.ts'
 import { useAuth } from '../auth.tsx'
-import { SubPageHeader } from '../components/SectionLayout.tsx'
+import { NeedsAdmin, SubPageHeader } from '../components/SectionLayout.tsx'
 import { Select } from '../components/Select.tsx'
+import { csvCell } from '../security/csv.ts'
 import { earliestDate, expiryState, expiryText, fromDateInput, latestDate, toDateInput } from '../security/expiry.ts'
 import { formatTags, parseSeries, parseTags } from '../security/tags.ts'
 
@@ -73,13 +74,7 @@ export function AdminOnly({ children }: { children: ReactNode }) {
   const auth = useAuth()
   if (!auth.status) return null
   if (auth.isAdmin) return <>{children}</>
-  return (
-    <div className="kx-glass kx-panel kx-empty">
-      <div className="fw-semibold" style={{ color: 'var(--kx-text)', fontSize: 16 }}>
-        This page needs an administrator
-      </div>
-    </div>
-  )
+  return <NeedsAdmin />
 }
 
 /** A table card on the left and forms stacked on the right; both scroll on their own. */
@@ -1458,13 +1453,12 @@ const actorFilter = (who: string) =>
   !who ? undefined : who.includes(':') || who === 'admin' || who === 'anonymous' || who === 'system' ? who : `user:${who}`
 
 function csv(events: AuditEvent[]) {
-  const cell = (v: string) => `"${v.replace(/"/g, '""')}"`
   const head = ['time', 'actor', 'action', 'target', 'outcome', 'detail', 'source', 'signature']
   const signed = (s?: Signature | null) =>
     s ? `${s.full_name} (${s.user}) ${s.meaning} at ${new Date(s.time).toISOString()}: ${s.reason} [change ${s.change_sha256}, seal ${s.seal}${s.intact === false ? ', ALTERED' : ''}]` : ''
   const rows = events.map((e) =>
     [new Date(e.time).toISOString(), e.actor, e.action, e.target, e.outcome, e.detail, e.source, signed(e.signature)]
-      .map(cell)
+      .map(csvCell)
       .join(','),
   )
   return [head.join(','), ...rows].join('\r\n')

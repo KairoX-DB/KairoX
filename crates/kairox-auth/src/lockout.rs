@@ -15,7 +15,8 @@
 //!
 //! Recovery: a lock ends by itself after `lock`; an administrator unlocks
 //! from the Users page (`DELETE /api/v1/lockouts/{name}`); the built-in
-//! `admin` may always sign in from the server itself (a loopback address);
+//! `admin` may always sign in from the server itself (a loopback address,
+//! not through a proxy), where wrong passwords only slow down the next try;
 //! and `kairox unlock <name>` on a server clears the record in the store.
 
 use crate::audit::{AuditEvent, Outcome};
@@ -24,7 +25,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 pub(crate) const KEY_LOCKOUT: &str = "lockout/";
 /// Most names that are not accounts tracked in memory.
@@ -62,6 +63,9 @@ pub(crate) struct State {
     window_secs: AtomicU64,
     lock_secs: AtomicU64,
     unknown: Mutex<HashMap<String, Lockout>>,
+    /// Tries for the built-in admin from this server itself since the last
+    /// right password, and when the last one was.
+    local_admin: Mutex<(u64, Option<Instant>)>,
 }
 
 impl Default for State {
@@ -71,6 +75,7 @@ impl Default for State {
             window_secs: AtomicU64::new(DEFAULT_WINDOW.as_secs()),
             lock_secs: AtomicU64::new(DEFAULT_LOCK.as_secs()),
             unknown: Mutex::new(HashMap::new()),
+            local_admin: Mutex::new((0, None)),
         }
     }
 }
@@ -78,6 +83,10 @@ impl Default for State {
 pub const DEFAULT_FAILURES: u64 = 5;
 pub const DEFAULT_WINDOW: Duration = Duration::from_secs(15 * 60);
 pub const DEFAULT_LOCK: Duration = Duration::from_secs(15 * 60);
+
+/// After too many wrong passwords for the built-in admin on the server
+/// itself, one try is checked this often.
+const LOCAL_ADMIN_EVERY: Duration = Duration::from_secs(10);
 
 /// The message a locked account gets.
 pub fn locked_text(until: i64) -> String {
@@ -136,6 +145,25 @@ impl Security {
         }
     }
 
+    /// Count a try for the built-in admin from the server itself. It is
+    /// never locked there, but after too many tries they are checked only
+    /// one at a time, [`LOCAL_ADMIN_EVERY`] apart.
+    fn local_admin_try(&self) -> Result<(), AuthError> {
+        let max = self.lockout.failures.load(Relaxed);
+        let mut t = lock(&self.lockout.local_admin);
+        if let (n, Some(last)) = *t
+            && n >= max
+            && last.elapsed() < LOCAL_ADMIN_EVERY
+        {
+            let wait = (LOCAL_ADMIN_EVERY - last.elapsed()).as_secs() + 1;
+            return Err(AuthError::Unauthenticated(format!(
+                "too many wrong passwords: try again in {wait} seconds, or run 'kairox unlock admin' on the server"
+            )));
+        }
+        *t = (t.0 + 1, Some(Instant::now()));
+        Ok(())
+    }
+
     /// The account's record as stored now (another node may have counted
     /// failures or locked it); the cached one when the store cannot be read.
     async fn fresh_lockout(&self, user: &str) -> Option<Lockout> {
@@ -161,17 +189,25 @@ impl Security {
     /// the account); a right one clears the count.
     pub(crate) async fn verify_user(&self, user: &str, password: &str, source: &str) -> Result<(), AuthError> {
         let account = self.is_account(user);
-        if self.lockout_on() && account {
-            self.fresh_lockout(user).await;
+        let local_admin = self.lockout_on() && user == ADMIN_USER && is_loopback(source);
+        if self.lockout_on() && account && self.fresh_lockout(user).await.is_none() && local_admin {
+            // No failures on record: never any, or unlocked since.
+            *lock(&self.lockout.local_admin) = (0, None);
         }
         if let Some(until) = self.locked_until(user, source) {
             return Err(AuthError::Unauthenticated(locked_text(until)));
+        }
+        if local_admin {
+            self.local_admin_try()?;
         }
         if !self.verify_hash(self.hash_of(user), password).await {
             if let Some(until) = self.note_failure(user, account, source).await {
                 return Err(AuthError::Unauthenticated(locked_text(until)));
             }
             return Err(AuthError::Unauthenticated("invalid user name or password".into()));
+        }
+        if local_admin {
+            *lock(&self.lockout.local_admin) = (0, None);
         }
         if account && self.read().locks.contains_key(user) {
             self.clear_lockout(user).await;
@@ -370,6 +406,24 @@ mod tests {
         assert!(s.login_from(ADMIN_USER, "admin password 12", "127.0.0.1").await.is_ok(), "loopback recovers");
         assert!(s.lockouts().is_empty(), "and the sign-in cleared the lock");
         assert!(s.login_from(ADMIN_USER, "admin password 12", "192.0.2.10").await.is_ok());
+        // On the server itself wrong passwords slow the next tries down.
+        for _ in 0..3 {
+            let _ = s.login_from(ADMIN_USER, "wrong", "127.0.0.1").await;
+        }
+        let e = s.login_from(ADMIN_USER, "admin password 12", "127.0.0.1").await.unwrap_err();
+        assert!(matches!(&e, AuthError::Unauthenticated(m) if m.contains("too many wrong passwords")), "{e:?}");
+        // The wait ends by itself, and `kairox unlock admin` ends it at once.
+        lock(&s.lockout.local_admin).1 = Instant::now().checked_sub(LOCAL_ADMIN_EVERY);
+        assert!(s.login_from(ADMIN_USER, "wrong", "::1").await.is_err());
+        assert!(s.login_from(ADMIN_USER, "admin password 12", "::1").await.is_err(), "one try at a time");
+        s.unlock(ADMIN_USER).await.unwrap();
+        assert!(s.login_from(ADMIN_USER, "admin password 12", "127.0.0.1").await.is_ok());
+        // Through a proxy on the server it is an ordinary remote sign-in.
+        for _ in 0..3 {
+            let _ = s.login_from(ADMIN_USER, "wrong", "127.0.0.1 (proxy)").await;
+        }
+        assert!(s.login_from(ADMIN_USER, "admin password 12", "127.0.0.1 (proxy)").await.is_err());
+        assert!(s.login_from(ADMIN_USER, "admin password 12", "127.0.0.1").await.is_ok(), "recovery still works");
     }
 
     fn base64_of(u: &str, p: &str) -> String {

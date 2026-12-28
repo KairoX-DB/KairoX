@@ -7,6 +7,7 @@
 //! others, whichever endpoint the request came through (queries, tag
 //! queries, metric and tag listings, exports, asset values, deletes).
 
+use crate::stream::SeriesStream;
 use crate::{
     MetaStore, Metric, PointStore, ScanOptions, SeriesData, SeriesIndex, ServiceKeyStore, Storage, StorageTopology,
     TagFilter,
@@ -241,6 +242,29 @@ impl PointStore for ScopedStore {
                 let mut data = self.inner.scan_with(metric, start, end, filter, opts).await?;
                 data.retain(|s| scope.allows(&s.tags));
                 Ok(data)
+            }
+        }
+    }
+
+    async fn scan_stream<'a>(
+        &'a self,
+        metric: &str,
+        start: Timestamp,
+        end: Timestamp,
+        filter: &TagFilter,
+        opts: ScanOptions,
+    ) -> Result<Option<Vec<SeriesStream<'a>>>> {
+        let scope = self.acl.scope(metric, false);
+        let filters = scope.narrow(filter);
+        match filters.len() {
+            0 => Ok(Some(vec![])),
+            1 => self.inner.scan_stream(metric, start, end, &filters[0], opts).await,
+            _ => {
+                let mut streams = self.inner.scan_stream(metric, start, end, filter, opts).await?;
+                if let Some(s) = &mut streams {
+                    s.retain(|s| scope.allows(&s.tags));
+                }
+                Ok(streams)
             }
         }
     }

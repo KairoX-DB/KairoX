@@ -2,7 +2,9 @@
 //! empty store in its own tests; a backend is complete when it passes.
 //! Panics on the first failure (call it from a `#[test]`).
 
-use crate::{Storage, TagFilter};
+use crate::stream::Chunk;
+use crate::{ScanOptions, SeriesData, Storage, TagFilter};
+use futures::TryStreamExt;
 use kairox_core::{Point, Quality, Tags, Value, WriteBatch};
 
 fn tags(pairs: &[(&str, &str)]) -> Tags {
@@ -29,8 +31,54 @@ pub async fn run_all<S: Storage + ?Sized>(s: &S) {
     delete_metric_then_rewrite(s).await;
     quality_round_trip(s).await;
     value_types(s).await;
+    streams_match_scans(s).await;
     metadata(s).await;
     s.health().await.expect("health");
+}
+
+/// `scan_stream` gives the points of `scan`, chunks in time order. Backends
+/// without it (`None`) pass.
+async fn streams_match_scans<S: Storage + ?Sized>(s: &S) {
+    const M: i64 = 60_000;
+    const T: i64 = 1_600_000_000_000;
+    let points = |step: i64, v: fn(i64) -> Value| -> Vec<(i64, Value)> {
+        (0..400).step_by(step as usize).map(|i| (T + i * M, v(i))).collect()
+    };
+    let double = |i: i64| Value::Double(i as f64 / 3.0);
+    s.write(vec![
+        batch("conf.stream", &[("k", "a")], points(1, double)),
+        batch("conf.stream", &[("k", "b")], points(1, Value::Long)),
+        batch("conf.stream", &[("k", "c")], points(50, |i| Value::Bool(i > 100))),
+    ])
+    .await
+    .expect("write");
+    // Overwrites and new points inside, between and after the first ones.
+    let mut later = batch("conf.stream", &[("k", "a")], points(7, |i| Value::Long(-i)));
+    later.points.extend((0..5).map(|i| Point::with_quality(T + i * 97 * M + 1, Value::Double(-0.0), Quality::Bad)));
+    later.points.push(Point::new(T + 9000 * M, Value::text("late")).at_server(Some(T)));
+    s.write(vec![later]).await.expect("write");
+
+    let one = TagFilter::all().with("k", &["a"]);
+    for metric in ["conf.stream", "conf.long", "conf.missing"] {
+        for filter in [TagFilter::all(), one.clone()] {
+            for (start, end) in
+                [(i64::MIN / 2, i64::MAX / 2), (T + 30 * M + 1, T + 200 * M), (T + 7 * M, T + 7 * M), (5, 4)]
+            {
+                let want = s.scan(metric, start, end, &filter).await.expect("scan");
+                let streams = s.scan_stream(metric, start, end, &filter, ScanOptions::default()).await.expect("stream");
+                let Some(streams) = streams else { return };
+                let mut got = Vec::new();
+                for st in streams {
+                    let chunks: Vec<Vec<Chunk>> = st.chunks.try_collect().await.expect("chunks");
+                    let points: Vec<Point> = chunks.into_iter().flatten().flat_map(Chunk::into_points).collect();
+                    if !points.is_empty() {
+                        got.push(SeriesData { tags: st.tags, points });
+                    }
+                }
+                assert_eq!(got, want, "{metric} {start}..{end}");
+            }
+        }
+    }
 }
 
 async fn value_types<S: Storage + ?Sized>(s: &S) {

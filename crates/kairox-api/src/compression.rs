@@ -129,9 +129,16 @@ pub fn spawn(api: Ctx) {
     });
 }
 
-pub async fn list(State(api): State<Ctx>) -> Response {
+pub async fn list(State(api): State<Ctx>, access: AccessExt) -> Response {
     match stored_rules(api.store.as_ref()).await {
-        Ok(rules) => Json(json!({"enabled": api.compressor.enabled(), "rules": rules})).into_response(),
+        Ok(mut rules) => {
+            // Rules name metrics: only those the caller may read (a pattern
+            // counts as a name here).
+            if let Some(a) = &access {
+                rules.retain(|r| a.sees(vec![r.metric.clone()]));
+            }
+            Json(json!({"enabled": api.compressor.enabled(), "rules": rules})).into_response()
+        }
         Err(e) => storage_error(e),
     }
 }
@@ -254,7 +261,7 @@ pub async fn preview(State(api): State<Ctx>, access: AccessExt, body: Bytes) -> 
     for (k, v) in &p.tags {
         filter.tags.insert(k.clone(), vec![v.clone()]);
     }
-    let _slot = match crate::query_slot(&api).await {
+    let _slot = match crate::admission::query_slot(&api).await {
         Ok(s) => s,
         Err(r) => return r,
     };

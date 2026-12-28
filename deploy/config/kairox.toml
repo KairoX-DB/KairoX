@@ -44,6 +44,12 @@ listen = "0.0.0.0:8080"
 # cert_file = "/etc/kairox/tls/server.pem"
 # key_file = "/etc/kairox/tls/server.key"
 
+# [performance]
+# Beast mode: long queries use every CPU core, one after the other. Also on
+# the Settings page (Performance). Default false.
+# beast_mode = true
+# long_query_wait_secs = 60
+
 [storage]
 # memory (dev/demo only) | cassandra
 backend = "memory"
@@ -128,7 +134,7 @@ api_key_max_days = 0
 # Refuse changes while the audit log cannot be written (recommended for
 # regulated sites; env KAIROX_AUDIT_REQUIRED).
 audit_required = false
-# Extra web addresses whose pages may send changes with the session cookie
+# Extra web addresses whose pages may send changes
 # (a reverse proxy that does not pass the Host header).
 # trusted_origins = ["https://historian.example.com"]
 

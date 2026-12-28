@@ -234,9 +234,11 @@ pub(crate) struct Cache {
 }
 
 impl Cache {
-    /// Some rule names this metric (it is protected in mixed mode).
+    /// Some rule names this metric (it is protected in mixed mode). KairoX's
+    /// own metrics hold notes and corrections of every metric, so they are
+    /// protected as soon as any metric is.
     fn protected(&self, metric: &str) -> bool {
-        self.rules.iter().any(|r| r.matches(metric))
+        self.rules.iter().any(|r| r.matches(metric)) || (metric.starts_with("_kairox.") && !self.rules.is_empty())
     }
 
     /// The rules for the user or one of its groups that grant `perm` on
@@ -254,6 +256,18 @@ impl Cache {
                 Subject::Group(g) => groups.contains(g),
             };
             mine && r.permission.allows(perm) && r.matches(metric)
+        })
+    }
+
+    /// Any rule lets the user or its groups write something.
+    fn user_writes(&self, user: &str) -> bool {
+        let groups: &[String] = self.users.get(user).map(|u| u.user.groups.as_slice()).unwrap_or(&[]);
+        self.rules.iter().any(|r| {
+            r.permission.allows(Permission::Write)
+                && match &r.subject {
+                    Subject::User(n) => n == user,
+                    Subject::Group(g) => groups.contains(g),
+                }
         })
     }
 
@@ -1101,6 +1115,11 @@ impl Security {
         let allowed = match (p, need) {
             (_, Need::Nothing) | (Principal::Admin, _) => true,
             (Principal::User { admin, .. }, Need::Admin) => *admin,
+            // Records without a metric of their own (assets, notes on every
+            // metric, metadata) are for people who may write something.
+            (Principal::User { name, admin }, Need::Write) => {
+                *admin || self.mode != AccessMode::Authenticated || self.read().user_writes(name)
+            }
             (Principal::User { .. }, _) => true,
             (Principal::ApiKey { .. }, Need::Admin) => false,
             (Principal::ApiKey { rules, .. }, Need::Read) => {
@@ -1119,6 +1138,8 @@ impl Security {
             Err(AuthError::Unauthenticated("authentication required".into()))
         } else if need == Need::Admin {
             Err(AuthError::Forbidden("this needs an administrator".into()))
+        } else if need == Need::Write && matches!(p, Principal::User { .. }) {
+            Err(AuthError::Forbidden("no permission to write: your access rules only let you read".into()))
         } else {
             Err(AuthError::Forbidden(format!("{need:?} access denied")))
         }

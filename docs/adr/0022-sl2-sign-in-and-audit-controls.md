@@ -40,7 +40,9 @@ access modes, one kairox and one Cassandra per server, no sidecars.
    (`account.lock`, actor `system`); unlocks too (`account.unlock`).
    Recovery, so no one is locked out for good: locks expire; administrators
    unlock on the Users page (`DELETE /api/v1/lockouts/{name}`); the built-in
-   `admin` is never locked from a loopback address (the server itself); and
+   `admin` is never locked from a loopback address (the server itself, not
+   a proxy on it, known by its forwarding headers), where tries after too
+   many failures are 10 seconds apart; and
    `kairox unlock <name>` on a server clears the record in the store the
    configuration names, and audits it.
 4. **Browser headers and Origin check.** Every response carries
@@ -57,6 +59,9 @@ access modes, one kairox and one Cassandra per server, no sidecars.
    or a `security.trusted_origins` entry; otherwise 403, audited as
    `access.cross_site`. Requests with neither header pass: browsers always
    send `Origin` on such requests, so they do not come from a web page.
+   Since 2026-12-28 this covers every change without an `Authorization`
+   header, also without the cookie (open access modes, client
+   certificates). Queries sent with `POST` pass, but may not use `save_as`.
 5. **Audit-safe changes.** With `security.audit_required` (off by default,
    recommended for regulated sites) the middleware writes the change's
    audit event as `pending` before the handler runs, and answers 503

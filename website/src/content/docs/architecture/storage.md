@@ -51,6 +51,17 @@ run first to see the saving for your data, then add a daily schedule so new
 hours are packed as they age. Details and the safety argument (concurrent
 writes and deletes) are in ADR 0019.
 
+Compressed hours are also much faster to read. A query whose first
+aggregator has a sampling (`avg` per day, say) is folded while it is read,
+hour by hour, so four years of readings need memory for a few
+weeks of them. Points still stored as rows go through the same path, but
+Cassandra hands rows out far more slowly than blocks. Numbers are in
+[Engine benchmark baselines](../../benchmarks/baselines/#long-ranges-from-cassandra).
+[Beast mode](../../guides/beast-mode/) unpacks on every core instead of one.
+Queries that pool several series in one group, split points by time, value
+or bin, set a `limit` without `across_series` or ask for `cache_time` still
+collect their points first.
+
 The schema is new, so KairoX does not run on a KairosDB keyspace. An
 [import job](../../api/jobs/#import-from-kairosdb) copies the data over.
 

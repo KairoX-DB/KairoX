@@ -3,7 +3,7 @@
 //! `_rollups`), so every node sees the same tasks; one node runs them
 //! (`[jobs] run_rollups`). The roll-up itself is `kairox_query::rollup`.
 
-use crate::{AppState, Ctx, errors, now_ms, storage_error};
+use crate::{AccessExt, AppState, Ctx, errors, now_ms, storage_error};
 use axum::{
     Json,
     extract::{Path, State},
@@ -142,9 +142,29 @@ pub fn spawn_scheduler(
     })
 }
 
-pub async fn list(State(api): State<Ctx>) -> Response {
+/// Every metric a task reads or writes.
+fn metrics_of(task: &J) -> Vec<String> {
+    let mut out = Vec::new();
+    for r in task["rollups"].as_array().into_iter().flatten() {
+        out.extend(r["save_as"].as_str().map(str::to_string));
+        for m in r["query"]["metrics"].as_array().into_iter().flatten() {
+            out.extend(m["name"].as_str().map(str::to_string));
+        }
+    }
+    out
+}
+
+/// A task names metrics, so a caller sees it only when it may read them all.
+fn visible(access: &AccessExt, task: &J) -> bool {
+    access.as_ref().is_none_or(|a| a.sees(metrics_of(task)))
+}
+
+pub async fn list(State(api): State<Ctx>, access: AccessExt) -> Response {
     match tasks(api.store.as_ref()).await {
-        Ok(l) => Json(l.iter().map(|(id, b)| rollup::with_id(b, id)).collect::<Vec<_>>()).into_response(),
+        Ok(l) => Json(
+            l.iter().filter(|(_, b)| visible(&access, b)).map(|(id, b)| rollup::with_id(b, id)).collect::<Vec<_>>(),
+        )
+        .into_response(),
         Err(e) => storage_error(e),
     }
 }
@@ -169,10 +189,10 @@ pub async fn create(State(api): State<Ctx>, Json(body): Json<J>) -> Response {
     save(&api, &new_id(), body).await
 }
 
-pub async fn get_one(State(api): State<Ctx>, Path(id): Path<String>) -> Response {
+pub async fn get_one(State(api): State<Ctx>, access: AccessExt, Path(id): Path<String>) -> Response {
     match load(api.store.as_ref(), &id).await {
-        Ok(Some(t)) => Json(t).into_response(),
-        Ok(None) => not_found(&id),
+        Ok(Some(t)) if visible(&access, &t) => Json(t).into_response(),
+        Ok(_) => not_found(&id),
         Err(e) => storage_error(e),
     }
 }
@@ -199,7 +219,12 @@ pub async fn remove(State(api): State<Ctx>, Path(id): Path<String>) -> Response 
     StatusCode::NO_CONTENT.into_response()
 }
 
-pub async fn status(State(api): State<Ctx>, Path(id): Path<String>) -> Response {
+pub async fn status(State(api): State<Ctx>, access: AccessExt, Path(id): Path<String>) -> Response {
+    match load(api.store.as_ref(), &id).await {
+        Ok(Some(t)) if !visible(&access, &t) => return not_found(&id),
+        Ok(_) => {}
+        Err(e) => return storage_error(e),
+    }
     match api.store.meta_get(SERVICE, STATUS, &id).await {
         Ok(Some(s)) => {
             let mut s: J = serde_json::from_str(&s).unwrap_or(J::Null);

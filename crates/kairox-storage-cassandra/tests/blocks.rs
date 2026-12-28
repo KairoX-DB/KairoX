@@ -4,8 +4,10 @@
 
 use async_trait::async_trait;
 use kairox_core::{Point, Quality, Result, Tags, Timestamp, Value, WriteBatch};
+use kairox_storage::stream::SeriesStream;
 use kairox_storage::{
-    BlockPacking, MetaStore, PackStats, PointStore, SeriesData, SeriesIndex, ServiceKeyStore, TagFilter, conformance,
+    BlockPacking, MetaStore, PackStats, PointStore, ScanOptions, SeriesData, SeriesIndex, ServiceKeyStore, TagFilter,
+    conformance,
 };
 use kairox_storage_cassandra::{BLOCK_WIDTH, CassandraConfig, CassandraStore, ROW_WIDTH};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -123,6 +125,16 @@ impl PointStore for PackAfterWrite {
     }
     async fn scan(&self, m: &str, a: Timestamp, b: Timestamp, f: &TagFilter) -> Result<Vec<SeriesData>> {
         self.0.scan(m, a, b, f).await
+    }
+    async fn scan_stream<'a>(
+        &'a self,
+        m: &str,
+        a: Timestamp,
+        b: Timestamp,
+        f: &TagFilter,
+        o: ScanOptions,
+    ) -> Result<Option<Vec<SeriesStream<'a>>>> {
+        self.0.scan_stream(m, a, b, f, o).await
     }
     async fn delete_range(&self, m: &str, a: Timestamp, b: Timestamp, f: &TagFilter) -> Result<()> {
         self.0.delete_range(m, a, b, f).await

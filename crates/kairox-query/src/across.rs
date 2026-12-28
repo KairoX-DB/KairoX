@@ -130,12 +130,19 @@ impl Combined {
                 series.push((t, v));
             }
         }
-        let series = by_series.len();
-        let mut buckets: BTreeMap<i64, Bucket> = BTreeMap::new();
-        for mut values in by_series.into_values() {
+        Combined::of(by_series.into_values().map(|mut values| {
             for a in chain {
                 values = a.apply(&values, start, end);
             }
+            values
+        }))
+    }
+
+    /// Step 2 only: combine series that went through the chain.
+    pub fn of(results: impl ExactSizeIterator<Item = Vec<(i64, Value)>>) -> Combined {
+        let series = results.len();
+        let mut buckets: BTreeMap<i64, Bucket> = BTreeMap::new();
+        for values in results {
             for (t, v) in values.into_iter().filter(|(_, v)| v.is_numeric()) {
                 let b = buckets.entry(t).or_insert(Bucket {
                     series: 0,

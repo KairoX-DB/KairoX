@@ -4909,7 +4909,8 @@
                     "disk_used": 17000000000,
                     "memory_total": 8000000000,
                     "memory_used": 3000000000,
-                    "uptime_secs": 86400
+                    "uptime_secs": 86400,
+                    "usable_cpus": 8
                   },
                   "interval_secs": 10,
                   "samples": [
@@ -6558,6 +6559,7 @@
         "type": "object",
         "required": [
           "access_mode",
+          "can_write",
           "setup_required",
           "ready",
           "principal",
@@ -6568,6 +6570,10 @@
         "properties": {
           "access_mode": {
             "$ref": "#/components/schemas/AccessMode"
+          },
+          "can_write": {
+            "type": "boolean",
+            "description": "The caller may write something: some metrics, assets, annotations."
           },
           "setup_required": {
             "type": "boolean",

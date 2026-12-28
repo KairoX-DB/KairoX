@@ -534,6 +534,17 @@ impl PointStore for KafkaStore {
     ) -> Result<Vec<SeriesData>> {
         self.inner.scan_with(metric, start, end, filter, opts).await
     }
+    async fn scan_stream<'a>(
+        &'a self,
+        metric: &str,
+        start: Timestamp,
+        end: Timestamp,
+        filter: &TagFilter,
+        opts: ScanOptions,
+    ) -> Result<Option<Vec<kairox_storage::stream::SeriesStream<'a>>>> {
+        self.inner.scan_stream(metric, start, end, filter, opts).await
+    }
+
     async fn delete_range(&self, metric: &str, start: Timestamp, end: Timestamp, filter: &TagFilter) -> Result<()> {
         self.inner.delete_range(metric, start, end, filter).await
     }

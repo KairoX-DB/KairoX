@@ -41,6 +41,7 @@
 use async_trait::async_trait;
 use futures::{StreamExt, TryStreamExt, stream};
 use kairox_core::{Error, Point, Quality, Result, Tags, Timestamp, Value, WriteBatch};
+use kairox_storage::stream::{Chunk, SeriesStream, Wins, overlay};
 use kairox_storage::{MetaStore, PointStore, ScanOptions, SeriesData, SeriesIndex, ServiceKeyStore, TagFilter};
 use roaring::RoaringTreemap;
 use scylla::client::execution_profile::{ExecutionProfile, ExecutionProfileHandle};
@@ -53,9 +54,9 @@ use scylla::statement::prepared::PreparedStatement;
 use serde::Deserialize;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::future::Future;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use tokio::sync::OnceCell;
+use tokio::sync::{OnceCell, Semaphore};
 
 pub mod blocks;
 pub mod kairosdb;
@@ -74,6 +75,8 @@ const POINTS_PAGE_SIZE: i32 = 20_000;
 const POINTS_PER_BATCH: usize = 100;
 /// Above this many series ids from the tag index, read whole `series` shards.
 const SHARD_SCAN_THRESHOLD: u64 = 2_000;
+/// Pieces (see [`read_pieces`]) of one series a streamed read has in flight.
+const STREAM_PIECES: usize = 8;
 const CACHE_TTL: Duration = Duration::from_secs(300);
 const CACHE_MAX: usize = 4_000_000;
 
@@ -532,6 +535,8 @@ pub struct CassandraStore {
     /// Audit log (`<security keyspace>.audit_log`), prepared on first use.
     audit: OnceCell<AuditStmts>,
     caches: Mutex<Caches>,
+    /// Pieces all streamed reads together may have in flight: bounds their memory.
+    stream_slots: Arc<Semaphore>,
     /// See [`pack::CLOCK_MARGIN_MICROS`]; tests set 0.
     pack_margin_micros: std::sync::atomic::AtomicI64,
     /// `INSERT ... JSON` per table, for restores.
@@ -549,6 +554,9 @@ impl CassandraStore {
             meta: OnceCell::new(),
             audit: OnceCell::new(),
             caches: Mutex::new(Caches::default()),
+            stream_slots: Arc::new(Semaphore::new(
+                (4 * std::thread::available_parallelism().map_or(4, |n| n.get())).max(2 * STREAM_PIECES),
+            )),
             pack_margin_micros: std::sync::atomic::AtomicI64::new(pack::CLOCK_MARGIN_MICROS),
             json_inserts: Mutex::default(),
         }
@@ -944,24 +952,7 @@ impl CassandraStore {
         let pieces = read_pieces(&rows, start, end, if split { self.cfg.split_slices } else { 1 });
         let parts: Vec<Vec<Point>> = stream::iter(pieces)
             .map(|(row, from, to)| async move {
-                let rows = async {
-                    let mut points = Vec::new();
-                    let mut rows = c
-                        .session
-                        .execute_iter(c.st.sel_points.clone(), (id, row, from, to))
-                        .await
-                        .map_err(unavailable)?
-                        .rows_stream::<(i64, Vec<u8>)>()
-                        .map_err(err)?;
-                    while let Some(r) = rows.next().await {
-                        let (ts, v) = r.map_err(row_err)?;
-                        match decode_value(ts, &v) {
-                            Some(p) => points.push(p),
-                            None => tracing::warn!(series_id = id, ts, "cassandra: skipping undecodable value"),
-                        }
-                    }
-                    Ok::<_, Error>(points)
-                };
+                let rows = read_rows(c, id, row, from, to);
                 let blocks = read_blocks(c, &c.st.sel_blocks, id, row, from, to);
                 let (rows, blocks) = futures::try_join!(rows, blocks)?;
                 Ok::<_, Error>(merge_points(rows, blocks.into_iter().flat_map(|(_, _, p)| p).collect()))
@@ -970,6 +961,42 @@ impl CassandraStore {
             .try_collect()
             .await?;
         Ok(parts.concat())
+    }
+
+    /// The points of `pieces`, in order, a few pieces read and decoded ahead.
+    fn stream_pieces<'a>(
+        &'a self,
+        c: &'a Connected,
+        id: i64,
+        pieces: Vec<(i64, i64, i64)>,
+    ) -> impl futures::Stream<Item = Result<Vec<Chunk>>> + Send + 'a {
+        stream::iter(pieces)
+            // One after the other, so a series never waits for a slot that
+            // its own later pieces hold.
+            .then(move |piece| async move {
+                let slot = self.stream_slots.clone().acquire_owned().await;
+                (piece, slot.expect("the semaphore is never closed"))
+            })
+            .map(move |((row, from, to), slot)| async move {
+                let blocks = read_raw_blocks(c, &c.st.sel_blocks, id, row, from, to);
+                let (rows, blocks) = futures::try_join!(read_rows(c, id, row, from, to), blocks)?;
+                // Decoding is all CPU: spread it over the cores the query may use.
+                let core = kairox_storage::cores::permit().await;
+                let chunks = tokio::task::spawn_blocking(move || {
+                    let _core = core;
+                    let chunks = blocks.into_iter().filter_map(|(start, data)| {
+                        let mut chunk = checked(blocks::decode_chunk(&data), id, start)?;
+                        chunk.clip(from, to);
+                        (!chunk.is_empty()).then_some(chunk)
+                    });
+                    overlay(chunks.collect(), rows, Wins::Added)
+                })
+                .await
+                .map_err(err)?;
+                Ok::<_, Error>((chunks, slot))
+            })
+            .buffered(STREAM_PIECES)
+            .map_ok(|(chunks, _slot)| chunks)
     }
 
     async fn strings(&self, kind: &str) -> Result<Vec<String>> {
@@ -1004,9 +1031,56 @@ pub(crate) fn now_micros() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_micros() as i64).unwrap_or(0)
 }
 
+/// Points of one partition in `[from, to]` that are stored as rows.
+async fn read_rows(c: &Connected, id: i64, row: i64, from: Timestamp, to: Timestamp) -> Result<Vec<Point>> {
+    let mut points = Vec::new();
+    let mut rows = c
+        .session
+        .execute_iter(c.st.sel_points.clone(), (id, row, from, to))
+        .await
+        .map_err(unavailable)?
+        .rows_stream::<(i64, Vec<u8>)>()
+        .map_err(err)?;
+    while let Some(r) = rows.next().await {
+        let (ts, v) = r.map_err(row_err)?;
+        match decode_value(ts, &v) {
+            Some(p) => points.push(p),
+            None => tracing::warn!(series_id = id, ts, "cassandra: skipping undecodable value"),
+        }
+    }
+    Ok(points)
+}
+
+/// A decoded block; one that does not decode is skipped with a warning (its
+/// points are unreadable either way).
+fn checked<T>(decoded: std::result::Result<T, blocks::BlockError>, id: i64, block_start: i64) -> Option<T> {
+    decoded.inspect_err(|e| tracing::warn!(series_id = id, block_start, error = %e, "cassandra: skipping a block")).ok()
+}
+
+/// Blocks of one partition that overlap `[from, to]`, as stored:
+/// `(block_start, bytes)`.
+async fn read_raw_blocks(
+    c: &Connected,
+    st: &PreparedStatement,
+    id: i64,
+    row: i64,
+    from: Timestamp,
+    to: Timestamp,
+) -> Result<Vec<(i64, Vec<u8>)>> {
+    let lo = block_start(from).max(row);
+    c.session
+        .execute_iter(st.clone(), (id, row, lo, to))
+        .await
+        .map_err(unavailable)?
+        .rows_stream::<(i64, Vec<u8>)>()
+        .map_err(err)?
+        .map_err(row_err)
+        .try_collect()
+        .await
+}
+
 /// Blocks of one partition that overlap `[from, to]`: `(block_start, raw
-/// bytes, points in [from, to])`. A block that does not decode is skipped
-/// with a warning (its points are unreadable either way).
+/// bytes, points in [from, to])`.
 async fn read_blocks(
     c: &Connected,
     st: &PreparedStatement,
@@ -1016,22 +1090,10 @@ async fn read_blocks(
     to: Timestamp,
 ) -> Result<Vec<(i64, Vec<u8>, Vec<Point>)>> {
     let mut out = Vec::new();
-    let lo = block_start(from).max(row);
-    let mut rows = c
-        .session
-        .execute_iter(st.clone(), (id, row, lo, to))
-        .await
-        .map_err(unavailable)?
-        .rows_stream::<(i64, Vec<u8>)>()
-        .map_err(err)?;
-    while let Some(r) = rows.next().await {
-        let (start, data) = r.map_err(row_err)?;
-        match blocks::decode(&data) {
-            Ok(mut pts) => {
-                pts.retain(|p| p.ts >= from && p.ts <= to);
-                out.push((start, data, pts));
-            }
-            Err(e) => tracing::warn!(series_id = id, block_start = start, error = %e, "cassandra: skipping a block"),
+    for (start, data) in read_raw_blocks(c, st, id, row, from, to).await? {
+        if let Some(mut pts) = checked(blocks::decode(&data), id, start) {
+            pts.retain(|p| p.ts >= from && p.ts <= to);
+            out.push((start, data, pts));
         }
     }
     Ok(out)
@@ -1488,6 +1550,30 @@ impl PointStore for CassandraStore {
         let mut out: Vec<SeriesData> = self.run(futs).await?.into_iter().flatten().collect();
         out.sort_by(|a, b| a.tags.cmp(&b.tags));
         Ok(out)
+    }
+
+    async fn scan_stream<'a>(
+        &'a self,
+        metric: &str,
+        start: Timestamp,
+        end: Timestamp,
+        filter: &TagFilter,
+        opts: ScanOptions,
+    ) -> Result<Option<Vec<SeriesStream<'a>>>> {
+        if start > end {
+            return Ok(Some(Vec::new()));
+        }
+        let slices = if opts.split_reads.unwrap_or(self.cfg.split_reads) { self.cfg.split_slices } else { 1 };
+        let c = self.conn().await?;
+        let mut series = self.resolve(c, metric, filter).await?;
+        series.sort_by(|a, b| a.1.cmp(&b.1));
+        let streams = series.into_iter().map(|(id, tags)| {
+            let chunks = stream::once(self.rows_in_range(c, id, start, end))
+                .map_ok(move |rows| self.stream_pieces(c, id, read_pieces(&rows, start, end, slices)))
+                .try_flatten();
+            SeriesStream { tags, chunks: chunks.boxed() }
+        });
+        Ok(Some(streams.collect()))
     }
 
     async fn delete_series_ranges(&self, metric: &str, tags: &Tags, ranges: &[(Timestamp, Timestamp)]) -> Result<()> {

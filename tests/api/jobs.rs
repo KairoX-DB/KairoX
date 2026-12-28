@@ -357,6 +357,20 @@ async fn encrypted_export_in_object_storage() {
     let (s, _, _) = send_full(&app, req("POST", "/api/v1/jobs", Some(&admin), Some(json!({"type": "import"})))).await;
     assert_eq!(s, 400);
 
+    // A stored file may hold any metric, as an uploaded one: a caller
+    // limited to some metrics may only try it.
+    for (metrics, real) in [(json!(["other.*"]), 403), (json!(["*"]), 202)] {
+        let key = json!({"name": "k", "permission": "read_write", "metrics": metrics});
+        let (s, _, k) = send_full(&app, req("POST", "/api/v1/apikeys", Some(&admin), Some(key))).await;
+        assert_eq!(s, 201, "{k}");
+        let key = format!("Bearer {}", k["secret"].as_str().unwrap());
+        for (dry, status) in [(true, 202), (false, real)] {
+            let spec = json!({"type": "import", "source": format!("{id}/{name}"), "passphrase": pass, "dry_run": dry});
+            let (s, _, j) = send_full(&app, req("POST", "/api/v1/jobs", Some(&key), Some(spec))).await;
+            assert_eq!(s, status, "{metrics} dry_run={dry}: {j}");
+        }
+    }
+
     let (s, _, _) = send_full(&app, req("DELETE", &format!("/api/v1/jobs/{id}"), Some(&admin), None)).await;
     assert_eq!(s, 204);
     assert!(!bucket.join(&id).join(&name).exists());

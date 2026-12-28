@@ -45,6 +45,9 @@ pub struct Sample {
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct Host {
     pub cpus: usize,
+    /// Cores this process may use, counted when it started: fewer than `cpus`
+    /// in a container with a CPU limit.
+    pub usable_cpus: usize,
     pub cpu: f64,
     pub memory_used: u64,
     pub memory_total: u64,
@@ -88,6 +91,7 @@ fn disk_for(disks: &sysinfo::Disks, dir: &Path) -> Option<(u64, u64)> {
 
 /// Start sampling. Call once per node.
 pub fn spawn_sampler(api: std::sync::Arc<crate::Api>, data_dir: PathBuf) {
+    let usable_cpus = std::thread::available_parallelism().map_or(0, |n| n.get());
     tokio::spawn(async move {
         // Without host stats (an unsupported OS) the rates are still recorded.
         let mut sys = sysinfo::System::new().inspect_err(|e| tracing::warn!("host stats unavailable: {e}")).ok();
@@ -97,7 +101,8 @@ pub fn spawn_sampler(api: std::sync::Arc<crate::Api>, data_dir: PathBuf) {
         let mut n = 0u64;
         loop {
             tick.tick().await;
-            let mut host = Host { uptime_secs: sysinfo::System::uptime().unwrap_or(0), ..Default::default() };
+            let uptime_secs = sysinfo::System::uptime().unwrap_or(0);
+            let mut host = Host { usable_cpus, uptime_secs, ..Default::default() };
             if let Some(sys) = &mut sys {
                 sys.refresh_cpu_usage();
                 sys.refresh_memory();

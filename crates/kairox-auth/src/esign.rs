@@ -28,13 +28,15 @@ pub const MAX_REASON: usize = 500;
 pub enum SignedAction {
     /// Corrected values (`POST /api/v1/datapoints/corrections`).
     Corrections,
-    /// Deleted data points, metrics, annotations, assets and roll-ups.
+    /// Deleted data points, metrics, annotations, assets and roll-ups, and
+    /// stored data compressed with a rule.
     Deletes,
     /// Server settings, alert rules and compression rules.
     Settings,
-    /// Users, groups, metric access rules and API keys.
+    /// Users, groups, metric access rules, API keys, limits and client
+    /// certificate sign-in.
     Accounts,
-    /// Applying a configuration backup.
+    /// Applying a configuration backup or a database snapshot.
     Restores,
 }
 
