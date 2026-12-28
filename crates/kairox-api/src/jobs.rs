@@ -13,6 +13,7 @@
 //! | `GET    /api/v1/jobs/{id}/files/{name}`   | read  | download a finished job's file             |
 //! | `GET    /api/v1/schedules`                | admin | repeating exports and backups              |
 //! | `POST   /api/v1/schedules`                | admin | `{name, every_hours, first_run, job}`      |
+//! | `PATCH  /api/v1/schedules/{id}`           | admin | `{enabled}`: pause or resume a schedule    |
 //! | `DELETE /api/v1/schedules/{id}`           | admin | delete a schedule (its jobs stay)          |
 //! | `POST   /api/v1/schedules/{id}/run`       | admin | start its job now                          |
 //! | `POST   /api/v1/config/restore`           | admin | `{file, passphrase, confirm}`; preview unless `confirm` is `RESTORE` |
@@ -96,7 +97,7 @@ pub fn routes(st: JobsState) -> Router {
         .route("/api/v1/jobs/{id}/cancel", post(cancel))
         .route("/api/v1/jobs/{id}/files/{name}", get(download))
         .route("/api/v1/schedules", get(schedules).post(create_schedule))
-        .route("/api/v1/schedules/{id}", axum::routing::delete(delete_schedule))
+        .route("/api/v1/schedules/{id}", axum::routing::delete(delete_schedule).patch(update_schedule))
         .route("/api/v1/schedules/{id}/run", post(run_schedule))
         .route("/api/v1/config/restore", post(restore))
         .with_state(st)
@@ -309,6 +310,31 @@ async fn create_schedule(State(st): State<JobsState>, req: Request) -> Response 
     match st.jobs.create_schedule(s, &owner(&p)).await {
         Ok(s) => (StatusCode::CREATED, Json(s)).into_response(),
         Err(e) => submit_error(e),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ScheduleUpdate {
+    enabled: bool,
+}
+
+async fn update_schedule(State(st): State<JobsState>, Path(id): Path<String>, req: Request) -> Response {
+    if let Err(r) = allowed(&st, &principal(&req), Need::Admin) {
+        return r;
+    }
+    let body = match axum::body::to_bytes(req.into_body(), 1 << 16).await {
+        Ok(b) => b,
+        Err(e) => return err(StatusCode::BAD_REQUEST, e),
+    };
+    let u: ScheduleUpdate = match serde_json::from_slice(&body) {
+        Ok(u) => u,
+        Err(e) => return err(StatusCode::BAD_REQUEST, format!("Invalid change: {e}")),
+    };
+    match st.jobs.set_schedule_enabled(&id, u.enabled).await {
+        Ok(Some(s)) => Json(s).into_response(),
+        Ok(None) => err(StatusCode::NOT_FOUND, format!("no such schedule: {id}")),
+        Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, e),
     }
 }
 

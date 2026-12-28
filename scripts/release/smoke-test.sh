@@ -22,6 +22,10 @@ v=$(curl -fsS "$U/api/v1/version"); echo "version: $v"
 grep -q "\"KairoX $WANT\"" <<<"$v" || fail "server reports $v, expected $WANT"
 [ "$(curl -sS -o /dev/null -w '%{http_code}' "$U/")" = 200 ] || fail "web UI not served"
 curl -fsS -u "admin:$PW" "$U/api/v1/apikeys" >/dev/null || fail "admin login failed"
+m=$(curl -fsS -u "admin:$PW" "$U/metrics")
+grep -q '^kairox_daily_compression 1' <<<"$m" || fail "daily compression is not on after a new install"
+case " $* " in *" --beast-mode "*) want=1 ;; *) want=0 ;; esac
+grep -q "^kairox_beast_mode $want" <<<"$m" || fail "beast mode should be $want"
 
 now=$(( $(date +%s) * 1000 ))
 curl -fsS -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' \

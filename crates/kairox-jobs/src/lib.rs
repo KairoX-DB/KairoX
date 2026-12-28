@@ -378,6 +378,10 @@ pub(crate) struct Inner {
     /// Object storage for finished job files, when configured.
     remote: Option<storage::ObjectStorage>,
     schedules: Mutex<BTreeMap<String, schedule::Schedule>>,
+    /// Held while schedule records are read or written together with `schedules`.
+    schedule_lock: tokio::sync::Mutex<()>,
+    /// The default schedules of a new installation are not decided yet.
+    defaults_pending: AtomicBool,
     slots: Semaphore,
     /// Reads KairosDB keyspaces; set when the backend is Cassandra.
     kairosdb: std::sync::OnceLock<Arc<dyn kairosdb::KairosDbConnect>>,
@@ -453,6 +457,8 @@ impl Jobs {
                 secrets: Mutex::default(),
                 remote,
                 schedules: Mutex::default(),
+                schedule_lock: Default::default(),
+                defaults_pending: Default::default(),
                 kairosdb: Default::default(),
                 packer: Default::default(),
                 snapshots: Default::default(),
@@ -519,10 +525,12 @@ impl Jobs {
                 tokio::time::sleep(Duration::from_secs(30)).await;
                 let Some(inner) = weak.upgrade() else { break };
                 let jobs = Jobs { inner };
+                jobs.decide_defaults().await;
+                // First: another node may have changed a schedule.
+                jobs.refresh().await;
                 if jobs.inner.cfg.run_schedules && jobs.inner.leader.get().is_none_or(|is_leader| is_leader()) {
                     jobs.run_due(now_ms()).await;
                 }
-                jobs.refresh().await;
                 ticks += 1;
                 if ticks.is_multiple_of(120) {
                     jobs.sweep().await;
@@ -562,8 +570,14 @@ impl Jobs {
     /// Pick up finished jobs other nodes ran (job records are shared in a
     /// cluster), and drop finished ones another node deleted, so every node
     /// lists the same finished jobs. Jobs running here are left alone.
+    /// Schedules follow the shared records too.
     pub async fn refresh(&self) {
-        let Ok(records) = self.inner.records.list().await else { return };
+        let records = {
+            let _one = self.inner.schedule_lock.lock().await;
+            let Ok(records) = self.inner.records.list().await else { return };
+            self.refresh_schedules(&records);
+            records
+        };
         let mut seen = std::collections::HashSet::new();
         let mut found = Vec::new();
         for (k, v) in records {

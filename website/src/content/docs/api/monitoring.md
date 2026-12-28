@@ -97,6 +97,8 @@ scrape_configs:
 | `kairox_queries_in_flight` | gauge | Queries running now |
 | `kairox_beast_mode` | gauge | 1 while [beast mode](../../guides/beast-mode/) is on |
 | `kairox_long_queries_waiting` | gauge | Long queries waiting for their turn in beast mode |
+| `kairox_daily_compression` | gauge | 1 while [stored history is compressed every day](../jobs/#compress-new-history-every-day) (Cassandra backend) |
+| `kairox_daily_compression_failed` | gauge | 1 when the last daily compression failed |
 | `kairox_query_seconds_total` | counter | Time spent running queries |
 | `kairox_query_cache_hits_total` | counter | Metric reads answered from the query cache (`cache_time`) |
 | `kairox_query_cache_misses_total` | counter | Metric reads with `cache_time` that read storage |

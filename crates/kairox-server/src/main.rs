@@ -522,6 +522,9 @@ async fn main() -> ExitCode {
     if let Some(is_leader) = leader.clone() {
         jobs.set_leader(move || is_leader());
     }
+    // After the node joined and before it takes writes.
+    jobs.compress_by_default().await;
+    api.set_jobs(jobs.clone());
     let coordinates = cluster.is_none() || cfg.node.role.coordinates();
     if cfg.jobs.run_rollups && coordinates {
         kairox_api::rollups::spawn_scheduler(kairox_api::live::store(&api), leader.clone());

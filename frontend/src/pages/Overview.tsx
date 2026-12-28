@@ -1,4 +1,4 @@
-import { IconFlame } from '@tabler/icons-react'
+import { IconFileZip, IconFlame } from '@tabler/icons-react'
 import { useQuery } from '@tanstack/react-query'
 import { useId, useMemo, useState } from 'react'
 import { Link, Navigate, useSearchParams } from 'react-router'
@@ -113,6 +113,36 @@ function BeastBadge({ waiting, link }: { waiting: number; link: boolean }) {
     </Link>
   ) : (
     <span className="kx-beast-badge" title={title}>
+      {label}
+    </span>
+  )
+}
+
+/**
+ * Whether stored history is compressed every day. Everyone sees that it is on;
+ * administrators also see that it is off or failed, and get to the switch.
+ */
+function CompressionBadge({ on, failed, link }: { on: boolean; failed: boolean; link: boolean }) {
+  if (!link && !on) return null
+  const bad = link && on && failed
+  const title = bad
+    ? 'The last daily compression of stored history failed. Jobs says why.'
+    : on
+      ? 'Stored history is compressed once a day: smaller on disk, and charts over long ranges load faster'
+      : 'Stored history is not compressed every day. Turn it on for faster charts over long ranges.'
+  const label = (
+    <>
+      <IconFileZip size={15} aria-hidden="true" />
+      Daily compression {bad ? 'failed' : on ? 'on' : 'off'}
+    </>
+  )
+  const cls = `kx-pack-badge${bad ? ' bad' : on ? ' on' : ''}`
+  return link ? (
+    <Link to="/jobs/pack" className={cls} title={title}>
+      {label}
+    </Link>
+  ) : (
+    <span className={cls} title={title}>
       {label}
     </span>
   )
@@ -270,6 +300,13 @@ export default function Overview() {
         <div className="d-flex flex-column gap-1 me-auto">
           <div className="d-flex flex-wrap align-items-center gap-2">
             <h1 className="kx-title">Overview</h1>
+            {m.kairox_daily_compression !== undefined && (
+              <CompressionBadge
+                on={m.kairox_daily_compression === 1}
+                failed={m.kairox_daily_compression_failed === 1}
+                link={isAdmin}
+              />
+            )}
             {m.kairox_beast_mode === 1 && <BeastBadge waiting={m.kairox_long_queries_waiting ?? 0} link={isAdmin} />}
           </div>
           <span className="kx-sub">

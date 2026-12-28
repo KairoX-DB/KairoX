@@ -4657,6 +4657,67 @@
             "basic": []
           }
         ]
+      },
+      "patch": {
+        "tags": [
+          "jobs"
+        ],
+        "summary": "Pause or resume a schedule (admin).",
+        "operationId": "update_schedule",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScheduleUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Schedule"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "basic": []
+          }
+        ]
       }
     },
     "/api/v1/schedules/{id}/run": {
@@ -10089,6 +10150,7 @@
           "name",
           "every_hours",
           "next_run",
+          "enabled",
           "job",
           "owner",
           "created"
@@ -10108,6 +10170,10 @@
           "next_run": {
             "type": "integer",
             "format": "int64"
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "False while paused: it stays in the list but does not run."
           },
           "job": {
             "$ref": "#/components/schemas/ScheduledJob"
@@ -10152,6 +10218,18 @@
             "items": {
               "$ref": "#/components/schemas/Schedule"
             }
+          }
+        }
+      },
+      "ScheduleUpdate": {
+        "type": "object",
+        "required": [
+          "enabled"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "False pauses the schedule, true resumes it. Runs missed while paused are skipped."
           }
         }
       },
