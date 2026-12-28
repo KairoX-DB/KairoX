@@ -19,6 +19,7 @@ pub mod annotations;
 pub mod assets;
 pub mod cache;
 pub mod corrections;
+pub mod fold;
 pub mod group;
 pub mod historian;
 pub mod rollup;
@@ -26,12 +27,14 @@ pub mod time;
 
 use across::{Across, Combined};
 use agg::{Aggregator, AggregatorSpec, is_gap};
+use fold::Fold;
 use futures::{StreamExt, TryStreamExt};
 use group::Grouper;
 use kairox_core::{Point, Quality, RelTime, Tags, Value, WriteBatch};
 use kairox_storage::{ScanOptions, SeriesData, Storage, TagFilter};
 use serde::Deserialize;
 use serde_json::{Map, Value as J, json};
+use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -261,6 +264,9 @@ pub struct QueryEnv<'a> {
 /// by side, so this bounds what one large query asks of the storage at once.
 pub const METRICS_AT_ONCE: usize = 16;
 
+/// Series of one metric read at once when points are folded as they arrive.
+const SERIES_AT_ONCE: usize = 64;
+
 /// How the metrics of one query read their points.
 struct Read<'a> {
     opts: ScanOptions,
@@ -348,6 +354,114 @@ pub async fn delete_with<S: Storage + ?Sized>(
     Ok(())
 }
 
+impl Read<'_> {
+    /// Count points read against the query's limit.
+    fn count(&self, n: u64) -> Result<(), QueryError> {
+        let before = self.read_points.fetch_add(n, std::sync::atomic::Ordering::Relaxed);
+        match self.max_points {
+            Some(max) if before + n > max => Err(QueryError::TooManyPoints(max)),
+            _ => Ok(()),
+        }
+    }
+}
+
+/// What the aggregators left of a group's series.
+struct FoldedGroup {
+    key: BTreeMap<String, String>,
+    tags: BTreeMap<String, BTreeSet<String>>,
+    points: u64,
+    series: Vec<Vec<(i64, Value)>>,
+}
+
+type FoldedGroups = BTreeMap<Vec<Option<String>>, FoldedGroup>;
+
+/// Run the aggregators of `plan` while its points are read (see [`fold`]).
+/// `None`: this query, or this storage, needs the points collected first.
+async fn fold_metric<S: Storage + ?Sized>(
+    store: &S,
+    plan: &MetricPlan<'_>,
+    group_tags: &[String],
+    start: i64,
+    end: i64,
+    read: &Read<'_>,
+) -> Result<Option<FoldedGroups>, QueryError> {
+    let MetricPlan { query: m, filter, aggs, groupers, across } = plan;
+    let cached = matches!(read.cache, Some((_, _, max_age)) if max_age > 0);
+    // Without across_series the limit counts points before aggregation.
+    let limited = m.limit.is_some() && across.is_empty();
+    let Some((first, rest)) = aggs.split_first() else { return Ok(None) };
+    if cached || limited || !groupers.is_empty() || !matches!(first, Aggregator::Range { .. }) {
+        return Ok(None);
+    }
+    let streams = match store.scan_stream(&m.name, start, end, filter, read.opts).await {
+        Ok(Some(s)) => s,
+        // Storage is down: `scan_with` knows how to answer partially.
+        Ok(None) | Err(kairox_core::Error::Unavailable(_)) => return Ok(None),
+        Err(e) => return Err(e.into()),
+    };
+    let key_of = |tags: &Tags| -> Vec<Option<String>> { group_tags.iter().map(|g| tags.get(g).cloned()).collect() };
+    if across.is_empty() {
+        let keys: BTreeSet<_> = streams.iter().map(|s| key_of(&s.tags)).collect();
+        if keys.len() < streams.len() {
+            return Ok(None); // several series pooled in one group
+        }
+    }
+    let counted = std::sync::atomic::AtomicU64::new(0);
+    let counted = &counted;
+    let reads: Vec<_> = streams
+        .into_iter()
+        .map(|mut s| async move {
+            let Some(mut f) = Fold::new(first, start) else { return Ok(None) };
+            while let Some(chunks) = s.chunks.next().await {
+                let had = f.read;
+                chunks?.into_iter().for_each(|c| f.push(c));
+                counted.fetch_add(f.read - had, std::sync::atomic::Ordering::Relaxed);
+                read.count(f.read - had)?;
+            }
+            let points = f.read;
+            let mut values = f.finish();
+            if across.is_empty() {
+                return Ok(Some((s.tags, points, values)));
+            }
+            for a in rest {
+                values = a.apply(&values, start, end);
+            }
+            Ok::<_, QueryError>(Some((s.tags, points, values)))
+        })
+        .collect();
+    let folded: Vec<_> = match futures::stream::iter(reads).buffered(SERIES_AT_ONCE).try_collect().await {
+        Ok(f) => f,
+        Err(QueryError::Storage(kairox_core::Error::Unavailable(_))) => {
+            // It is all read again, and counted again.
+            let n = counted.load(std::sync::atomic::Ordering::Relaxed);
+            read.read_points.fetch_sub(n, std::sync::atomic::Ordering::Relaxed);
+            return Ok(None);
+        }
+        Err(e) => return Err(e),
+    };
+    if let Some((c, range, _)) = &read.cache {
+        c.remove(&cache::CacheKey { metric: m.name.clone(), range: range.clone(), filter: filter.clone() });
+    }
+    let mut groups = FoldedGroups::new();
+    for (tags, points, values) in folded.into_iter().flatten().filter(|f| f.1 > 0) {
+        let g = match groups.entry(key_of(&tags)) {
+            Entry::Occupied(e) => e.into_mut(),
+            Entry::Vacant(e) => e.insert(FoldedGroup {
+                key: group_tags.iter().filter_map(|k| tags.get(k).map(|v| (k.clone(), v.clone()))).collect(),
+                tags: BTreeMap::new(),
+                points: 0,
+                series: Vec::new(),
+            }),
+        };
+        for (k, v) in tags {
+            g.tags.entry(k).or_default().insert(v);
+        }
+        g.points += points;
+        g.series.push(values);
+    }
+    Ok(Some(groups))
+}
+
 struct Group {
     key: BTreeMap<String, String>,
     tags: BTreeMap<String, BTreeSet<String>>,
@@ -368,8 +482,28 @@ async fn run_metric<S: Storage + ?Sized>(
     let group_tags: Vec<String> =
         m.group_by.iter().filter(|g| g.name == "tag").flat_map(|g| g.tags.iter().cloned()).collect();
 
-    let mut groups: BTreeMap<Vec<Option<String>>, Group> = BTreeMap::new();
+    let mut answers = Answers::new(plan);
+    let desc = answers.desc;
     let mut sample_size = 0usize;
+    if let Some(groups) = fold_metric(store, plan, &group_tags, start, end, read).await? {
+        for g in groups.into_values() {
+            sample_size += g.points as usize;
+            let tags = tags_json(&g.tags);
+            let group_by = group_by_tail(&group_tags, &g.key);
+            if across.is_empty() {
+                // One series per group; its first aggregator has run.
+                for values in g.series {
+                    let values = run_chain(m, &aggs[1..], &g.key, values, start, end, &mut answers.saves);
+                    answers.values(&tags, group_by.clone(), rendered(values, desc));
+                }
+            } else {
+                answers.combined(&g.key, &tags, group_by, Combined::of(g.series.into_iter()));
+            }
+        }
+        return answers.finish(store, sample_size).await;
+    }
+
+    let mut groups: BTreeMap<Vec<Option<String>>, Group> = BTreeMap::new();
     let data: Arc<Vec<SeriesData>> = match &read.cache {
         Some((c, range, max_age)) => {
             let key = cache::CacheKey { metric: m.name.clone(), range: range.clone(), filter: filter.clone() };
@@ -387,11 +521,8 @@ async fn run_metric<S: Storage + ?Sized>(
         }
         None => Arc::new(store.scan_with(&m.name, start, end, filter, read.opts).await?),
     };
-    if let Some(max) = read.max_points {
-        let n: u64 = data.iter().map(|sd| sd.points.len() as u64).sum();
-        if read.read_points.fetch_add(n, std::sync::atomic::Ordering::Relaxed) + n > max {
-            return Err(QueryError::TooManyPoints(max));
-        }
+    if read.max_points.is_some() {
+        read.count(data.iter().map(|sd| sd.points.len() as u64).sum())?;
     }
     for sd in data.iter() {
         let tags = &sd.tags;
@@ -410,18 +541,6 @@ async fn run_metric<S: Storage + ?Sized>(
         g.points.extend(sd.points.iter().map(|p| (p.ts, rank, p.value.clone(), p.quality, p.server_ts)));
     }
 
-    let desc = m.order.as_deref() == Some("desc");
-    let mut results = Vec::new();
-    if groups.is_empty() && groupers.is_empty() {
-        // KairosDB returns one empty result for an unknown or empty metric,
-        // and none at all when a time, value or bin grouper has nothing to split.
-        results.push(json!({
-            "name": m.name,
-            "tags": {},
-            "values": [],
-        }));
-    }
-    let mut saves: Vec<WriteBatch> = Vec::new();
     for (_, mut g) in groups {
         g.points.sort_unstable_by_key(|p| (p.0, p.1));
         let mut points = std::mem::take(&mut g.points);
@@ -439,51 +558,99 @@ async fn run_metric<S: Storage + ?Sized>(
         // Time, value and bin groups split the tag group's points; they
         // come in the order of their first point, as in KairosDB. Each
         // keeps the tag group's tags.
-        let tags: Map<String, J> = g.tags.iter().map(|(k, v)| (k.clone(), json!(v))).collect();
+        let tags = tags_json(&g.tags);
         for (sub_key, points) in group::split(groupers, points) {
             let mut group_by: Vec<J> = groupers.iter().zip(&sub_key).map(|(gr, k)| gr.describe(*k)).collect();
-            if !group_tags.is_empty() {
-                group_by.push(json!({"name": "tag", "tags": group_tags, "group": g.key}));
-            }
-            group_by.push(json!({"name": "type", "type": "number"}));
+            group_by.extend(group_by_tail(&group_tags, &g.key));
             if !across.is_empty() {
-                let mut c = Combined::new(aggs, points, start, end);
-                if let Some(limit) = m.limit {
-                    c.limit(limit, desc);
-                }
-                let mut counts = c.series_count();
-                if desc {
-                    counts.reverse();
-                }
-                for a in across {
-                    let values = c.values(*a);
-                    for agg in aggs {
-                        save(m, agg, &g.key, Some(*a), &values, &mut saves);
-                    }
-                    results.push(object([
-                        ("name", J::String(m.name.clone())),
-                        ("group_by", J::Array(group_by.clone())),
-                        ("tags", J::Object(tags.clone())),
-                        ("across_series", json!({"aggregator": a.name(), "series": c.series, "series_count": counts})),
-                        ("values", J::Array(rendered(values, desc))),
-                    ]));
-                }
+                answers.combined(&g.key, &tags, group_by, Combined::new(aggs, points, start, end));
                 continue;
             }
-            let values = render(m, aggs, &g.key, points, start, end, desc, &mut saves);
-            // Built by moving, not with json!: json! copies every value array it is given.
-            results.push(object([
+            let values = render(m, aggs, &g.key, points, start, end, desc, &mut answers.saves);
+            answers.values(&tags, group_by, values);
+        }
+    }
+    answers.finish(store, sample_size).await
+}
+
+/// The results of one metric as they are made.
+struct Answers<'a> {
+    plan: &'a MetricPlan<'a>,
+    desc: bool,
+    results: Vec<J>,
+    saves: Vec<WriteBatch>,
+}
+
+impl<'a> Answers<'a> {
+    fn new(plan: &'a MetricPlan<'a>) -> Self {
+        let desc = plan.query.order.as_deref() == Some("desc");
+        Answers { plan, desc, results: Vec::new(), saves: Vec::new() }
+    }
+
+    /// One result per `across_series` aggregator.
+    fn combined(&mut self, key: &BTreeMap<String, String>, tags: &Map<String, J>, group_by: Vec<J>, mut c: Combined) {
+        let MetricPlan { query: m, aggs, across, .. } = self.plan;
+        if let Some(limit) = m.limit {
+            c.limit(limit, self.desc);
+        }
+        let mut counts = c.series_count();
+        if self.desc {
+            counts.reverse();
+        }
+        for a in across {
+            let values = c.values(*a);
+            for agg in aggs {
+                save(m, agg, key, Some(*a), &values, &mut self.saves);
+            }
+            self.results.push(object([
                 ("name", J::String(m.name.clone())),
-                ("group_by", J::Array(group_by)),
+                ("group_by", J::Array(group_by.clone())),
                 ("tags", J::Object(tags.clone())),
-                ("values", J::Array(values)),
+                ("across_series", json!({"aggregator": a.name(), "series": c.series, "series_count": counts})),
+                ("values", J::Array(rendered(values, self.desc))),
             ]));
         }
     }
-    if !saves.is_empty() {
-        store.write(saves).await?;
+
+    fn values(&mut self, tags: &Map<String, J>, group_by: Vec<J>, values: Vec<J>) {
+        // Built by moving, not with json!: json! copies every value array it is given.
+        self.results.push(object([
+            ("name", J::String(self.plan.query.name.clone())),
+            ("group_by", J::Array(group_by)),
+            ("tags", J::Object(tags.clone())),
+            ("values", J::Array(values)),
+        ]));
     }
-    Ok(object([("sample_size", J::from(sample_size)), ("results", J::Array(results))]))
+
+    async fn finish<S: Storage + ?Sized>(mut self, store: &S, sample_size: usize) -> Result<J, QueryError> {
+        if self.results.is_empty() && self.plan.groupers.is_empty() {
+            // KairosDB returns one empty result for an unknown or empty metric,
+            // and none at all when a time, value or bin grouper has nothing to split.
+            self.results.push(json!({
+                "name": self.plan.query.name,
+                "tags": {},
+                "values": [],
+            }));
+        }
+        if !self.saves.is_empty() {
+            store.write(self.saves).await?;
+        }
+        Ok(object([("sample_size", J::from(sample_size)), ("results", J::Array(self.results))]))
+    }
+}
+
+/// The `group_by` entries every answer ends with: the group's tags, the type.
+fn group_by_tail(group_tags: &[String], key: &BTreeMap<String, String>) -> Vec<J> {
+    let mut out = Vec::new();
+    if !group_tags.is_empty() {
+        out.push(json!({"name": "tag", "tags": group_tags, "group": key}));
+    }
+    out.push(json!({"name": "type", "type": "number"}));
+    out
+}
+
+fn tags_json(tags: &BTreeMap<String, BTreeSet<String>>) -> Map<String, J> {
+    tags.iter().map(|(k, v)| (k.clone(), json!(v))).collect()
 }
 
 /// A JSON object from owned values (no copies, unlike `json!`).
@@ -522,13 +689,25 @@ fn render(
         }
         return out;
     }
-    let mut values: Vec<(i64, Value)> =
-        points.into_iter().filter(|p| p.3 != Quality::Bad).map(|p| (p.0, p.2)).collect();
+    let values: Vec<(i64, Value)> = points.into_iter().filter(|p| p.3 != Quality::Bad).map(|p| (p.0, p.2)).collect();
+    rendered(run_chain(m, aggs, group_key, values, start, end, saves), desc)
+}
+
+/// Run `aggs` in order, collecting `save_as` writes.
+fn run_chain(
+    m: &MetricQuery,
+    aggs: &[Aggregator],
+    group_key: &BTreeMap<String, String>,
+    mut values: Vec<(i64, Value)>,
+    start: i64,
+    end: i64,
+    saves: &mut Vec<WriteBatch>,
+) -> Vec<(i64, Value)> {
     for a in aggs {
         values = a.apply(&values, start, end);
         save(m, a, group_key, None, &values, saves);
     }
-    rendered(values, desc)
+    values
 }
 
 /// `[timestamp, value]` pairs in the order asked for.

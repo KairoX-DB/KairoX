@@ -19,10 +19,12 @@ pub mod buffered;
 pub mod conformance;
 pub mod memory;
 pub mod scope;
+pub mod stream;
 
 use async_trait::async_trait;
 use kairox_core::{Point, Result, Tags, Timestamp, WriteBatch};
 use std::collections::BTreeMap;
+use stream::SeriesStream;
 
 /// Which series of a metric to read: for every tag key listed, the series
 /// must carry one of the listed values (AND across keys, OR within a key).
@@ -133,6 +135,21 @@ pub trait PointStore: Send + Sync {
         _opts: ScanOptions,
     ) -> Result<Vec<SeriesData>> {
         self.scan(metric, start, end, filter).await
+    }
+
+    /// The points of `scan_with` as one stream per series, sorted by tags,
+    /// for reads that need not hold every point at once. A series without
+    /// points in the range may be listed. `None`: not supported, use
+    /// `scan_with`. Wrappers should delegate it.
+    async fn scan_stream<'a>(
+        &'a self,
+        _metric: &str,
+        _start: Timestamp,
+        _end: Timestamp,
+        _filter: &TagFilter,
+        _opts: ScanOptions,
+    ) -> Result<Option<Vec<SeriesStream<'a>>>> {
+        Ok(None)
     }
 
     /// Delete the points of matching series in `[start, end]`.

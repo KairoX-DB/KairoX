@@ -11,11 +11,13 @@
 use crate::{Api, AppState};
 use kairox_cluster::async_trait;
 use kairox_cluster::membership::HeldQuery;
-use kairox_core::{Result, Tags, Timestamp, WriteBatch};
+use kairox_core::{Point, Result, Tags, Timestamp, WriteBatch};
 use kairox_ingest::compression::Mode;
+use kairox_storage::stream::{SeriesStream, Wins, overlay_streams};
 use kairox_storage::{
     MetaStore, Metric, PointStore, ScanOptions, SeriesData, SeriesIndex, ServiceKeyStore, StorageTopology, TagFilter,
 };
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 /// Storage with the held readings of every node added to its answers.
@@ -45,6 +47,17 @@ impl Api {
 }
 
 impl LiveStore {
+    /// Values every node still holds for `metric`, for a read.
+    async fn held(&self, metric: &str, start: Timestamp, end: Timestamp, filter: &TagFilter) -> Vec<WriteBatch> {
+        match self.0.compressor.rule_for(metric) {
+            Some(r) if r.mode == Mode::SwingingDoor => {
+                let q = HeldQuery { metric: metric.into(), start, end, filter: filter.clone(), discard: false };
+                self.0.held_everywhere(&q).await
+            }
+            _ => Vec::new(),
+        }
+    }
+
     /// Points are being deleted: drop the held ones too, or they would be
     /// stored after the delete.
     async fn discard(&self, metric: &str, start: Timestamp, end: Timestamp, filter: &TagFilter) {
@@ -101,19 +114,40 @@ impl PointStore for LiveStore {
     ) -> Result<Vec<SeriesData>> {
         // Held values first: one stored while the backend is read is then in
         // one of the two answers (or both), never in neither.
-        let held = match self.0.compressor.rule_for(metric) {
-            Some(r) if r.mode == Mode::SwingingDoor => {
-                let q = HeldQuery { metric: metric.into(), start, end, filter: filter.clone(), discard: false };
-                self.0.held_everywhere(&q).await
-            }
-            _ => Vec::new(),
-        };
+        let held = self.held(metric, start, end, filter).await;
         let mut data = self.0.store.scan_with(metric, start, end, filter, opts).await?;
         if !held.is_empty() {
             data.sort_by(|a, b| a.tags.cmp(&b.tags));
             add_held(&mut data, held);
         }
         Ok(data)
+    }
+
+    async fn scan_stream<'a>(
+        &'a self,
+        metric: &str,
+        start: Timestamp,
+        end: Timestamp,
+        filter: &TagFilter,
+        opts: ScanOptions,
+    ) -> Result<Option<Vec<SeriesStream<'a>>>> {
+        let held = self.held(metric, start, end, filter).await;
+        let Some(streams) = self.0.store.scan_stream(metric, start, end, filter, opts).await? else {
+            return Ok(None);
+        };
+        if held.is_empty() {
+            return Ok(Some(streams));
+        }
+        // As in `scan_with`: the first held value of a timestamp stays.
+        let mut added: BTreeMap<Tags, BTreeMap<Timestamp, Point>> = BTreeMap::new();
+        for b in held {
+            let series = added.entry(b.tags).or_default();
+            for p in b.points {
+                series.entry(p.ts).or_insert(p);
+            }
+        }
+        let added = added.into_iter().map(|(tags, points)| (tags, points.into_values().collect())).collect();
+        Ok(Some(overlay_streams(streams, added, Wins::Stored)))
     }
 
     async fn delete_range(&self, metric: &str, start: Timestamp, end: Timestamp, filter: &TagFilter) -> Result<()> {

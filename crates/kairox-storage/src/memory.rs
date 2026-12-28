@@ -2,8 +2,10 @@
 //! Used for tests, development and single-node demos. All data must fit in
 //! RAM; there is no compaction or retention.
 
-use crate::{MetaStore, PointStore, SeriesData, SeriesIndex, ServiceKeyStore, TagFilter};
+use crate::stream::{Chunk, SeriesStream};
+use crate::{MetaStore, PointStore, ScanOptions, SeriesData, SeriesIndex, ServiceKeyStore, TagFilter};
 use async_trait::async_trait;
+use futures::StreamExt;
 use kairox_core::{Point, Result, Tags, Timestamp, Value, WriteBatch};
 use kairox_wal::{Wal, WalConfig, codec};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -282,6 +284,22 @@ impl PointStore for MemoryStore {
             })
             .filter(|s| !s.points.is_empty())
             .collect())
+    }
+
+    async fn scan_stream<'a>(
+        &'a self,
+        metric: &str,
+        start: Timestamp,
+        end: Timestamp,
+        filter: &TagFilter,
+        _opts: ScanOptions,
+    ) -> Result<Option<Vec<SeriesStream<'a>>>> {
+        let data = self.scan(metric, start, end, filter).await?;
+        let streams = data.into_iter().map(|s| SeriesStream {
+            tags: s.tags,
+            chunks: futures::stream::iter([Ok(vec![Chunk::Points(s.points)])]).boxed(),
+        });
+        Ok(Some(streams.collect()))
     }
 
     async fn delete_range(&self, metric: &str, start: Timestamp, end: Timestamp, filter: &TagFilter) -> Result<()> {

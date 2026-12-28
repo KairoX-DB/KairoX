@@ -31,6 +31,13 @@ All notable changes to KairoX are recorded here. The format follows
   was steady or rising evenly it could be missing for up to "Store at least
   every". Deleting a metric or a time range now also drops that reading.
 
+### Changed
+
+- Aggregates over long ranges of compressed history are about 10 times faster and
+  need far less memory: points are averaged (or summed, counted, ...) while they
+  are read instead of being collected first. The daily average of 79 million
+  readings over four years went from 20 s to under 2 s. Answers are the same.
+
 ### Added
 
 - Query Explorer: **Query time** (the work on the server) and **Response time**
