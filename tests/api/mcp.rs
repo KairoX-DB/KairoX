@@ -10,7 +10,6 @@ use kairox_storage::memory::MemoryStore;
 use serde_json::{Value, json};
 use std::sync::Arc;
 
-const ADMIN_PW: &str = "correct horse battery";
 const MODERN: &str = "2026-07-28";
 /// 2026-12-01T10:00Z.
 const TEN: i64 = 1_796_119_200_000;
@@ -296,8 +295,9 @@ async fn full_queries_only_read() {
 #[tokio::test]
 async fn keys_limit_what_an_assistant_sees() {
     let t = start(AccessMode::Authenticated);
-    t.security.setup(&t.security.setup_token().unwrap(), ADMIN_PW).await.unwrap();
-    let admin = format!("Basic {}", base64::engine::general_purpose::STANDARD.encode(format!("admin:{ADMIN_PW}")));
+    let password = kairox_auth::security::random_id();
+    t.security.setup(&t.security.setup_token().unwrap(), &password).await.unwrap();
+    let admin = format!("Basic {}", base64::engine::general_purpose::STANDARD.encode(format!("admin:{password}")));
     let rest = async |path: &str, body: Value| {
         let req = Request::post(path).header("authorization", &admin).body(Body::from(body.to_string())).unwrap();
         let (s, _, r) = send_full(&t.app, req).await;
