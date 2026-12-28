@@ -117,6 +117,7 @@ export default defineConfig({
           label: 'Security',
           items: [
             { label: 'Security model', slug: 'security/overview' },
+            { label: 'Lost admin password', slug: 'security/lost-password' },
             { label: 'API keys', slug: 'security/api-keys' },
             { label: 'Users, groups and metric access', slug: 'security/acl' },
             { label: 'Audit log', slug: 'security/audit' },

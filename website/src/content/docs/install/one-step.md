@@ -71,6 +71,8 @@ The installer then:
 
 The admin password and API key are saved in `/etc/kairox/credentials.txt`,
 readable by root only. Show them again with `kairoxctl info`.
+If that password no longer works, see
+[Lost admin password](../../security/lost-password/).
 
 | Option | Meaning |
 |---|---|
