@@ -7433,7 +7433,8 @@ export interface operations {
                      *         "disk_used": 17000000000,
                      *         "memory_total": 8000000000,
                      *         "memory_used": 3000000000,
-                     *         "uptime_secs": 86400
+                     *         "uptime_secs": 86400,
+                     *         "usable_cpus": 8
                      *       },
                      *       "interval_secs": 10,
                      *       "samples": [

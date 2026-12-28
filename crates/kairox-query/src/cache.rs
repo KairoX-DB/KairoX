@@ -106,6 +106,14 @@ impl QueryCache {
         }
     }
 
+    /// Drop one entry: storage was read anew without collecting the points.
+    pub fn remove(&self, key: &CacheKey) {
+        let mut g = self.lock();
+        if let Some(e) = g.map.remove(key) {
+            g.points -= e.points;
+        }
+    }
+
     /// Drop every entry of `metric` (after a delete).
     pub fn invalidate(&self, metric: &str) {
         let mut g = self.lock();

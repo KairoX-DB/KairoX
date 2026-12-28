@@ -199,6 +199,8 @@ export interface Stats {
   interval_secs: number
   host: {
     cpus: number
+    /** Cores KairoX may use: fewer than `cpus` in a container with a CPU limit. */
+    usable_cpus?: number
     cpu: number
     memory_used: number
     memory_total: number

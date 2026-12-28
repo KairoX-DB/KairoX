@@ -101,6 +101,7 @@ export default defineConfig({
             { label: 'Query Explorer', slug: 'guides/query-explorer' },
             { label: 'Per series and across series', slug: 'guides/across-series' },
             { label: 'Compression', slug: 'guides/compression' },
+            { label: 'Beast mode', slug: 'guides/beast-mode' },
             { label: 'Roll-ups', slug: 'guides/rollups' },
             { label: 'Assets and bound series', slug: 'guides/assets' },
             { label: 'Historian features', slug: 'guides/historian' },

@@ -42,6 +42,13 @@ In phase 2 every setting will also be editable in the web UI.
 When set, the port serves HTTPS only. Send `SIGHUP` (`systemctl reload
 kairox`) after renewing the files. See [TLS](../../security/tls/).
 
+## `[performance]`
+
+| Key | Default | Meaning |
+|---|---|---|
+| `beast_mode` | `false` | Long queries use every CPU core, one after the other. See [Beast mode](../../guides/beast-mode/) |
+| `long_query_wait_secs` | `60` | In beast mode, how long a long query waits for its turn before it gets 503 |
+
 ## `[storage]`
 
 | Key | Default | Meaning |
@@ -122,11 +129,12 @@ Background jobs: [export, import and backup](../../api/jobs/).
 
 ### Cluster-wide settings
 
-The security policy applies to every server of a cluster:
+The security policy and `[performance]` apply to every server of a cluster:
 `password_min_length`, `session_max_hours`, `session_idle_minutes`,
 `login_banner`, `login_banner_accept`, `lockout_failures`,
 `lockout_window_minutes`, `lockout_minutes`, `api_key_max_days`,
-`audit_required` and every `signatures.*` switch. A change on the Settings
+`audit_required`, every `signatures.*` switch, `beast_mode` and
+`long_query_wait_secs`. A change on the Settings
 page of any server is saved in the shared security store (Cassandra, with
 users, access rules and limits; `security.json` with the memory backend) and
 the other servers apply it within about 30 seconds. On the first start after

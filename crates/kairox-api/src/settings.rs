@@ -416,7 +416,7 @@ impl SettingsService {
         let keys: Vec<String> = push.keys().cloned().collect();
         s.layer.save(push).await?;
         self.refresh_shared();
-        tracing::info!(keys = ?keys, "this server's security policy settings are now cluster-wide");
+        tracing::info!(keys = ?keys, "this server's own values are now cluster-wide");
         Ok(keys)
     }
 

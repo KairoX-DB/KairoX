@@ -24,6 +24,7 @@ level), 🚧 in progress, ⏳ planned.
 | Metadata and features APIs | 2 | ✅ |
 | Metadata API: golden tests against KairosDB ([#56](https://github.com/KairoX-DB/KairoX/issues/56)) | V2 | ⏳ |
 | Extension SDK: aggregators, data types, storage backends, HTTP services ([#55](https://github.com/KairoX-DB/KairoX/issues/55)) | V2 | ⏳ |
+| Beast mode: long queries on every core, one after the other | 1.x | ✅ |
 | Query cache (`cache_time`), kill query | 2 | ✅ |
 | Golden tests against a real KairosDB 1.3 (192 cases, also on Cassandra with split reads on and off) | 0 | ✅ |
 | Import from an existing KairosDB keyspace (job `import_kairosdb`, Jobs page) | 2 | ✅ |

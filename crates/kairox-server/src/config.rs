@@ -39,6 +39,7 @@ pub const DEFAULT_UI_DIR: &str = "/usr/share/kairox/ui";
 pub struct Config {
     pub node: NodeConfig,
     pub http: HttpConfig,
+    pub performance: PerformanceConfig,
     pub storage: StorageConfig,
     pub wal: WalSettings,
     pub security: SecurityConfig,
@@ -49,6 +50,26 @@ pub struct Config {
     pub compression: CompressionSettings,
     /// Optional Kafka / Redpanda tier (ADR 0015).
     pub kafka: kairox_kafka::KafkaConfig,
+}
+
+/// How long queries use this server.
+#[derive(Debug, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct PerformanceConfig {
+    /// Long queries use every core, one after the other. Default false.
+    pub beast_mode: bool,
+    /// Seconds a long query waits for its turn in beast mode before it
+    /// gets 503. Default 60.
+    pub long_query_wait_secs: u64,
+}
+
+impl Default for PerformanceConfig {
+    fn default() -> Self {
+        PerformanceConfig {
+            beast_mode: false,
+            long_query_wait_secs: kairox_api::admission::DEFAULT_LONG_QUERY_WAIT.as_secs(),
+        }
+    }
 }
 
 /// Deadband and swinging-door compression at ingest. The rules themselves
@@ -595,11 +616,10 @@ pub fn check(tree: &Value, changed: &BTreeSet<String>) -> Vec<Problem> {
     p
 }
 
-/// Every setting of `kairox.toml`, described for the Settings page.
-/// Other crates add their own sections here (see [`kairox_core::settings`]).
-/// Security policy settings kept cluster-wide in the shared security store
-/// (with users, rules and limits), so every server applies the same policy
-/// (21 CFR Part 11, IEC 62443). The rest of the settings are per server.
+/// Settings kept cluster-wide in the shared security store (with users,
+/// rules and limits): the security policy, so every server applies the same
+/// one (21 CFR Part 11, IEC 62443), and beast mode, so a query gets the same
+/// treatment whichever server answers it. The rest are per server.
 pub const CLUSTER_WIDE_SETTINGS: &[&str] = &[
     "security.password_min_length",
     "security.session_max_hours",
@@ -616,8 +636,12 @@ pub const CLUSTER_WIDE_SETTINGS: &[&str] = &[
     "security.signatures.settings",
     "security.signatures.accounts",
     "security.signatures.restores",
+    "performance.beast_mode",
+    "performance.long_query_wait_secs",
 ];
 
+/// Every setting of `kairox.toml`, described for the Settings page.
+/// Other crates add their own sections here (see [`kairox_core::settings`]).
 pub fn registry() -> Registry {
     let mut r = Registry::new();
     r.section("node", "General", "What this server does and where it keeps its files.")
@@ -701,6 +725,21 @@ pub fn registry() -> Registry {
                 .env("KAIROX_UI_DIR")
                 .default_text("/usr/share/kairox/ui when it exists")
                 .help("Folder with the built web UI. Only change it for a custom build."),
+        );
+
+    r.section("performance", "Performance", "How KairoX shares the CPU between queries. These settings apply to every server of the cluster.")
+        .add(
+            Setting::bool("performance.beast_mode", "Beast mode")
+                .default(false)
+                .live()
+                .help("Use every CPU core to aggregate long ranges, such as years of history. Long queries then run one after the other, and short ones do not wait for them. While a long query runs, the server that answers it is very busy."),
+        )
+        .add(
+            Setting::int("performance.long_query_wait_secs", "Long query wait limit", 1, 3600)
+                .default(kairox_api::admission::DEFAULT_LONG_QUERY_WAIT.as_secs() as i64)
+                .live()
+                .unit("seconds")
+                .help("In beast mode, how long a long query waits for its turn before it is refused with \"busy, retry\" (HTTP 503)."),
         );
 
     r.section(
@@ -1590,6 +1629,8 @@ mod tests {
         let d = Config::default();
         let num = |k: &str| reg.get(k).unwrap().default.as_u64().unwrap();
         assert_eq!(num("http.query_queue_timeout_secs"), d.http.query_queue_timeout_secs);
+        assert_eq!(num("performance.long_query_wait_secs"), d.performance.long_query_wait_secs);
+        assert_eq!(reg.get("performance.beast_mode").unwrap().default, json!(d.performance.beast_mode));
         assert_eq!(num("http.max_clock_drift_secs"), d.http.max_clock_drift_secs);
         assert_eq!(num("http.query_cache_points") as usize, d.http.query_cache_points);
         assert_eq!(num("wal.max_bytes"), d.wal.max_bytes);

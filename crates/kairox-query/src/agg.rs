@@ -586,7 +586,7 @@ fn range(
     out
 }
 
-fn reduce(bucket: &[(i64, Value)], kind: RangeKind, ts: i64, out: &mut Vec<(i64, Value)>) {
+pub(crate) fn reduce(bucket: &[(i64, Value)], kind: RangeKind, ts: i64, out: &mut Vec<(i64, Value)>) {
     let vals = || bucket.iter().map(|p| p.1.as_f64());
     let n = bucket.len() as f64;
     let v = match kind {

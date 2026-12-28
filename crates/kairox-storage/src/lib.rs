@@ -19,10 +19,12 @@ pub mod buffered;
 pub mod conformance;
 pub mod memory;
 pub mod scope;
+pub mod stream;
 
 use async_trait::async_trait;
 use kairox_core::{Point, Result, Tags, Timestamp, WriteBatch};
 use std::collections::BTreeMap;
+use stream::SeriesStream;
 
 /// Which series of a metric to read: for every tag key listed, the series
 /// must carry one of the listed values (AND across keys, OR within a key).
@@ -38,6 +40,31 @@ pub struct ScanOptions {
     /// Split reads: read each series as several time slices side by side.
     /// `None` uses the backend's setting.
     pub split_reads: Option<bool>,
+}
+
+/// How many cores a query may use to decode what it reads. A query runs
+/// inside [`cores::scope`]; stores take a [`cores::permit`] for each piece
+/// of work they hand to another thread.
+pub mod cores {
+    use std::sync::Arc;
+    use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+
+    tokio::task_local! {
+        static DECODERS: Option<Arc<Semaphore>>;
+    }
+
+    /// Run `f` decoding on every core (`all`), or on one at a time.
+    pub async fn scope<F: std::future::Future>(all: bool, f: F) -> F::Output {
+        let one = (!all).then(|| Arc::new(Semaphore::new(1)));
+        DECODERS.scope(one, f).await
+    }
+
+    /// Wait until the current query may start another decoder; hold the
+    /// result while decoding. `None`: no limit.
+    pub async fn permit() -> Option<OwnedSemaphorePermit> {
+        let slots = DECODERS.try_with(Clone::clone).ok().flatten()?;
+        slots.acquire_owned().await.ok()
+    }
 }
 
 /// Answers that are not complete because the storage backend could not be
@@ -133,6 +160,21 @@ pub trait PointStore: Send + Sync {
         _opts: ScanOptions,
     ) -> Result<Vec<SeriesData>> {
         self.scan(metric, start, end, filter).await
+    }
+
+    /// The points of `scan_with` as one stream per series, sorted by tags,
+    /// for reads that need not hold every point at once. A series without
+    /// points in the range may be listed. `None`: not supported, use
+    /// `scan_with`. Wrappers should delegate it.
+    async fn scan_stream<'a>(
+        &'a self,
+        _metric: &str,
+        _start: Timestamp,
+        _end: Timestamp,
+        _filter: &TagFilter,
+        _opts: ScanOptions,
+    ) -> Result<Option<Vec<SeriesStream<'a>>>> {
+        Ok(None)
     }
 
     /// Delete the points of matching series in `[start, end]`.

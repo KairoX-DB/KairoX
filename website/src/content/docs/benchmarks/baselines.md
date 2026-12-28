@@ -52,6 +52,27 @@ The range is two runs; fsync time on WSL 2 varies.
 Clients get their acknowledgement after the WAL, so a write burst is
 absorbed at WAL speed and drained into Cassandra in the background.
 
+## Long ranges from Cassandra
+
+Three meters, one reading about every 4.8 s from 2020 to 2024: 79,009,185
+readings. One query asks for the daily average of each (what a Grafana
+panel over four years needs) and gets 4,383 values back.
+
+| Stored as | Range | Readings | Before | Now |
+|---|---|---|---|---|
+| Compressed hours | 4 years | 79 M | 20.0 s | 1.6 s (2.5 s after a restart of Cassandra with cold caches) |
+| Compressed hours | 1 year | 19.8 M | 4.7 to 5.7 s | 0.43 to 0.49 s |
+| Rows, not compressed yet | 30 days | 1.62 M | not measured | 1.0 to 1.3 s |
+
+The times under Now are with [beast mode](../../guides/beast-mode/) on. With it
+off, its default, the four years take 2.1 to 2.4 s.
+
+Measured 2026-12-28 over HTTP on a 4-CPU cloud VM with 16 GB that also ran
+Cassandra 5.0.7 (3 GB heap). The timestamps jitter and the values are random
+walks, so a block holds 7.9 bytes a point; steadier signals are smaller. Peak
+memory of KairoX for the four years: 212 MB. The blocks were written straight
+to Cassandra in the format of the **Compress history** job.
+
 ## Queries (in memory, aggregation only)
 
 | Benchmark | Time | Points/s |
