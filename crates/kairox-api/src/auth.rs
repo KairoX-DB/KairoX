@@ -87,7 +87,7 @@ const CERT_LOGIN_EVERY: Duration = Duration::from_secs(3600);
 /// say what is missing).
 fn needs_no_certificate(path: &str) -> bool {
     match path.strip_prefix("/api/v1/") {
-        None => path != "/metrics",
+        None => path != "/metrics" && path != crate::mcp::PATH,
         Some(api) => {
             let api = api.trim_end_matches('/');
             api == "version" || api == "openapi.json" || api.starts_with("health/") || api == "auth/status"
@@ -106,7 +106,7 @@ fn is_loopback(src: &str) -> bool {
 
 /// What a request needs, from its method and path.
 pub fn need_for(method: &Method, path: &str) -> Need {
-    if path == "/metrics" {
+    if path == "/metrics" || path == crate::mcp::PATH {
         return Need::Read;
     }
     let Some(api) = path.strip_prefix("/api/v1/") else {

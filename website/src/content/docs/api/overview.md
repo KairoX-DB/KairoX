@@ -23,6 +23,7 @@ to 64 MiB.
 | `GET` | `/api/v1/version` | Server version | none |
 | `GET` | `/api/v1/health/check` | `204` when healthy, `503` when not | none |
 | `GET` | `/api/v1/health/status` | Health details | none |
+| `POST` | `/mcp` | [MCP server for AI assistants](../../connectors/ai-assistants/) | read |
 | | `/api/v1/auth/*`, `/api/v1/apikeys` | [Auth and API keys](../../api/auth/) | see page |
 
 "Needs" applies in `authenticated` mode. In `passwordless` mode (the default,

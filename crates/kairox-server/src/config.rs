@@ -193,6 +193,8 @@ pub struct HttpConfig {
     /// Give every written value without a server timestamp the time KairoX
     /// received it (8 more bytes per stored value). Default false.
     pub stamp_server_time: bool,
+    /// Serve `/mcp` (Model Context Protocol) for AI assistants. Default true.
+    pub mcp: bool,
 }
 
 /// PEM certificate chain and private key. Reloaded on SIGHUP.
@@ -345,6 +347,7 @@ impl Default for HttpConfig {
             max_clock_drift_secs: 300,
             query_cache_points: kairox_api::DEFAULT_QUERY_CACHE_POINTS,
             stamp_server_time: false,
+            mcp: true,
         }
     }
 }
@@ -693,6 +696,12 @@ pub fn registry() -> Registry {
             Setting::bool("http.stamp_server_time", "Stamp the receive time")
                 .default(false)
                 .help("Give every written value that has no server timestamp the time this server received it, next to the device's own time. Queries return it with include_server_time."),
+        )
+        .add(
+            Setting::bool("http.mcp", "AI assistants (MCP)")
+                .default(true)
+                .live()
+                .help("Let AI assistants such as Claude read data at /mcp on this server. They sign in with an API key, see only what that key may read and cannot change anything."),
         )
         .add(
             Setting::path("http.ui_dir", "Web UI files")
@@ -1590,6 +1599,7 @@ mod tests {
         let d = Config::default();
         let num = |k: &str| reg.get(k).unwrap().default.as_u64().unwrap();
         assert_eq!(num("http.query_queue_timeout_secs"), d.http.query_queue_timeout_secs);
+        assert_eq!(reg.get("http.mcp").unwrap().default, json!(d.http.mcp));
         assert_eq!(num("http.max_clock_drift_secs"), d.http.max_clock_drift_secs);
         assert_eq!(num("http.query_cache_points") as usize, d.http.query_cache_points);
         assert_eq!(num("wal.max_bytes"), d.wal.max_bytes);

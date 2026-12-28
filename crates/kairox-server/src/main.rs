@@ -461,6 +461,7 @@ async fn main() -> ExitCode {
     let access_mode = cfg.security.access_mode;
     let lease_store = store.clone();
     let api = kairox_api::Api::new(store, limits);
+    api.set_mcp_enabled(cfg.http.mcp);
 
     // In a cluster: join, serve the node-to-node API, and run roll-ups and
     // schedules only on the node holding the coordinator lease.
@@ -841,6 +842,11 @@ fn wire_live_settings(api: &Arc<kairox_api::Api>, settings: &kairox_api::setting
         let on = v.as_bool().ok_or_else(|| "not true or false".to_string())?;
         let a = a.clone();
         tokio::spawn(async move { a.set_compression_enabled(on).await });
+        Ok(())
+    });
+    let a = api.clone();
+    settings.on_change("http.mcp", move |v| {
+        a.set_mcp_enabled(v.as_bool().ok_or_else(|| "not true or false".to_string())?);
         Ok(())
     });
     let a = api.clone();

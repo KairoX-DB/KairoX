@@ -29,6 +29,7 @@ listen = "0.0.0.0:8080"
 # max_clock_drift_secs = 300
 # query_cache_points = 2000000        # cache_time cache size; 0 turns it off
 # stamp_server_time = false          # give values without a server timestamp the receive time
+# mcp = true                         # AI assistants may read data at /mcp, with an API key
 
 # HTTPS the easy way: KairoX makes and renews its own (self-signed)
 # certificate in <data_dir>/tls/. Browsers warn once; compare the
