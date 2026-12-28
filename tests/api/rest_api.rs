@@ -480,6 +480,22 @@ async fn storage_down_query_answers_from_the_wal_marked_partial() {
     assert!(h.get("x-kairox-partial").is_none());
 }
 
+/// The Query Explorer shows the query time apart from the time to send and draw the answer.
+#[tokio::test]
+async fn query_answers_with_its_time_on_the_server() {
+    let app = app_with_seed().await;
+    let q = json!({"start_absolute": 0, "metrics": [{"name": "cpu"}]});
+    let req = axum::http::Request::post("/api/v1/datapoints/query")
+        .header("content-type", "application/json")
+        .body(axum::body::Body::from(q.to_string()))
+        .unwrap();
+    let (s, h, _) = kairox_integration_tests::send_full(&app, req).await;
+    assert_eq!(s, 200);
+    let timing = h.get("server-timing").unwrap().to_str().unwrap();
+    let ms: f64 = timing.strip_prefix("query;dur=").unwrap().parse().unwrap();
+    assert!(ms >= 0.0, "{timing}");
+}
+
 /// Run-2 field report: a big query timing out on a reachable Cassandra came
 /// back 200 with only the log tail, marked partial. A timeout is not an
 /// outage: it stays an error (504), with no partial answer.

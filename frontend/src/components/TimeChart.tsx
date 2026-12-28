@@ -1,7 +1,8 @@
-import { useEffect, useRef } from 'react'
+import { useCallback, useEffect, useMemo, useRef } from 'react'
 import uPlot from 'uplot'
 import 'uplot/dist/uPlot.min.css'
-import { palette, useThemeName } from '../theme.ts'
+import { palette, seriesColor, useThemeName } from '../theme.ts'
+import ChartLegend, { type LegendHandle } from './ChartLegend.tsx'
 
 export interface SeriesStyle {
   label: string
@@ -22,11 +23,21 @@ export interface TimeChartProps {
   /** Format y-axis ticks (left, right). */
   format?: [(v: number) => string, ((v: number) => string)?]
   legend?: boolean
+  /**
+   * A list of the lines in place of the plain legend, for charts that can have
+   * many: beside the plot from 7 lines on, else below it. One name per series.
+   */
+  list?: { heading: string; names: string[] }
+  /** With `list`: labels of the lines that are hidden, kept by the page. */
+  hidden?: ReadonlySet<string>
+  onHidden?: (hidden: ReadonlySet<string>) => void
   /** Annotations: a line at `start` or a band to `end` (seconds), labelled. */
   marks?: Mark[]
   /** Fit the y axis to the data instead of starting at 0. */
   fitY?: boolean
 }
+
+const NONE: ReadonlySet<string> = new Set()
 
 export interface Mark {
   start: number
@@ -82,9 +93,14 @@ function fade(color: string, u: uPlot) {
 }
 
 /** Line chart that fills its container (width and height) and follows the theme. */
-export default function TimeChart({ data, series, format, legend = true, marks, fitY }: TimeChartProps) {
+export default function TimeChart(props: TimeChartProps) {
+  const { data, series, format, legend = true, list, hidden = NONE, onHidden, marks, fitY } = props
   const ref = useRef<HTMLDivElement>(null)
   const theme = useThemeName()
+  const plotRef = useRef<uPlot | null>(null)
+  const legendRef = useRef<LegendHandle>(null)
+  const listed = !!list
+  const colors = useMemo(() => series.map((s, i) => s.color ?? seriesColor(theme, i)), [series, theme])
 
   useEffect(() => {
     const el = ref.current
@@ -93,13 +109,14 @@ export default function TimeChart({ data, series, format, legend = true, marks, 
     const left = format?.[0] ?? short
     const right = format?.[1] ?? short
     const hasRight = series.some((s) => s.right)
+    // Whole pixels only: uPlot scales the font for sharp screens and misreads a fraction, making the text tiny.
     const axis = (side: 1 | 3, fmt: (v: number) => string, scale: string): uPlot.Axis => ({
       scale,
       side,
       stroke: p.axis,
       grid: { stroke: p.grid, width: 1, show: side === 3 },
       ticks: { show: false },
-      font: '11.5px Inter Variable, Inter, sans-serif',
+      font: '12px Inter Variable, Inter, sans-serif',
       size: 54,
       values: (_u, vals) => vals.map((v) => (v == null ? '' : fmt(v))),
     })
@@ -110,7 +127,7 @@ export default function TimeChart({ data, series, format, legend = true, marks, 
       series: [
         {},
         ...series.map((s, i) => {
-          const color = s.color ?? p.series[i % p.series.length]
+          const color = colors[i]
           return {
             label: s.label,
             stroke: color,
@@ -129,7 +146,7 @@ export default function TimeChart({ data, series, format, legend = true, marks, 
           stroke: p.axis,
           grid: { show: false },
           ticks: { show: false },
-          font: '11.5px Inter Variable, Inter, sans-serif',
+          font: '12px Inter Variable, Inter, sans-serif',
         },
         axis(3, left, 'y'),
         ...(hasRight ? [axis(1, right, 'y2')] : []),
@@ -146,14 +163,19 @@ export default function TimeChart({ data, series, format, legend = true, marks, 
         },
       },
       cursor: { drag: { x: true, y: false }, points: { size: 7 } },
-      legend: { show: legend, live: true },
-      hooks: marks?.length ? { draw: [(u: uPlot) => drawMarks(u, marks, p.axis)] } : undefined,
+      focus: { alpha: 0.15 },
+      legend: { show: legend && !listed, live: true },
+      hooks: {
+        ...(marks?.length ? { draw: [(u: uPlot) => drawMarks(u, marks, p.axis)] } : {}),
+        ...(listed ? { setLegend: [(u: uPlot) => legendRef.current?.at(u.cursor.idx ?? null)] } : {}),
+      },
     }
     const plot = new uPlot(opts, data, el)
+    plotRef.current = plot
     // The legend wraps to more rows with many series: the plot gets the height it leaves.
     const legendEl = el.querySelector<HTMLElement>('.u-legend')
     const fit = () => {
-      const legendH = legend && legendEl ? legendEl.offsetHeight + 4 : 0
+      const legendH = legendEl ? legendEl.offsetHeight + 4 : 0
       plot.setSize({ width: Math.max(100, el.clientWidth), height: Math.max(120, el.clientHeight - legendH) })
     }
     fit()
@@ -162,9 +184,45 @@ export default function TimeChart({ data, series, format, legend = true, marks, 
     if (legendEl) ro.observe(legendEl)
     return () => {
       ro.disconnect()
+      plotRef.current = null
       plot.destroy()
     }
-  }, [data, series, format, legend, theme, marks, fitY])
+  }, [data, series, colors, format, legend, listed, theme, marks, fitY])
 
-  return <div ref={ref} className="kx-chart" />
+  // Hide and show lines on the plot that is there, without building it again (and on a new plot, so the same
+  // dependencies as above). uPlot draws after both have run.
+  useEffect(() => {
+    const plot = plotRef.current
+    if (!plot) return
+    plot.batch(() => {
+      series.forEach((s, i) => {
+        const on = !hidden.has(s.label)
+        if (plot.series[i + 1].show !== on) plot.setSeries(i + 1, { show: on })
+      })
+    })
+  }, [hidden, data, series, colors, format, legend, listed, theme, marks, fitY])
+
+  const highlight = useCallback((i: number | null) => {
+    plotRef.current?.setSeries(i == null ? null : i + 1, { focus: true })
+  }, [])
+
+  if (!list) return <div ref={ref} className="kx-chart" />
+  return (
+    <div className="kx-chart-box">
+      <div className={`kx-chart-row${series.length > 6 ? ' side' : ''}`}>
+        <div ref={ref} className="kx-chart" />
+        <ChartLegend
+          ref={legendRef}
+          heading={list.heading}
+          names={list.names}
+          labels={series.map((s) => s.label)}
+          colors={colors}
+          data={data}
+          hidden={hidden}
+          onHidden={onHidden ?? (() => {})}
+          onHighlight={highlight}
+        />
+      </div>
+    </div>
+  )
 }

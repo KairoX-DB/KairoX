@@ -93,6 +93,10 @@ Raw queries return every value, good or not.
 - A metric with no matching data returns one result with empty `tags` and
   `values`.
 
+- The response header `Server-Timing: query;dur=412.7` gives the query time in
+  milliseconds: reading the points and running the aggregators, without
+  writing and sending the answer.
+
 ## Visibility of fresh writes
 
 A point is visible as soon as its write is acknowledged: queries merge the

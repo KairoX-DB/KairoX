@@ -16,6 +16,11 @@ All notable changes to KairoX are recorded here. The format follows
 - Memory backend: when several clients set the same metadata key at once, a
   restart could bring back a different value.
 - Query Explorer: a long chart legend no longer covers the numbers below it.
+- Query Explorer: with many lines, the legend is a list beside the chart with
+  short names (`Pune`, not `aqms.pm10 {city=Pune}`), a colour for each line, a
+  search, and buttons to hide lines or show only one.
+- Chart axes: the date no longer overlaps the time, and the text is no longer tiny
+  on high-resolution screens.
 - With swinging-door compression, the newest reading now shows at once on
   charts, live values and roll-ups, on every server of a cluster. While a value
   was steady or rising evenly it could be missing for up to "Store at least
@@ -23,6 +28,9 @@ All notable changes to KairoX are recorded here. The format follows
 
 ### Added
 
+- Query Explorer: **Query time** (the work on the server) and **Response time**
+  (until the chart is on the screen) in place of one number. Query answers
+  carry the query time in the `Server-Timing` header.
 - **Per-series and across-series aggregation.** With the new query field
   `across_series`, the aggregators run on each series on its own, then the
   series are combined per time slot by `avg`, `min`, `max`, `sum` or `count`,

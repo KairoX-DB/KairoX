@@ -238,6 +238,41 @@ export function seriesLabel(r: QueryResult): string {
   return parts.length ? `${name} {${parts.join(', ')}}` : name
 }
 
+/**
+ * Short names for a legend: only what tells the lines apart. Twenty lines
+ * `aqms.pm10 {city=Pune}` become a `city` heading and the names `Pune`...
+ * Falls back to the full labels when the short ones would not be unique.
+ */
+export function legendNames(results: QueryResult[]): { heading: string; names: string[] } {
+  const full = { heading: 'Series', names: results.map(seriesLabel) }
+  if (results.length < 2) return full
+  const grouped = results[0].group_by?.find((g) => g.name === 'tag')?.tags ?? []
+  const value = (r: QueryResult, k: string) => (r.tags[k] ?? []).join('|')
+  const keys = grouped.filter((k) => results.some((r) => value(r, k) !== value(results[0], k)))
+  const names = results.map((r) => {
+    const parts = keys.map((k) => value(r, k) || `no ${k}`)
+    for (const g of r.group_by ?? []) {
+      if ((g.name === 'time' || g.name === 'value') && g.group) parts.push(`${g.name} group ${g.group.group_number}`)
+    }
+    const across = ACROSS.find((a) => a.name === r.across_series?.aggregator)
+    if (across && results.some((o) => o.across_series?.aggregator !== r.across_series?.aggregator)) {
+      parts.push(across.title.toLowerCase())
+    }
+    return parts.join(' · ')
+  })
+  if (names.some((n) => !n) || new Set(names).size !== names.length) return full
+  return { heading: keys.join(' · ') || 'Series', names }
+}
+
+/** A duration for people: 420 ms, 7.19 s, 1 min 5 s. */
+export function duration(ms: number): string {
+  if (ms < 1) return 'under 1 ms'
+  if (ms < 999.5) return `${Math.round(ms)} ms`
+  if (ms < 59_950) return `${+(ms / 1000).toFixed(ms < 9_995 ? 2 : 1)} s`
+  const s = Math.round(ms / 1000)
+  return `${Math.floor(s / 60)} min ${s % 60} s`
+}
+
 /** A short label for a range, such as "Last 24 hours". */
 export function rangeLabel(r: Range): string {
   if (r.mode === 'relative') return `Last ${r.value} ${r.value === 1 ? r.unit.replace(/s$/, '') : r.unit}`

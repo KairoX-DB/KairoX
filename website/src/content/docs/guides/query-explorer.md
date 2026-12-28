@@ -110,6 +110,31 @@ A filter. Only series that match are read, which also makes the query faster.
 
 **Filter or group?** Filter to leave series out. Group to see them apart.
 
+## Reading the chart
+
+Each line has its name in the list next to the chart (below it when there are
+few lines). The list shows only what differs: grouped by `meter`, the names
+are `M1` and `M2`.
+
+- Move over the chart to see the time and the value of every line there.
+- Point at a name to bring out its line.
+- Click a name to hide its line, and again to show it. **only** shows that
+  line alone; **Show all** brings the others back.
+- With more than 12 lines, type in **Find a line** to shorten the list.
+
+## Query time and response time
+
+Above the chart are two times:
+
+| Time | What it covers |
+|---|---|
+| **Query time** | The work on the server: reading the points and running the aggregators |
+| **Response time** | What you wait, from pressing **Run query** until the result is on the screen: the query, sending the points, reading them in the browser and drawing the chart |
+
+Point at the response time to see its parts. A long response with a short
+query time means that many points travel to the browser: add an aggregator,
+such as *Average, every 1 hour*, to send fewer.
+
 ## Next
 
 - The same query as JSON, for your own programs: [Querying data](../../api/query/)
