@@ -118,7 +118,7 @@ Background jobs: [export, import and backup](../../api/jobs/).
 | `lockout_minutes` | `15` | How long a lock lasts (unlock sooner on Security > Users, or `kairox unlock <name>`). |
 | `api_key_max_days` | `0` | New [API keys](../../security/api-keys/) must expire within this many days; 0 no limit. |
 | `audit_required` | `false` | Refuse changes (503) while the [audit log](../../security/audit/) cannot record them (`KAIROX_AUDIT_REQUIRED`). Recommended for regulated sites. |
-| `trusted_origins` | `[]` | Extra web addresses (`https://name`) whose pages may send changes with the UI's session cookie, for a reverse proxy that does not pass the Host header. |
+| `trusted_origins` | `[]` | Extra web addresses (`https://name`) whose pages may send changes, for a reverse proxy that does not pass the Host header. |
 
 ### Cluster-wide settings
 

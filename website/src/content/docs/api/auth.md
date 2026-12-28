@@ -52,11 +52,12 @@ cookie (HttpOnly, SameSite=Strict, Secure over HTTPS) for 12 hours. The
   `policy.lockout_minutes`: login answers `401` with a message that says so,
   even for the right password. `GET /api/v1/lockouts` lists locked accounts;
   `DELETE /api/v1/lockouts/{name}` unlocks one (audited as `account.unlock`).
-- **Cross-site requests.** A change sent with the session cookie, and every
-  login, must come from the server's own pages: a request whose `Origin`
-  (or `Referer`) names another site gets `403` and is audited
-  (`access.cross_site`). Requests with an `Authorization` header are not
-  checked.
+- **Cross-site requests.** A change sent by a web page, and every login, must
+  come from the server's own pages, in every access mode: a request whose
+  `Origin` (or `Referer`) names another site gets `403` and is audited
+  (`access.cross_site`). Queries pass, except with `save_as`. Requests with
+  an `Authorization` header, and clients that send neither header, are not
+  affected.
 
 ## API keys
 

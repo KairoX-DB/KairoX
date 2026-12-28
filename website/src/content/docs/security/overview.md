@@ -90,8 +90,8 @@ Changes, sign-ins and refused requests go to the [audit log](../../security/audi
   only the server's own scripts (no inline scripts, no framing),
   Referrer-Policy `same-origin`, Permissions-Policy, X-Content-Type-Options,
   X-Frame-Options, Cross-Origin-Opener-Policy, and HSTS over HTTPS
-- Changes made with the UI's session cookie must come from the server's own
-  pages (`Origin` check besides the SameSite cookie). Behind a reverse proxy,
+- Changes sent by a web page must come from the server's own pages, signed in
+  or not (`Origin` check besides the SameSite cookie). Behind a reverse proxy,
   pass the original `Host` header or list the public address in
   Settings > Security > *Trusted web addresses*. API keys and Basic
   credentials are not affected

@@ -821,6 +821,13 @@ async fn delete_points(State(api): State<Ctx>, caller: Caller, access: AccessExt
 }
 
 async fn delete_metric(State(api): State<Ctx>, access: AccessExt, Path(name): Path<String>) -> Response {
+    // KairoX's own metrics (correction history): administrators only.
+    if name.starts_with(kairox_query::corrections::RESERVED)
+        && let Some(a) = &access
+        && let Err(r) = a.admin()
+    {
+        return r;
+    }
     if let Err(r) = auth::check_access(&access, [name.as_str()], Permission::Write) {
         return r;
     }
@@ -908,11 +915,25 @@ async fn meta_get(
     }
 }
 
+/// Services starting with `_` hold KairoX's own records (roll-ups, alert
+/// rules, assets): only an administrator changes them here. The middleware
+/// checks this too, from the path.
+fn meta_change_allowed(access: &AccessExt, service: &str) -> Result<(), Response> {
+    match access {
+        Some(a) if service.starts_with('_') => a.admin(),
+        _ => Ok(()),
+    }
+}
+
 async fn meta_put(
     State(api): State<Ctx>,
+    access: AccessExt,
     Path((service, key, name)): Path<(String, String, String)>,
     body: Bytes,
 ) -> Response {
+    if let Err(r) = meta_change_allowed(&access, &service) {
+        return r;
+    }
     if body.len() > META_VALUE_LIMIT {
         return errors(StatusCode::PAYLOAD_TOO_LARGE, vec![format!("a value may be at most {META_VALUE_LIMIT} bytes")]);
     }
@@ -925,7 +946,14 @@ async fn meta_put(
     }
 }
 
-async fn meta_delete(State(api): State<Ctx>, Path((service, key, name)): Path<(String, String, String)>) -> Response {
+async fn meta_delete(
+    State(api): State<Ctx>,
+    access: AccessExt,
+    Path((service, key, name)): Path<(String, String, String)>,
+) -> Response {
+    if let Err(r) = meta_change_allowed(&access, &service) {
+        return r;
+    }
     match api.store.meta_delete(&service, &key, &name).await {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(e) => storage_error(e),

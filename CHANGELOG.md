@@ -6,6 +6,17 @@ All notable changes to KairoX are recorded here. The format follows
 
 ## [Unreleased]
 
+### Security
+
+- Access checks look at names in a request's path the way the server reads them.
+- Importing a file from job storage needs the same rights as uploading one: an
+  administrator, or a user or key allowed to write every metric. A dry run
+  still needs only write access.
+- Changes sent by a web page at another address are refused in every access
+  mode, also without a sign-in. Clients that are not web pages, and requests
+  with an API key or Basic credentials, are not affected. Behind a reverse
+  proxy that does not pass the `Host` header, set `security.trusted_origins`.
+
 ### Fixed
 
 - **New roll-up** with the aggregator `percentile` was refused by the server; it

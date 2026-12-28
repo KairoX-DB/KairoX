@@ -192,6 +192,70 @@ async fn mixed_mode_protects_named_metrics_only() {
     assert_eq!(t.call("POST", "/api/v1/datapoints", Some(&eve), Some(points("cpu.load"))).await.0, 204);
 }
 
+/// Names in a path are checked as the router decodes them.
+#[tokio::test]
+async fn encoded_names_do_not_open_kairox_records() {
+    for mode in [AccessMode::Authenticated, AccessMode::Passwordless] {
+        let t = T::new(mode).await;
+        t.admin("POST", "/api/v1/users", Some(json!({"name": "ann", "password": USER_PW}))).await;
+        let rule = json!({"subject": {"kind": "user", "name": "ann"}, "pattern": "pub.*", "permission": "read"});
+        assert_eq!(t.admin("POST", "/api/v1/acl", Some(rule)).await.0, 201);
+        let ann = basic("ann", USER_PW);
+        for (who, refused) in [(Some(ann.as_str()), 403), (None, 401)] {
+            for service in ["_rollups", "%5Frollups", "%5falerts", "_%72ollups"] {
+                let path = format!("/api/v1/metadata/{service}/k/n");
+                for method in ["POST", "DELETE"] {
+                    let (s, v) = t.call(method, &path, who, Some(json!({}))).await;
+                    assert_eq!(s, refused, "{mode:?} {method} {path}: {v}");
+                }
+            }
+            for metric in ["_kairox.corrections", "%5Fkairox.corrections", "_kairox%2Ecorrections"] {
+                let (s, v) = t.call("DELETE", &format!("/api/v1/metric/{metric}"), who, None).await;
+                assert_eq!(s, refused, "{mode:?} {metric}: {v}");
+            }
+        }
+        // Administrators still can, and other services stay open to users.
+        assert_eq!(t.admin("POST", "/api/v1/metadata/%5Frollups/k/n", Some(json!({}))).await.0, 204);
+        assert_eq!(t.admin("DELETE", "/api/v1/metadata/_rollups/k/n", None).await.0, 204);
+        assert_eq!(t.call("POST", "/api/v1/metadata/my%5Fapp/k/n", Some(&ann), Some(json!({}))).await.0, 204);
+    }
+}
+
+/// Without a sign-in there is no cookie to steal, but a web page could still
+/// use the browser of someone who can reach the server.
+#[tokio::test]
+async fn open_data_is_not_changed_by_other_web_sites() {
+    let t = T::new(AccessMode::Passwordless).await;
+    let send = async |method: &str, path: &str, headers: &[(&str, &str)], body: Value| {
+        let mut b = Request::builder().method(method).uri(path).header("host", "historian.example:8080");
+        for (k, v) in headers {
+            b = b.header(*k, *v);
+        }
+        // What a page can send to another site without asking first.
+        let r = b.header("content-type", "text/plain").body(Body::from(body.to_string())).unwrap();
+        let (s, _, v) = send_full(&t.app, r).await;
+        (s, v)
+    };
+    let save = json!({"start_absolute": 0, "metrics": [{"name": "m", "aggregators": [{"name": "save_as", "metric_name": "copy"}]}]});
+    // Clients that are not web pages, and this server's own pages.
+    assert_eq!(send("POST", "/api/v1/datapoints", &[], points("m")).await.0, 204);
+    let own = [("origin", "http://historian.example:8080")];
+    assert_eq!(send("POST", "/api/v1/datapoints", &own, points("m")).await.0, 204);
+    for from in [("origin", "https://evil.example"), ("origin", "null"), ("referer", "https://evil.example/x")] {
+        let (s, v) = send("POST", "/api/v1/datapoints", &[from], points("planted")).await;
+        assert_eq!(s, 403, "{from:?}: {v}");
+        assert_eq!(send("DELETE", "/api/v1/metric/m", &[from], json!({})).await.0, 403);
+        assert_eq!(send("POST", "/api/v1/datapoints/delete", &[from], query("m")).await.0, 403);
+        assert_eq!(send("POST", "/api/v1/metadata/app/k/n", &[from], json!({})).await.0, 403);
+        // Queries are reads, unless they save their result.
+        assert_eq!(send("POST", "/api/v1/datapoints/query", &[from], query("m")).await.0, 200);
+        assert_eq!(send("POST", "/api/v1/datapoints/query", &[from], save.clone()).await.0, 403);
+    }
+    let (_, names) = t.call("GET", "/api/v1/metricnames", None, None).await;
+    assert_eq!(names["results"], json!(["m"]), "nothing planted, saved or deleted");
+    assert_eq!(send("POST", "/api/v1/datapoints/query", &own, save).await.0, 200);
+}
+
 #[tokio::test]
 async fn api_key_limited_to_metric_patterns() {
     let t = T::new(AccessMode::Authenticated).await;

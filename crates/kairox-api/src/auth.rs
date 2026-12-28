@@ -104,6 +104,13 @@ fn is_loopback(src: &str) -> bool {
     src.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback())
 }
 
+/// A path parameter as handlers see it. The router decodes `%5Falerts` to
+/// `_alerts` after the middleware ran, so rules about names must look at the
+/// decoded text.
+fn decoded(s: &str) -> std::borrow::Cow<'_, str> {
+    percent_encoding::percent_decode_str(s).decode_utf8_lossy()
+}
+
 /// What a request needs, from its method and path.
 pub fn need_for(method: &Method, path: &str) -> Need {
     if path == "/metrics" {
@@ -169,13 +176,18 @@ pub fn need_for(method: &Method, path: &str) -> Need {
         && (method == Method::POST || method == Method::DELETE)
     {
         // Services starting with `_` hold KairoX's own records (rollups).
-        return if m.starts_with('_') { Need::Admin } else { Need::Write };
+        return if decoded(m).starts_with('_') { Need::Admin } else { Need::Write };
     }
     match (method, api) {
         (&Method::POST, "annotations") => Need::Write,
         (&Method::DELETE, a) if a.starts_with("annotations/") => Need::Write,
         // KairoX's own metrics (correction history) are kept from writers.
-        (&Method::DELETE, a) if a.starts_with("metric/_kairox.") => Need::Admin,
+        (&Method::DELETE, a)
+            if a.strip_prefix("metric/")
+                .is_some_and(|m| decoded(m).starts_with(kairox_query::corrections::RESERVED)) =>
+        {
+            Need::Admin
+        }
         (&Method::POST, "datapoints")
         | (&Method::POST, "datapoints/delete")
         | (&Method::POST, "datapoints/corrections") => Need::Write,
@@ -296,6 +308,11 @@ impl Access {
     /// 401 or 403 naming the first metric `perm` is refused on.
     pub fn check<'a>(&self, metrics: impl IntoIterator<Item = &'a str>, perm: Permission) -> Result<(), Response> {
         self.security.check_metrics(&self.principal, metrics, perm).map_err(auth_error)
+    }
+
+    /// 401 or 403 unless the caller is an administrator.
+    pub fn admin(&self) -> Result<(), Response> {
+        self.security.authorize(&self.principal, Need::Admin).map_err(auth_error)
     }
 
     pub fn readable(&self, names: Vec<String>) -> Vec<String> {
@@ -519,11 +536,17 @@ async fn authenticated(st: AuthState, mut req: Request, next: Next) -> Response 
             "this server requires a client certificate: install yours in the browser or client".into(),
         ));
     }
-    // A change made with the session cookie must come from this server's pages.
-    if is_change(&method)
-        && authz.is_none()
-        && (session.is_some() || path.starts_with("/api/v1/auth/"))
-        && let Err(why) = same_origin(req.headers(), &st.security.trusted_origins())
+    // A change sent by a web page must come from this server's pages: another
+    // site could use the session cookie, the client certificate, or (open
+    // access) just the browser's network position. Queries are reads sent
+    // with POST; they pass, but may not save their result.
+    let cross_site = if is_change(&method) && authz.is_none() {
+        same_origin(req.headers(), &st.security.trusted_origins()).err()
+    } else {
+        None
+    };
+    if let Some(why) = &cross_site
+        && (session.is_some() || path.starts_with("/api/v1/auth/") || need != Need::Read)
     {
         st.audit_denied("anonymous".into(), "access.cross_site", &path, src, why.clone()).await;
         return (StatusCode::FORBIDDEN, Json(json!({ "errors": [why] }))).into_response();
@@ -590,7 +613,7 @@ async fn authenticated(st: AuthState, mut req: Request, next: Next) -> Response 
             }
         }
     }
-    let may_write = st.security.authorize(&principal, Need::Write).is_ok();
+    let may_write = cross_site.is_none() && st.security.authorize(&principal, Need::Write).is_ok();
     req.extensions_mut().insert(MayWrite(may_write));
     req.extensions_mut().insert(Access { security: st.security.clone(), principal: principal.clone() });
     req.extensions_mut().insert(principal.clone());
@@ -1122,6 +1145,16 @@ mod tests {
         assert_eq!(need_for(&Method::GET, "/api/v1/metadata/s/k/n"), Need::Read);
         assert_eq!(need_for(&Method::POST, "/api/v1/metadata/s/k/n"), Need::Write);
         assert_eq!(need_for(&Method::DELETE, "/api/v1/metadata/_rollups/k/n"), Need::Admin);
+        // The router decodes names after this check, so encoding changes nothing.
+        for service in ["%5Frollups", "%5frollups", "_%72ollups", "%5Falerts", "%5F%61ssets"] {
+            let path = format!("/api/v1/metadata/{service}/k/n");
+            assert_eq!(need_for(&Method::POST, &path), Need::Admin, "{path}");
+            assert_eq!(need_for(&Method::DELETE, &path), Need::Admin, "{path}");
+        }
+        for metric in ["_kairox.corrections", "%5Fkairox.corrections", "_kairox%2Ecorrections", "%5f%6bairox.x"] {
+            assert_eq!(need_for(&Method::DELETE, &format!("/api/v1/metric/{metric}")), Need::Admin, "{metric}");
+        }
+        assert_eq!(need_for(&Method::DELETE, "/api/v1/metric/plant%2Ftemp"), Need::Write);
         assert_eq!(need_for(&Method::GET, "/api/v1/features/aggregators"), Need::Read);
         assert_eq!(need_for(&Method::GET, "/api/v1/rollups"), Need::Read);
         assert_eq!(need_for(&Method::POST, "/api/v1/rollups"), Need::Admin);
