@@ -35,6 +35,9 @@ All notable changes to KairoX are recorded here. The format follows
 
 ### Fixed
 
+- Clusters: a schedule made or deleted on one server now counts on the others
+  within 30 seconds. Before, the server that runs schedules noticed only after
+  a restart.
 - **New roll-up** with the aggregator `percentile` was refused by the server; it
   now uses the 95th percentile, which the task's JSON can change.
 - The web UI's browser tab shows the KairoX logo.
@@ -60,6 +63,11 @@ All notable changes to KairoX are recorded here. The format follows
 
 ### Changed
 
+- **New installations compress stored history once a day** (Cassandra backend).
+  Values stay the same; the data takes less disk and charts over long ranges
+  load faster. The Overview shows whether it is on, and a switch under Jobs >
+  Compress history turns it on and off. Upgraded servers keep their schedules
+  as they are.
 - Aggregates over long ranges of compressed history are about 10 times faster and
   need far less memory: points are averaged (or summed, counted, ...) while they
   are read instead of being collected first. The daily average of 79 million
@@ -72,6 +80,10 @@ All notable changes to KairoX are recorded here. The format follows
   sign in with an API key, see only what it may read and cannot change
   anything. On by default; Settings > Web and API > AI assistants (MCP) turns
   it off. Docs: **Connect an AI assistant**, with a skill to download.
+- The Linux installer asks whether to turn on Beast mode (default no;
+  `--beast-mode` for scripts).
+- Schedules can be paused and resumed (Jobs > Schedules, or
+  `PATCH /api/v1/schedules/{id}`).
 - **Beast mode** (Settings → Performance, off by default): long queries use every
   CPU core and run one after the other, so they no longer block short ones. In
   a cluster one switch turns it on for every server. The Overview shows a label

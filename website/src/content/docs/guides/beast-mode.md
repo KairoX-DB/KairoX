@@ -8,7 +8,7 @@ lets such a long query use every CPU core of the server. When several long
 queries arrive together, they wait in line and run one at a time, so they do
 not slow each other down or block short queries.
 
-It is **off** by default. The answers are the same either way.
+It is **off** by default; the [installer](../../install/one-step/) asks. The answers are the same either way.
 
 ## Turn it on
 
@@ -94,7 +94,8 @@ own; raise that too if you raise this one.
   compete for the same cores while a long query runs.
 
 It helps most with history packed by the
-[Compress history job](../../architecture/storage/#compressed-point-blocks).
+[Compress history job](../../architecture/storage/#compressed-point-blocks),
+which new installations run [once a day](../../api/jobs/#compress-new-history-every-day).
 Readings that are not packed yet are limited by how fast Cassandra hands them
 out, not by the CPU.
 

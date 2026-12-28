@@ -1500,7 +1500,8 @@ export interface paths {
         delete: operations["delete_schedule"];
         options?: never;
         head?: never;
-        patch?: never;
+        /** Pause or resume a schedule (admin). */
+        patch: operations["update_schedule"];
         trace?: never;
     };
     "/api/v1/schedules/{id}/run": {
@@ -3496,6 +3497,8 @@ export interface components {
             every_hours: number;
             /** Format: int64 */
             next_run: number;
+            /** @description False while paused: it stays in the list but does not run. */
+            enabled: boolean;
             job: components["schemas"]["ScheduledJob"];
             owner: string;
             /** Format: int64 */
@@ -3508,6 +3511,10 @@ export interface components {
         };
         ScheduleList: {
             schedules: components["schemas"]["Schedule"][];
+        };
+        ScheduleUpdate: {
+            /** @description False pauses the schedule, true resumes it. Runs missed while paused are skipped. */
+            enabled: boolean;
         };
         /** @description What a schedule starts each time. */
         ScheduledJob: {
@@ -7246,6 +7253,47 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Errors"];
+                };
+            };
+        };
+    };
+    update_schedule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ScheduleUpdate"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Schedule"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Errors"];
+                };
             };
             404: {
                 headers: {

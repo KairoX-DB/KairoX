@@ -8,20 +8,31 @@
 //! with the security records (`schedule-secret/<id>`), next to the
 //! password hashes, never in the job table and never returned by the API.
 //! The scheduler checks every 30 seconds; runs missed while the node was
-//! down are skipped, not caught up.
+//! down are skipped, not caught up. In a cluster the records are shared, and
+//! every node reads them again before it looks for due runs, so a schedule
+//! made, paused or deleted on one node counts on all of them.
+//!
+//! A new installation gets one schedule by itself: packing finished hours into
+//! compressed blocks every day ([`Jobs::compress_by_default`]).
 
 use crate::backup::{BackupSpec, check_passphrase};
 use crate::export::{Compression, ExportSpec, Format};
 use crate::pack::PackSpec;
 use crate::snapshot::SnapshotSpec;
-use crate::{JobSpec, Jobs, SubmitError, hex, now_ms, random_bytes};
+use crate::{JobSpec, Jobs, Status, SubmitError, hex, now_ms, random_bytes};
 use kairox_core::Result;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use std::sync::atomic::Ordering;
 
 pub(crate) const PREFIX: &str = "schedule/";
 pub(crate) const SECRET_PREFIX: &str = "schedule-secret/";
 const HOUR: i64 = 3_600_000;
+/// Set once it was decided whether this installation gets the daily
+/// compression by itself, so deleting that schedule is final.
+const DEFAULTS_KEY: &str = "defaults/daily-compression";
+/// The same on every node, so nodes that start together make one schedule.
+const DAILY_COMPRESSION_ID: &str = "daily-compression";
 
 /// What a schedule starts each time.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -84,6 +95,9 @@ pub struct Schedule {
     pub every_hours: u32,
     /// Next run, milliseconds since the epoch.
     pub next_run: i64,
+    /// False while paused: it stays in the list but does not run.
+    #[serde(default = "yes")]
+    pub enabled: bool,
     pub owner: String,
     pub created: i64,
     pub last_run: Option<i64>,
@@ -100,6 +114,15 @@ pub struct NewSchedule {
     pub every_hours: u32,
     /// First run; default one interval from now.
     pub first_run: Option<i64>,
+}
+
+/// The daily compression of stored history, as the Overview shows it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DailyCompression {
+    /// A schedule packs new history at least once a day.
+    pub on: bool,
+    /// It is on, but its last run failed.
+    pub failed: bool,
 }
 
 impl ScheduledJob {
@@ -220,6 +243,7 @@ impl Jobs {
             job: s.job,
             every_hours: s.every_hours,
             next_run: first.max(now),
+            enabled: true,
             owner: owner.to_string(),
             created: now,
             last_run: None,
@@ -229,12 +253,14 @@ impl Jobs {
         if let Some(p) = secret {
             self.inner.security_records.put(&format!("{SECRET_PREFIX}{}", sched.id), &p).await?;
         }
+        let _one = self.inner.schedule_lock.lock().await;
         self.save_schedule(&sched).await?;
         self.inner.schedules.lock().unwrap_or_else(|e| e.into_inner()).insert(sched.id.clone(), sched.clone());
         Ok(sched)
     }
 
     pub async fn delete_schedule(&self, id: &str) -> Result<bool> {
+        let _one = self.inner.schedule_lock.lock().await;
         let removed = self.inner.schedules.lock().unwrap_or_else(|e| e.into_inner()).remove(id);
         let Some(s) = removed else { return Ok(false) };
         self.inner.records.delete(&format!("{PREFIX}{id}")).await?;
@@ -242,6 +268,115 @@ impl Jobs {
             self.inner.security_records.delete(&format!("{SECRET_PREFIX}{id}")).await?;
         }
         Ok(true)
+    }
+
+    /// Pause or resume a schedule; `None` when there is no such schedule.
+    /// Runs missed while it was paused are skipped.
+    pub async fn set_schedule_enabled(&self, id: &str, enabled: bool) -> Result<Option<Schedule>> {
+        let _one = self.inner.schedule_lock.lock().await;
+        let Some(mut s) = self.stored_schedule(id).await? else { return Ok(None) };
+        if enabled && !s.enabled {
+            s.skip_missed(now_ms());
+        }
+        s.enabled = enabled;
+        self.save_schedule(&s).await?;
+        self.inner.schedules.lock().unwrap_or_else(|e| e.into_inner()).insert(s.id.clone(), s.clone());
+        Ok(Some(s))
+    }
+
+    /// The saved record of a schedule: another node may have changed it.
+    async fn stored_schedule(&self, id: &str) -> Result<Option<Schedule>> {
+        let key = format!("{PREFIX}{id}");
+        let found = self.inner.records.list().await?.into_iter().find(|(k, _)| *k == key);
+        Ok(found.and_then(|(_, v)| parse(&v)))
+    }
+
+    /// Take over what `records` say about schedules. Call with
+    /// `schedule_lock` held since before the records were read.
+    pub(crate) fn refresh_schedules(&self, records: &[(String, String)]) {
+        let mut all = self.inner.schedules.lock().unwrap_or_else(|e| e.into_inner());
+        let mut now = BTreeMap::new();
+        for mut s in records.iter().filter(|(k, _)| k.starts_with(PREFIX)).filter_map(|(_, v)| parse(v)) {
+            // A run that could not be saved must not start again.
+            if let Some(mine) = all.get(&s.id)
+                && mine.last_run > s.last_run
+            {
+                s.next_run = s.next_run.max(mine.next_run);
+                s.last_run = mine.last_run;
+                s.last_job = mine.last_job.clone();
+                s.last_error = mine.last_error.clone();
+            }
+            now.insert(s.id.clone(), s);
+        }
+        *all = now;
+    }
+
+    /// Give a new installation a daily run that packs finished hours into
+    /// compressed blocks. Decided once: an installation that already has
+    /// metrics or jobs keeps its schedules as they are, and a deleted
+    /// schedule does not come back. Tried again later when storage is down.
+    /// Call before the server takes writes.
+    pub async fn compress_by_default(&self) {
+        self.inner.defaults_pending.store(true, Ordering::Relaxed);
+        self.decide_defaults().await;
+    }
+
+    pub(crate) async fn decide_defaults(&self) {
+        if !self.inner.defaults_pending.load(Ordering::Relaxed) || self.inner.packer.get().is_none() {
+            return;
+        }
+        match self.try_defaults().await {
+            Ok(()) => self.inner.defaults_pending.store(false, Ordering::Relaxed),
+            Err(e) => tracing::debug!(error = %e, "daily compression not yet decided"),
+        }
+    }
+
+    async fn try_defaults(&self) -> Result<()> {
+        let _one = self.inner.schedule_lock.lock().await;
+        let records = self.inner.records.list().await?;
+        if records.iter().any(|(k, _)| k == DEFAULTS_KEY) {
+            return Ok(());
+        }
+        let new =
+            records.is_empty() && self.inner.store.metric_names().await?.iter().all(|m| m.starts_with("_kairox."));
+        if new {
+            let now = now_ms();
+            let s = Schedule {
+                id: DAILY_COMPRESSION_ID.into(),
+                name: "Daily history compression".into(),
+                job: ScheduledJob::PackBlocks { min_age_hours: day() },
+                every_hours: 24,
+                next_run: now + 24 * HOUR,
+                enabled: true,
+                owner: "system".into(),
+                created: now,
+                last_run: None,
+                last_job: None,
+                last_error: None,
+            };
+            self.save_schedule(&s).await?;
+            self.inner.schedules.lock().unwrap_or_else(|e| e.into_inner()).insert(s.id.clone(), s);
+            tracing::info!("new installation: stored history is compressed once a day (Jobs > Compress history)");
+        }
+        self.inner.records.put(DEFAULTS_KEY, if new { "on" } else { "unchanged" }).await
+    }
+
+    /// Whether stored history is compressed every day; `None` when the
+    /// storage backend has no compressed blocks.
+    pub fn daily_compression(&self) -> Option<DailyCompression> {
+        self.inner.packer.get()?;
+        // Alone, this node has to run schedules itself; in a cluster another one may.
+        let runs = self.inner.cfg.run_schedules || self.inner.node.get().is_some();
+        let daily: Vec<Schedule> = self
+            .schedules()
+            .into_iter()
+            .filter(|s| runs && s.enabled && s.every_hours <= 24 && matches!(s.job, ScheduledJob::PackBlocks { .. }))
+            .collect();
+        let failed = |s: &Schedule| {
+            s.last_error.is_some()
+                || s.last_job.as_ref().and_then(|j| self.get(j)).is_some_and(|j| j.status == Status::Failed)
+        };
+        Some(DailyCompression { on: !daily.is_empty(), failed: !daily.is_empty() && daily.iter().all(failed) })
     }
 
     async fn save_schedule(&self, s: &Schedule) -> Result<()> {
@@ -275,13 +410,19 @@ impl Jobs {
             }
             Err(e) => s.last_error = Some(e.to_string()),
         }
+        let _one = self.inner.schedule_lock.lock().await;
         if let Some(cur) = self.inner.schedules.lock().unwrap_or_else(|e| e.into_inner()).get_mut(id) {
             cur.last_run = s.last_run;
             cur.last_job = s.last_job.clone();
             cur.last_error = s.last_error.clone();
             s.next_run = cur.next_run;
         }
-        let _ = self.save_schedule(&s).await;
+        // Another node may have paused or deleted it meanwhile.
+        if let Ok(Some(stored)) = self.stored_schedule(id).await {
+            s.enabled = stored.enabled;
+            s.next_run = s.next_run.max(stored.next_run);
+            let _ = self.save_schedule(&s).await;
+        }
         result
     }
 
@@ -291,11 +432,8 @@ impl Jobs {
             let mut all = self.inner.schedules.lock().unwrap_or_else(|e| e.into_inner());
             let mut due = Vec::new();
             for s in all.values_mut() {
-                if s.next_run <= now {
-                    let step = s.every_hours as i64 * HOUR;
-                    // Skip runs missed while the node was down.
-                    let missed = (now - s.next_run) / step + 1;
-                    s.next_run += missed * step;
+                if s.enabled && s.next_run <= now {
+                    s.skip_missed(now);
                     due.push(s.id.clone());
                 }
             }
@@ -310,11 +448,23 @@ impl Jobs {
     }
 
     pub(crate) fn load_schedule(&self, json: &str) {
-        match serde_json::from_str::<Schedule>(json) {
-            Ok(s) => {
-                self.inner.schedules.lock().unwrap_or_else(|e| e.into_inner()).insert(s.id.clone(), s);
-            }
-            Err(e) => tracing::warn!(error = %e, "skipping unreadable schedule record"),
+        if let Some(s) = parse(json) {
+            self.inner.schedules.lock().unwrap_or_else(|e| e.into_inner()).insert(s.id.clone(), s);
         }
     }
+}
+
+impl Schedule {
+    /// Move the next run past `now`, skipping runs missed while the node
+    /// was down or the schedule paused.
+    fn skip_missed(&mut self, now: i64) {
+        if self.next_run <= now {
+            let step = self.every_hours as i64 * HOUR;
+            self.next_run += ((now - self.next_run) / step + 1) * step;
+        }
+    }
+}
+
+fn parse(json: &str) -> Option<Schedule> {
+    serde_json::from_str(json).inspect_err(|e| tracing::warn!(error = %e, "skipping unreadable schedule record")).ok()
 }

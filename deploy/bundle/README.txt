@@ -8,8 +8,9 @@ Install (Ubuntu, Debian, RHEL, Rocky, Fedora and other Docker-capable Linux):
     sudo ./install.sh
 
 On a first install it asks for the data folder (put it on your largest
-disk), the port and whether every data request needs a login. Press Enter
-to keep a default. To install without questions, pass the settings as
+disk), the port, whether every data request needs a login and whether to
+turn on Beast mode (long queries use every CPU core; default no). Press
+Enter to keep a default. To install without questions, pass the settings as
 options and add --yes, for example:
 
     sudo ./install.sh --data /data/kairox --port 8080 --yes
@@ -30,6 +31,8 @@ Options:
   sudo ./install.sh --port 8081    use another port (default 8080)
   sudo ./install.sh --secure       every data request needs a login or API key
                                    (default: open, like KairosDB)
+  sudo ./install.sh --beast-mode   turn on Beast mode (default off; change it later
+                                   in the web UI, Settings > Performance)
   sudo ./install.sh --data PATH    data folder (default /var/lib/kairox)
   sudo ./install.sh --yes          do not ask; use the options and defaults
 

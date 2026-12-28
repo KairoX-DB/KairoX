@@ -4,6 +4,7 @@
 #   sudo ./install.sh                 install, or upgrade an existing install
 #   sudo ./install.sh --port 8081     serve the web UI and API on another port
 #   sudo ./install.sh --secure        every data request needs a login or API key
+#   sudo ./install.sh --beast-mode    long queries may use every CPU core
 #   sudo ./install.sh --yes           take the defaults without asking
 #   sudo ./install.sh --help
 #
@@ -22,6 +23,7 @@ DATA_DIR=""
 DATA_DIR_DEFAULT=/var/lib/kairox
 PORT=""
 ACCESS_MODE=""
+BEAST_MODE=""
 CASSANDRA_IMAGE_OPT=""
 CASSANDRA_IMAGE_DEFAULT="cassandra:5.0"
 MIN_CASSANDRA="5.0.7"
@@ -39,13 +41,15 @@ die()  { printf '\n%sError:%s %s\n' "$R" "$N" "$*" >&2; exit 1; }
 trap 'die "the installer stopped at line $LINENO. Nothing was removed; fix the problem and run it again."' ERR
 
 usage() {
-  sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'
   cat <<EOF
 
 Options:
   --port N        port for the web UI and API (default 8080, or the one already installed)
   --secure        require a login or API key for every data request
   --open          anyone who can reach the port can read and write (KairosDB behaviour; default)
+  --beast-mode    turn on Beast mode: long queries use every CPU core, one after the
+                  other (default off; change it later in Settings > Performance)
   --cassandra-image IMAGE   Cassandra image to use (default $CASSANDRA_IMAGE_DEFAULT, 5.0.7 or newer)
   --data PATH     data folder (default $DATA_DIR_DEFAULT, or the one already installed)
   -y, --yes       do not ask; use the options given and the defaults
@@ -64,6 +68,7 @@ while [ $# -gt 0 ]; do
     --port=*) PORT="${1#*=}"; shift ;;
     --secure) ACCESS_MODE=authenticated; shift ;;
     --open) ACCESS_MODE=passwordless; shift ;;
+    --beast-mode) BEAST_MODE=yes; shift ;;
     --cassandra-image) CASSANDRA_IMAGE_OPT="${2:?}"; shift 2 ;;
     --data) DATA_DIR="${2:?}"; shift 2 ;;
     -y|--yes) ASSUME_YES=yes; shift ;;
@@ -117,8 +122,14 @@ if [ "$UPGRADE" = no ] && [ "$ASSUME_YES" = no ] && [ -t 0 ] && [ -r /dev/tty ];
     ask answer "Require a login or API key for every data request? (y/N)" n
     case "$answer" in [yY]*) ACCESS_MODE=authenticated ;; *) ACCESS_MODE=passwordless ;; esac
   fi
-  printf '\n    Data folder: %s\n    Port:        %s\n    Access:      %s\n' "$DATA_DIR" "$PORT" \
-    "$([ "$ACCESS_MODE" = authenticated ] && echo 'login or API key required' || echo 'open (like KairosDB)')"
+  if [ -z "$BEAST_MODE" ]; then
+    echo "    Beast mode lets charts over years of history use every CPU core of this server."
+    ask answer "Turn on Beast mode? You can change it later in Settings > Performance (y/N)" n
+    case "$answer" in [yY]*) BEAST_MODE=yes ;; *) BEAST_MODE=no ;; esac
+  fi
+  printf '\n    Data folder: %s\n    Port:        %s\n    Access:      %s\n    Beast mode:  %s\n' "$DATA_DIR" "$PORT" \
+    "$([ "$ACCESS_MODE" = authenticated ] && echo 'login or API key required' || echo 'open (like KairosDB)')" \
+    "$([ "$BEAST_MODE" = yes ] && echo on || echo off)"
   ask answer "Install with these settings? (Y/n)" y
   case "$answer" in [nN]*) die "nothing was installed. Run it again, or pass the settings as options (see --help)." ;; esac
 fi
@@ -353,6 +364,17 @@ if [ -z "$API_KEY" ] && [ -n "$ADMIN_PASSWORD" ]; then
   API_KEY=$(echo "$resp" | grep -o '"secret":"[^"]*"' | cut -d'"' -f4)
   if [ -n "$API_KEY" ]; then ok "API key 'installer' created (read and write, every metric)";
   else warn "could not create an API key ($resp); make one on the Security page"; fi
+fi
+
+# Through the API, not the config file: the switch in the web UI stays in charge.
+if [ "$BEAST_MODE" = yes ]; then
+  code=000
+  if [ -n "$ADMIN_PASSWORD" ]; then
+    code=$(curl -sS -o /dev/null -w '%{http_code}' -X PATCH -u "admin:$ADMIN_PASSWORD" -H 'Content-Type: application/json' \
+      -d '{"values":{"performance.beast_mode":true}}' "$API/api/v1/settings" || true)
+  fi
+  if [ "$code" = 200 ]; then ok "Beast mode is on (change it in Settings > Performance)";
+  else warn "could not turn on Beast mode (HTTP $code); turn it on in Settings > Performance"; fi
 fi
 
 umask 077

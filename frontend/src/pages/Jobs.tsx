@@ -639,6 +639,70 @@ function Backup() {
   )
 }
 
+const DAILY_COMPRESSION: NewSchedule = {
+  name: 'Daily history compression',
+  every_hours: 24,
+  job: { type: 'pack_blocks', min_age_hours: 24 },
+}
+
+/** The switch for compressing new history every day: pauses, resumes or makes the schedule. */
+function DailyCompression() {
+  const client = useQueryClient()
+  const list = useQuery({ queryKey: ['schedules'], queryFn: api.schedules, refetchInterval: 30_000 })
+  const daily = (list.data ?? []).filter((s) => s.job.type === 'pack_blocks' && s.every_hours <= 24)
+  const active = daily.find((s) => s.enabled)
+  const flip = useMutation({
+    mutationFn: async (on: boolean) => {
+      if (!on) await Promise.all(daily.filter((s) => s.enabled).map((s) => api.setScheduleEnabled(s.id, false)))
+      else if (daily[0]) await api.setScheduleEnabled(daily[0].id, true)
+      else await api.createSchedule(DAILY_COMPRESSION)
+    },
+    onSettled: () =>
+      Promise.all([
+        client.invalidateQueries({ queryKey: ['schedules'] }),
+        // The Overview shows whether it is on.
+        client.invalidateQueries({ queryKey: ['server-metrics'] }),
+      ]),
+  })
+  const error = flip.error ?? list.error
+  return (
+    <Card className="mb-3">
+      <Card.Header>
+        <Card.Title>
+          <IconCalendarRepeat size={18} className="me-1" />
+          Compress new history every day
+        </Card.Title>
+      </Card.Header>
+      <Card.Body>
+        <p className="text-secondary small">
+          Once a day, hours that ended more than a day ago are packed for every metric. The disk use drops and charts
+          over months or years load much faster. In a cluster it runs on one server, for all of them.
+        </p>
+        <Form.Check
+          type="switch"
+          id="pack-daily"
+          label={active ? 'On' : 'Off'}
+          aria-label="Compress new history every day"
+          checked={!!active}
+          disabled={!list.data || flip.isPending}
+          onChange={(e) => flip.mutate(e.target.checked)}
+        />
+        {active && (
+          <div className="small text-secondary mt-1">
+            Next run {when(active.next_run)}. Last run: {when(active.last_run) || 'none yet'}.
+          </div>
+        )}
+        {active?.last_error && <div className="small text-danger mt-1">{active.last_error}</div>}
+        {error && (
+          <Alert variant="danger" className="mt-2 mb-0">
+            {error.message}
+          </Alert>
+        )}
+      </Card.Body>
+    </Card>
+  )
+}
+
 function PackBlocks() {
   const invalidate = useInvalidate()
   const navigate = useNavigate()
@@ -658,14 +722,14 @@ function PackBlocks() {
       <Card.Header>
         <Card.Title>
           <IconFileZip size={18} className="me-1" />
-          Compress stored history
+          Compress now
         </Card.Title>
       </Card.Header>
       <Card.Body>
         <p className="text-secondary small">
           Packs each finished hour of a series into one compressed block (Gorilla encoding), usually 5 to 15 times
           smaller on disk. Nothing is lost: queries return exactly the same values, quality codes included. New data
-          keeps arriving as before and is packed by the next run; add a daily schedule to keep up. Text and on/off
+          keeps arriving as before and is packed by the next run. Text and on/off
           values stay as they are. Run a dry run first to see the saving. Needs the Cassandra backend.
         </p>
         <Form
@@ -997,6 +1061,10 @@ function Schedules() {
     },
   })
   const remove = useMutation({ mutationFn: api.deleteSchedule, onSuccess: refresh })
+  const pause = useMutation({
+    mutationFn: (s: { id: string; enabled: boolean }) => api.setScheduleEnabled(s.id, s.enabled),
+    onSuccess: () => Promise.all([refresh(), client.invalidateQueries({ queryKey: ['server-metrics'] })]),
+  })
   const run = useMutation({
     mutationFn: api.runSchedule,
     onSuccess: () => Promise.all([refresh(), invalidate()]),
@@ -1020,6 +1088,7 @@ function Schedules() {
           <Table size="sm" responsive className="mb-3">
             <thead>
               <tr>
+                <th>On</th>
                 <th>Name</th>
                 <th>Runs</th>
                 <th>Next run</th>
@@ -1030,6 +1099,15 @@ function Schedules() {
             <tbody>
               {list.data!.map((s) => (
                 <tr key={s.id}>
+                  <td>
+                    <Form.Check
+                      type="switch"
+                      aria-label={`Run "${s.name}"`}
+                      checked={s.enabled}
+                      disabled={pause.isPending}
+                      onChange={(e) => pause.mutate({ id: s.id, enabled: e.target.checked })}
+                    />
+                  </td>
                   <td>
                     {s.name}
                     <div className="small text-secondary">
@@ -1043,7 +1121,7 @@ function Schedules() {
                     </div>
                   </td>
                   <td>{label(s.every_hours)}</td>
-                  <td>{when(s.next_run)}</td>
+                  <td>{s.enabled ? when(s.next_run) : 'paused'}</td>
                   <td>
                     {when(s.last_run) || 'never'}
                     {s.last_error && <div className="small text-danger">{s.last_error}</div>}
@@ -1123,8 +1201,8 @@ function Schedules() {
               autoComplete="new-password"
             />
           )}
-          {(create.isError || run.isError || remove.isError) && (
-            <Alert variant="danger">{(create.error ?? run.error ?? remove.error)!.message}</Alert>
+          {(create.isError || run.isError || remove.isError || pause.isError) && (
+            <Alert variant="danger">{(create.error ?? run.error ?? remove.error ?? pause.error)!.message}</Alert>
           )}
           <Button type="submit" disabled={create.isPending}>
             Add schedule
@@ -1197,6 +1275,7 @@ export function PackPage() {
   return (
     <>
       <SubPageHeader title="Compress stored history" help="jobPack">Store finished hours in compressed blocks to save disk.</SubPageHeader>
+      <DailyCompression />
       <PackBlocks />
     </>
   )

@@ -254,9 +254,35 @@ curl -u admin -X POST http://localhost:8080/api/v1/jobs \
 The summary lists the series, hours and points packed, `row_bytes` and
 `block_bytes` (the stored size before and after) and the `ratio`. Text and
 boolean points stay rows (`kept_rows`). The job can be cancelled at any
-time; only one runs in the cluster at once. Add a daily schedule
-(`{"type": "pack_blocks", "min_age_hours": 24}`) to pack new hours as they
-age.
+time; only one runs in the cluster at once.
+
+### Compress new history every day
+
+The switch **Compress new history every day** at the top of
+**Jobs → Compress history** packs new hours by itself, once a day, for every
+metric. The page shows the next and the last run.
+
+![The Compress history page: the switch is on, with the time of the next run below it.](../../../assets/daily-compression/switch.png)
+
+- **New installations** start with it on. The first run is 24 hours after the
+  installation.
+- **Upgraded servers** keep what they had. If nobody made such a schedule, it
+  is off until you click the switch.
+- **In a cluster** one switch counts for all servers, and the job runs on one
+  of them.
+
+*Example:* a reading from Monday 10:20 belongs to the hour 10:00 to 11:00.
+That hour is packed by the first run after Tuesday 11:00.
+
+The **Overview** page shows **Daily compression on**. Administrators also see
+when it is off or when the last run failed, and get to the switch with a click.
+`/metrics` has [`kairox_daily_compression`](../monitoring/).
+
+![The Overview page with the Daily compression on label next to its title.](../../../assets/daily-compression/overview.png)
+
+Behind the switch is an ordinary [schedule](#schedules) with the job
+`{"type": "pack_blocks", "min_age_hours": 24}`. If you delete it, KairoX does
+not make it again; the switch does.
 
 ## Schedules
 
@@ -279,7 +305,16 @@ curl -u admin -X POST http://localhost:8080/api/v1/schedules \
 | `first_run` | one interval from now | Milliseconds since the epoch |
 | `job` | required | `{"type": "export", ...}` with `lookback_hours` (each run exports the hours before it) instead of `start`/`end`, `{"type": "config_backup", "passphrase": ...}`, `{"type": "db_snapshot", "keep_days": 30}` or `{"type": "pack_blocks", "min_age_hours": 24}` |
 
-Each run starts an ordinary job, owned by the admin, that shows up in the
+To pause a schedule without deleting it, use the switch in its row, or:
+
+```sh
+curl -u admin -X PATCH http://localhost:8080/api/v1/schedules/<id> \
+  -H 'Content-Type: application/json' -d '{"enabled": false}'
+```
+
+`{"enabled": true}` resumes it. Runs missed while it was paused are skipped.
+
+Each run starts an ordinary job, owned by whoever made the schedule, that shows up in the
 job list and expires like any other. A run missed while KairoX was stopped
 is skipped, not caught up. A backup schedule needs its passphrase at every
 run, so KairoX keeps it with the security records (next to the password
