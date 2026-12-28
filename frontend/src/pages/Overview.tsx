@@ -1,3 +1,4 @@
+import { IconFlame } from '@tabler/icons-react'
 import { useQuery } from '@tanstack/react-query'
 import { useId, useMemo, useState } from 'react'
 import { Link, Navigate, useSearchParams } from 'react-router'
@@ -92,6 +93,27 @@ function HealthState({ health, children }: { health: Health; children: string })
   return (
     <span className="ms-auto fw-semibold" style={{ fontSize: 12, color: HEALTH_COLOR[health] }}>
       {children}
+    </span>
+  )
+}
+
+/** Shown while beast mode is on; administrators get to the switch from it. */
+function BeastBadge({ waiting, link }: { waiting: number; link: boolean }) {
+  const label = (
+    <>
+      <IconFlame size={15} aria-hidden="true" />
+      Beast mode
+      {waiting > 0 && <span className="fw-normal"> · {waiting} waiting</span>}
+    </>
+  )
+  const title = 'Beast mode is on: long queries use every CPU core, one after the other'
+  return link ? (
+    <Link to="/settings/performance" className="kx-beast-badge" title={title}>
+      {label}
+    </Link>
+  ) : (
+    <span className="kx-beast-badge" title={title}>
+      {label}
     </span>
   )
 }
@@ -246,7 +268,10 @@ export default function Overview() {
     <div className="kx-overview">
       <header className="kx-header">
         <div className="d-flex flex-column gap-1 me-auto">
-          <h1 className="kx-title">Overview</h1>
+          <div className="d-flex flex-wrap align-items-center gap-2">
+            <h1 className="kx-title">Overview</h1>
+            {m.kairox_beast_mode === 1 && <BeastBadge waiting={m.kairox_long_queries_waiting ?? 0} link={isAdmin} />}
+          </div>
           <span className="kx-sub">
             {version.data?.version ?? 'KairoX'}
             {host ? ` · host up ${uptime(host.uptime_secs)}` : ''} · load is kept in memory since the server started

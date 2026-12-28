@@ -28,6 +28,7 @@ description: Every planned KairoX feature with its phase and current status.
 | Metadata and features APIs | 2 | <span class="kx-ok">Done</span> |
 | Metadata API: golden tests against KairosDB ([#56](https://github.com/KairoX-DB/KairoX/issues/56)) | V2 | <span class="kx-plan">Planned</span> |
 | Extension SDK: aggregators, data types, storage backends, HTTP services ([#55](https://github.com/KairoX-DB/KairoX/issues/55)) | V2 | <span class="kx-plan">Planned</span> |
+| Beast mode: long queries on every core, one after the other | 1.x | <span class="kx-ok">Done</span> ([guide](../../guides/beast-mode/)) |
 | Query cache, kill query | 2 | <span class="kx-ok">Done</span> |
 | Import from an existing KairosDB keyspace | 2 | <span class="kx-ok">Done</span> |
 | Export to JSON lines (KairosDB export format), CSV or Parquet as a background job | 2 | <span class="kx-ok">Done</span> |

@@ -29,6 +29,7 @@
 //! the peer is slow or gone: then writes go on with the local copy only
 //! until the peer answers again).
 
+use crate::stream::{SeriesStream, Wins, overlay_streams};
 use crate::{MetaStore, PointStore, ScanOptions, SeriesData, SeriesIndex, ServiceKeyStore, Storage, TagFilter};
 use async_trait::async_trait;
 use kairox_core::{Error, Result, Tags, Timestamp, WriteBatch};
@@ -870,6 +871,26 @@ impl<S: Storage + 'static> PointStore for BufferedStore<S> {
         Ok(merge_tail(out, tail_series(&tail, metric, start, end, filter)))
     }
 
+    async fn scan_stream<'a>(
+        &'a self,
+        metric: &str,
+        start: Timestamp,
+        end: Timestamp,
+        filter: &TagFilter,
+        opts: ScanOptions,
+    ) -> Result<Option<Vec<SeriesStream<'a>>>> {
+        // The tail first, as in `scan_with`. An unavailable backend stays an
+        // error here: the caller asks `scan_with`, which answers partially.
+        let tail = self.tail_snapshot();
+        let Some(streams) = self.inner.scan_stream(metric, start, end, filter, opts).await? else { return Ok(None) };
+        let tail = tail_series(&tail, metric, start, end, filter);
+        if tail.is_empty() {
+            return Ok(Some(streams));
+        }
+        let tail = tail.into_iter().map(|(tags, points)| (tags, points.into_values().collect())).collect();
+        Ok(Some(overlay_streams(streams, tail, Wins::Added)))
+    }
+
     async fn delete_range(&self, metric: &str, start: Timestamp, end: Timestamp, filter: &TagFilter) -> Result<()> {
         self.flush(self.cfg.drain_timeout).await?;
         self.inner.delete_range(metric, start, end, filter).await
@@ -1053,6 +1074,16 @@ mod tests {
         }
         async fn scan(&self, m: &str, s: Timestamp, e: Timestamp, f: &TagFilter) -> Result<Vec<SeriesData>> {
             self.inner.scan(m, s, e, f).await
+        }
+        async fn scan_stream<'a>(
+            &'a self,
+            m: &str,
+            s: Timestamp,
+            e: Timestamp,
+            f: &TagFilter,
+            o: ScanOptions,
+        ) -> Result<Option<Vec<SeriesStream<'a>>>> {
+            self.inner.scan_stream(m, s, e, f, o).await
         }
         async fn delete_range(&self, m: &str, s: Timestamp, e: Timestamp, f: &TagFilter) -> Result<()> {
             self.inner.delete_range(m, s, e, f).await
@@ -1583,6 +1614,29 @@ mod tests {
                 assert!(matches!(r, Err(Error::Storage(_))), "{r:?}");
             }
         }
+    }
+
+    #[tokio::test]
+    async fn streams_match_scans_with_an_unflushed_tail() {
+        let dir = tempfile::tempdir().unwrap();
+        let backend = Arc::new(Flaky { inner: MemoryStore::new(), up: AtomicBool::new(true), poison_ts: None });
+        let store = BufferedStore::open(backend.clone(), BufferConfig::new(WalConfig::new(dir.path()))).unwrap();
+        store.write((0..5).map(|t| pt(t * 10, t, "a")).collect()).await.unwrap();
+        store.flush(Duration::from_secs(5)).await.unwrap();
+        // Now the backend takes no writes but still reads.
+        backend.up.store(false, Ordering::SeqCst);
+        store.write(vec![pt(20, 99, "a"), pt(25, 98, "a"), pt(70, 97, "a"), pt(5, 1, "b")]).await.unwrap();
+        let all = TagFilter::all();
+        let want = store.scan("m", 0, 100, &all).await.unwrap();
+        assert_eq!(want.iter().map(|s| s.points.len()).collect::<Vec<_>>(), [7, 1]);
+        let streams = store.scan_stream("m", 0, 100, &all, ScanOptions::default()).await.unwrap().expect("streams");
+        let mut got = Vec::new();
+        for s in streams {
+            let chunks: Vec<_> = futures::TryStreamExt::try_collect::<Vec<_>>(s.chunks).await.unwrap();
+            let points = chunks.into_iter().flatten().flat_map(crate::stream::Chunk::into_points).collect();
+            got.push(SeriesData { tags: s.tags, points });
+        }
+        assert_eq!(got, want);
     }
 
     #[tokio::test(flavor = "multi_thread")]

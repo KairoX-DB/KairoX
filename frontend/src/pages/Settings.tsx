@@ -8,6 +8,7 @@ import {
   IconArrowBackUp,
   IconCloud,
   IconDatabase,
+  IconFlame,
   IconListCheck,
   IconLock,
   IconNotebook,
@@ -26,7 +27,9 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { createContext, useContext, useMemo, useState, type ReactNode } from 'react'
 import { Alert, Button, Card, Form, InputGroup } from 'react-bootstrap'
 import { Link, Navigate, useParams } from 'react-router'
+import { api } from '../api/client.ts'
 import { useAuth } from '../auth.tsx'
+import BeastModeDialog from '../components/BeastModeDialog.tsx'
 import SectionLayout, { SubPageHeader, type SectionItem } from '../components/SectionLayout.tsx'
 import { SettingsError, settingsApi } from '../settings/api.ts'
 import {
@@ -56,6 +59,7 @@ const ICONS: Record<string, Icon> = {
   node: IconServer,
   http: IconWorld,
   https: IconLock,
+  performance: IconFlame,
   storage: IconDatabase,
   cassandra: IconServer2,
   wal: IconNotebook,
@@ -64,6 +68,9 @@ const ICONS: Record<string, Icon> = {
   object_storage: IconCloud,
   connectors: IconPlug,
 }
+
+/** Turned on and off through its own popup. */
+const BEAST_MODE = 'performance.beast_mode'
 
 /** Pending edits by key: what the field holds, or null to remove a saved secret. */
 type Draft = Record<string, Raw | null>
@@ -74,6 +81,8 @@ interface Ctx {
   edit: (e: SettingEntry, raw: Raw | null) => void
   discard: () => void
   save: () => void
+  /** Save one setting now, leaving the other edits as they are. */
+  saveNow: (e: SettingEntry, value: unknown) => void
   saving: boolean
   /** The edits as values for the API, or null while a field has an error. */
   values: () => Record<string, unknown> | null
@@ -123,11 +132,17 @@ function useSettingsState(view: SettingsView | undefined): Ctx | null {
 
   const mutation = useMutation({
     mutationFn: (values: Record<string, unknown>) => settingsApi.update(values),
-    onSuccess: (v) => {
+    onSuccess: (v, values) => {
       client.setQueryData(['settings'], v)
-      setDraft({})
+      // The Overview shows whether beast mode is on.
+      void client.invalidateQueries({ queryKey: ['server-metrics'] })
+      setDraft((d) => Object.fromEntries(Object.entries(d).filter(([k]) => !(k in values))))
       setServerErrors({})
       setGeneral([])
+      if (Object.keys(values).join() === BEAST_MODE) {
+        setNotice(values[BEAST_MODE] ? 'Beast mode is on.' : 'Beast mode is off.')
+        return
+      }
       const applied = (v.applied ?? []).map((k) => byKey.get(k)?.label ?? k)
       setNotice(
         [
@@ -184,6 +199,7 @@ function useSettingsState(view: SettingsView | undefined): Ctx | null {
       const values = draftValues()
       if (values) mutation.mutate(values)
     },
+    saveNow: (e, value) => mutation.mutate({ [e.key]: value }),
     saving: mutation.isPending,
     errors: { ...serverErrors, ...formErrors },
     general,
@@ -290,7 +306,7 @@ export function SettingsGroup({ fixed, title }: { fixed?: string; title?: string
 
   return (
     <>
-      <SubPageHeader title={searching ? 'Search results' : (title ?? section.title)} help="settings">
+      <SubPageHeader title={searching ? 'Search results' : (title ?? section.title)} help={!searching && group === 'performance' ? 'beastMode' : 'settings'}>
         {searching ? `${shown.length} settings match “${search.trim()}”.` : section.help}
       </SubPageHeader>
       <div className="kx-set-bar">
@@ -515,8 +531,43 @@ function Badge({ kind = '', children }: { kind?: string; children: ReactNode }) 
   return <span className={`kx-badge ${kind}`}>{children}</span>
 }
 
+/** The beast mode switch: it takes effect at once, after a popup that says what it does. */
+function BeastModeSwitch({ e, id, disabled }: { e: SettingEntry; id: string; disabled: boolean }) {
+  const { saveNow, saving } = useSettings()
+  const [asking, setAsking] = useState(false)
+  const cluster = useQuery({ queryKey: ['cluster'], queryFn: api.cluster })
+  const servers = cluster.data?.enabled ? cluster.data.members.length : 1
+  const on = e.value === true
+  return (
+    <>
+      <Form.Check
+        type="switch"
+        id={id}
+        label={on ? 'On' : 'Off'}
+        checked={on}
+        disabled={disabled || saving}
+        onChange={(ev) => (ev.target.checked ? setAsking(true) : saveNow(e, false))}
+      />
+      {servers > 1 && (
+        <div className="kx-set-note">The same on all {servers} servers. A change reaches the others in about 30 seconds.</div>
+      )}
+      <BeastModeDialog
+        show={asking}
+        servers={servers}
+        onCancel={() => setAsking(false)}
+        onConfirm={() => {
+          // Closed first: the server may ask for an electronic signature.
+          setAsking(false)
+          saveNow(e, true)
+        }}
+      />
+    </>
+  )
+}
+
 function SettingRow({ e }: { e: SettingEntry }) {
   const { draft, edit, errors } = useSettings()
+  const beast = e.key === BEAST_MODE
   const edited = e.key in draft
   const raw: Raw | null = edited ? draft[e.key] : e.secret ? '' : toRaw(e, e.value)
   const lock = lockReason(e)
@@ -552,14 +603,18 @@ function SettingRow({ e }: { e: SettingEntry }) {
         </div>
       </div>
       <div className="kx-set-control">
-        <Control e={e} id={id} raw={raw} disabled={!!lock} onChange={(r) => edit(e, r)} />
+        {beast ? (
+          <BeastModeSwitch e={e} id={id} disabled={!!lock} />
+        ) : (
+          <Control e={e} id={id} raw={raw} disabled={!!lock} onChange={(r) => edit(e, r)} />
+        )}
         {lock && <div className="kx-set-note">{lock}</div>}
         {error && (
           <div className="kx-set-error" role="alert">
             {error}
           </div>
         )}
-        {!lock && (edited || !atDefault) && (
+        {!lock && !beast && (edited || !atDefault) && (
           <button
             type="button"
             className="kx-set-reset"

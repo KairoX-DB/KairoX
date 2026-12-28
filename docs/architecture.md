@@ -71,7 +71,9 @@ Static UI files cost next to nothing; the queries the UI sends are ordinary
 queries. Queries run under a fixed number of slots (`max_concurrent_queries`,
 default 2 x CPUs). A query that finds no free slot within
 `query_queue_timeout_secs` gets 503, so a burst of heavy queries cannot
-starve writes, which never wait for a slot. `admin_listen` moves the UI and
+starve writes, which never wait for a slot. With beast mode on
+(`[performance] beast_mode`), a query past 2 million points gives its slot
+back and waits for the single long-query turn, where it decodes on every core. `admin_listen` moves the UI and
 the login and API key endpoints to a second port that can be firewalled
 off. Dedicated ingest and query nodes (phase 3) separate them fully.
 

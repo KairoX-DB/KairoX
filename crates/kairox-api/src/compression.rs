@@ -261,7 +261,7 @@ pub async fn preview(State(api): State<Ctx>, access: AccessExt, body: Bytes) -> 
     for (k, v) in &p.tags {
         filter.tags.insert(k.clone(), vec![v.clone()]);
     }
-    let _slot = match crate::query_slot(&api).await {
+    let _slot = match crate::admission::query_slot(&api).await {
         Ok(s) => s,
         Err(r) => return r,
     };

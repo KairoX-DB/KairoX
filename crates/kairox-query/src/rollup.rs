@@ -124,6 +124,8 @@ pub async fn run<S: Storage + ?Sized>(store: &S, body: &J, since: Option<i64>, n
             Err(QueryError::Invalid(e)) => (0, Some(e.join("; "))),
             Err(QueryError::Storage(e)) => (0, Some(e.to_string())),
             Err(QueryError::TooManyPoints(n)) => (0, Some(format!("read more than {n} points"))),
+            // Only for queries with `long_after`, which roll-ups do not set.
+            Err(QueryError::Long) => (0, Some("the query is too long".into())),
         };
         out.push(Outcome { metric, save_as, points, error });
     }

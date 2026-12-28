@@ -26,6 +26,7 @@
 //! Every value, NaN payloads and -0.0 included, comes back bit for bit.
 
 use kairox_core::{Point, Quality, Timestamp, Value};
+use kairox_storage::stream::Chunk;
 
 pub const VERSION: u8 = 1;
 const KIND_LONG: u8 = 0;
@@ -93,44 +94,89 @@ impl BitWriter {
 
 struct BitReader<'a> {
     buf: &'a [u8],
+    /// Bits read so far, and in all.
     pos: usize,
+    end: usize,
 }
 
 const SHORT: BlockError = BlockError("cut short");
 
-impl BitReader<'_> {
-    fn bit(&mut self) -> Result<bool, BlockError> {
-        let byte = *self.buf.get(self.pos / 8).ok_or(SHORT)?;
-        let b = byte & (0x80 >> (self.pos % 8)) != 0;
-        self.pos += 1;
-        Ok(b)
+impl<'a> BitReader<'a> {
+    fn new(buf: &'a [u8]) -> Self {
+        BitReader { buf, pos: 0, end: buf.len() * 8 }
     }
 
+    /// The next 64 bits, most significant first, zeros past the end.
+    #[inline(always)]
+    fn peek(&self) -> u64 {
+        let (byte, shift) = (self.pos / 8, self.pos % 8);
+        if let Some(b) = self.buf.get(byte..byte + 9) {
+            let head = u64::from_be_bytes([b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]]);
+            return head << shift | u64::from(b[8]) >> (8 - shift);
+        }
+        let mut b = [0u8; 16];
+        let rest = &self.buf[byte.min(self.buf.len())..];
+        b[..rest.len()].copy_from_slice(rest);
+        (u128::from_be_bytes(b) << shift >> 64) as u64
+    }
+
+    #[inline(always)]
+    fn skip(&mut self, n: usize) -> Result<(), BlockError> {
+        self.pos += n;
+        if self.pos > self.end { Err(SHORT) } else { Ok(()) }
+    }
+
+    #[inline(always)]
+    fn bit(&mut self) -> Result<bool, BlockError> {
+        Ok(self.bits(1)? != 0)
+    }
+
+    /// `n` bits, 1 to 64.
+    #[inline(always)]
     fn bits(&mut self, n: u32) -> Result<u64, BlockError> {
-        if self.pos + n as usize > self.buf.len() * 8 {
-            return Err(SHORT);
-        }
-        let mut v = 0u64;
-        for _ in 0..n {
-            v = v << 1 | u64::from(self.bit()?);
-        }
+        let v = self.peek() >> (64 - n);
+        self.skip(n as usize)?;
         Ok(v)
     }
 
+    #[inline(always)]
     fn signed(&mut self) -> Result<i64, BlockError> {
-        let mut ones = 0;
-        while ones < 5 && self.bit()? {
-            ones += 1;
-        }
-        let z = match ones {
-            0 => 0,
-            1 => self.bits(7)?,
-            2 => self.bits(9)?,
-            3 => self.bits(12)?,
-            4 => self.bits(32)?,
-            _ => self.bits(64)?,
+        let w = self.peek();
+        let z = match w.leading_ones() {
+            0 => {
+                self.skip(1)?;
+                return Ok(0);
+            }
+            1 => {
+                self.skip(9)?;
+                w << 2 >> 57
+            }
+            2 => {
+                self.skip(12)?;
+                w << 3 >> 55
+            }
+            3 => {
+                self.skip(16)?;
+                w << 4 >> 52
+            }
+            4 => {
+                self.skip(37)?;
+                w << 5 >> 32
+            }
+            _ => {
+                self.skip(5)?;
+                self.bits(64)?
+            }
         };
         Ok((z >> 1) as i64 ^ -((z & 1) as i64))
+    }
+
+    /// Up to `max` zero bits in a row, at most 64 at a time.
+    #[inline(always)]
+    fn zeros(&mut self, max: usize) -> usize {
+        let n = (self.peek().leading_zeros() as usize).min(max).min(self.end - self.pos);
+        self.pos += n;
+        n
     }
 }
 
@@ -286,8 +332,40 @@ pub fn encode(points: &[Point]) -> Result<Vec<u8>, NotPacked> {
     Ok(w.out)
 }
 
+/// The values of a block.
+enum Column {
+    Longs(Vec<i64>),
+    Doubles(Vec<f64>),
+}
+
+/// Quality and server timestamp per point.
+type Extras = (Vec<Quality>, Vec<Option<Timestamp>>);
+
 /// Decode a block written by [`encode`].
 pub fn decode(buf: &[u8]) -> Result<Vec<Point>, BlockError> {
+    decode_chunk(buf).map(Chunk::into_points)
+}
+
+/// Decode a block written by [`encode`], plain numbers as columns.
+pub fn decode_chunk(buf: &[u8]) -> Result<Chunk, BlockError> {
+    let (ts, column, extras) = decode_columns(buf)?;
+    let Some((quality, server)) = extras else {
+        return Ok(match column {
+            Column::Longs(v) => Chunk::Longs(ts, v),
+            Column::Doubles(v) => Chunk::Doubles(ts, v),
+        });
+    };
+    let values: Vec<Value> = match column {
+        Column::Longs(v) => v.into_iter().map(Value::Long).collect(),
+        Column::Doubles(v) => v.into_iter().map(Value::Double).collect(),
+    };
+    let points = ts.into_iter().zip(values).zip(quality).zip(server);
+    Ok(Chunk::Points(
+        points.map(|(((ts, value), quality), server_ts)| Point { ts, value, quality, server_ts }).collect(),
+    ))
+}
+
+fn decode_columns(buf: &[u8]) -> Result<(Vec<Timestamp>, Column, Option<Extras>), BlockError> {
     if buf.len() < 4 {
         return Err(SHORT);
     }
@@ -304,89 +382,103 @@ pub fn decode(buf: &[u8]) -> Result<Vec<Point>, BlockError> {
     if n == 0 || n > MAX_POINTS {
         return Err(BlockError("bad count"));
     }
-    let mut r = BitReader { buf: &buf[pos..], pos: 0 };
+    let mut r = BitReader::new(&buf[pos..]);
     // At least one bit per point after the first, for timestamps and values.
-    if (n - 1) * 2 + 128 > r.buf.len() * 8 {
+    if (n - 1) * 2 + 128 > r.end {
         return Err(SHORT);
     }
     let mut ts: Vec<Timestamp> = Vec::with_capacity(n);
     let mut prev = r.bits(64)? as i64;
     ts.push(prev);
-    let mut prev_delta = 0i64;
-    for _ in 1..n {
-        let delta = prev_delta.wrapping_add(r.signed()?);
-        let cur = prev.wrapping_add(delta);
-        if cur <= prev {
-            return Err(BlockError("timestamps out of order"));
+    let mut delta = 0i64;
+    while ts.len() < n {
+        // Zero bits: points at the same distance as the one before.
+        let same = r.zeros(n - ts.len());
+        for _ in 0..same {
+            let cur = prev.wrapping_add(delta);
+            if cur <= prev {
+                return Err(BlockError("timestamps out of order"));
+            }
+            ts.push(cur);
+            prev = cur;
         }
-        ts.push(cur);
-        prev = cur;
-        prev_delta = delta;
+        if same == 0 {
+            delta = delta.wrapping_add(r.signed()?);
+            let cur = prev.wrapping_add(delta);
+            if cur <= prev {
+                return Err(BlockError("timestamps out of order"));
+            }
+            ts.push(cur);
+            prev = cur;
+        }
     }
-    let mut values: Vec<Value> = Vec::with_capacity(n);
-    if kind == KIND_LONG {
+    let column = if kind == KIND_LONG {
+        let mut values = Vec::with_capacity(n);
         let mut prev = r.bits(64)? as i64;
-        values.push(Value::Long(prev));
-        let mut prev_delta = 0i64;
+        values.push(prev);
+        let mut delta = 0i64;
         for _ in 1..n {
-            let delta = prev_delta.wrapping_add(r.signed()?);
+            delta = delta.wrapping_add(r.signed()?);
             prev = prev.wrapping_add(delta);
-            values.push(Value::Long(prev));
-            prev_delta = delta;
+            values.push(prev);
         }
+        Column::Longs(values)
     } else {
+        let mut values = Vec::with_capacity(n);
         let mut prev = r.bits(64)?;
-        values.push(Value::Double(f64::from_bits(prev)));
+        values.push(f64::from_bits(prev));
         let mut window: Option<(u32, u32)> = None;
         for _ in 1..n {
-            if r.bit()? {
-                let x = if r.bit()? {
-                    let lead = r.bits(6)? as u32;
-                    let len = r.bits(6)? as u32 + 1;
-                    if lead + len > 64 {
-                        return Err(BlockError("bad xor window"));
-                    }
-                    let trail = 64 - lead - len;
-                    window = Some((lead, trail));
-                    r.bits(len)? << trail
-                } else {
-                    let (pl, pt) = window.ok_or(BlockError("xor window before any"))?;
-                    r.bits(64 - pl - pt)? << pt
-                };
-                prev ^= x;
+            let w = r.peek();
+            if w >> 63 == 0 {
+                r.skip(1)?;
+            } else if w >> 62 == 0b10 {
+                r.skip(2)?;
+                let (lead, trail) = window.ok_or(BlockError("xor window before any"))?;
+                prev ^= r.bits(64 - lead - trail)? << trail;
+            } else {
+                r.skip(14)?;
+                let lead = (w << 2 >> 58) as u32;
+                let len = (w << 8 >> 58) as u32 + 1;
+                if lead + len > 64 {
+                    return Err(BlockError("bad xor window"));
+                }
+                let trail = 64 - lead - len;
+                window = Some((lead, trail));
+                prev ^= r.bits(len)? << trail;
             }
-            values.push(Value::Double(f64::from_bits(prev)));
+            values.push(f64::from_bits(prev));
         }
-    }
-    let mut quality = vec![Quality::Good; n];
-    if flags & FLAG_QUALITY != 0 {
-        let mut prev = Quality::Good;
-        for q in quality.iter_mut() {
-            if r.bit()? {
-                prev = Quality::from_code(r.bits(2)? as u8).ok_or(BlockError("unknown quality"))?;
-            }
-            *q = prev;
-        }
-    }
-    let mut server = vec![None; n];
-    if flags & FLAG_SERVER_TS != 0 {
-        for (s, t) in server.iter_mut().zip(&ts) {
-            if r.bit()? {
-                *s = Some(t.wrapping_add(r.signed()?));
+        Column::Doubles(values)
+    };
+    let extras = if flags == 0 {
+        None
+    } else {
+        let mut quality = vec![Quality::Good; n];
+        if flags & FLAG_QUALITY != 0 {
+            let mut prev = Quality::Good;
+            for q in quality.iter_mut() {
+                if r.bit()? {
+                    prev = Quality::from_code(r.bits(2)? as u8).ok_or(BlockError("unknown quality"))?;
+                }
+                *q = prev;
             }
         }
-    }
+        let mut server = vec![None; n];
+        if flags & FLAG_SERVER_TS != 0 {
+            for (s, t) in server.iter_mut().zip(&ts) {
+                if r.bit()? {
+                    *s = Some(t.wrapping_add(r.signed()?));
+                }
+            }
+        }
+        Some((quality, server))
+    };
     // Only the padding of the last byte may be left.
-    if r.buf.len() * 8 - r.pos >= 8 {
+    if r.end - r.pos >= 8 {
         return Err(BlockError("trailing bytes"));
     }
-    Ok(ts
-        .into_iter()
-        .zip(values)
-        .zip(quality)
-        .zip(server)
-        .map(|(((ts, value), quality), server_ts)| Point { ts, value, quality, server_ts })
-        .collect())
+    Ok((ts, column, extras))
 }
 
 #[cfg(test)]
@@ -567,7 +659,9 @@ mod tests {
                 _ => enc.push(rng.next() as u8),
             }
             // Must not panic; may decode to something else when a value bit flipped.
-            let _ = decode(&enc);
+            if let Ok(got) = decode(&enc) {
+                assert!(got.windows(2).all(|w| w[0].ts < w[1].ts));
+            }
         }
         assert!(decode(&[9, 0, 0, 1]).is_err());
         assert!(decode(&[VERSION, 0, 0, 0]).is_err(), "zero points");

@@ -450,6 +450,8 @@ async fn main() -> ExitCode {
             .max_concurrent_queries
             .unwrap_or(kairox_api::Limits::default().max_concurrent_queries),
         query_queue_timeout: Duration::from_secs(cfg.http.query_queue_timeout_secs),
+        beast_mode: cfg.performance.beast_mode,
+        long_query_wait: Duration::from_secs(cfg.performance.long_query_wait_secs),
         max_clock_drift: Duration::from_secs(cfg.http.max_clock_drift_secs),
         query_cache_points: cfg.http.query_cache_points,
         stamp_server_time: cfg.http.stamp_server_time,
@@ -526,7 +528,7 @@ async fn main() -> ExitCode {
     wire_live_settings(&api, &settings, auto_cert_dir(&cfg));
     wire_security_settings(&security, &settings, &cfg.security);
     let settings = Arc::new(settings);
-    share_security_policy(&settings, &security);
+    share_cluster_settings(&settings, &security);
     api.set_settings(settings);
     kairox_api::join::spawn_announcer(&api);
     let kept = security.resume_sessions(&cfg.node.data_dir.join(SESSIONS_FILE));
@@ -808,6 +810,16 @@ fn wire_live_settings(api: &Arc<kairox_api::Api>, settings: &kairox_api::setting
         Ok(())
     });
     let a = api.clone();
+    settings.on_change("performance.beast_mode", move |v| {
+        a.set_beast_mode(v.as_bool().ok_or_else(|| "not true or false".to_string())?);
+        Ok(())
+    });
+    let a = api.clone();
+    settings.on_change("performance.long_query_wait_secs", move |v| {
+        a.set_long_query_wait(secs(v)?);
+        Ok(())
+    });
+    let a = api.clone();
     settings.on_change("http.max_clock_drift_secs", move |v| {
         a.set_max_clock_drift(secs(v)?);
         Ok(())
@@ -884,11 +896,11 @@ fn restrict_data_dir(dir: &std::path::Path) {
     }
 }
 
-/// Keep the security policy settings cluster-wide in the shared security
+/// Keep the security policy and beast mode cluster-wide in the shared security
 /// store: apply what is saved there now, copy this server's own values
 /// there on the first start after an upgrade, and apply changes made on
 /// other servers within seconds of the store being read again.
-fn share_security_policy(settings: &Arc<kairox_api::settings::SettingsService>, security: &Arc<Security>) {
+fn share_cluster_settings(settings: &Arc<kairox_api::settings::SettingsService>, security: &Arc<Security>) {
     settings.set_shared(config::CLUSTER_WIDE_SETTINGS.iter().map(|k| k.to_string()), security.clone());
     let (settings, security) = (settings.clone(), security.clone());
     tokio::spawn(async move {
@@ -898,7 +910,7 @@ fn share_security_policy(settings: &Arc<kairox_api::settings::SettingsService>, 
             if !migrated {
                 match settings.migrate_to_shared().await {
                     Ok(_) => migrated = true,
-                    Err(e) => tracing::debug!("security policy not yet shared: {e}"),
+                    Err(e) => tracing::debug!("cluster-wide settings not yet shared: {e}"),
                 }
             }
             settings.refresh_shared();

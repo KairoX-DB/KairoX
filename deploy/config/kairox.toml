@@ -43,6 +43,12 @@ listen = "0.0.0.0:8080"
 # cert_file = "/etc/kairox/tls/server.pem"
 # key_file = "/etc/kairox/tls/server.key"
 
+# [performance]
+# Beast mode: long queries use every CPU core, one after the other. Also on
+# the Settings page (Performance). Default false.
+# beast_mode = true
+# long_query_wait_secs = 60
+
 [storage]
 # memory (dev/demo only) | cassandra
 backend = "memory"

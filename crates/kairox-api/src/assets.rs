@@ -232,7 +232,7 @@ pub async fn values(
         Some(a) => a.readable(metrics).into_iter().collect(),
         None => metrics.into_iter().collect(),
     };
-    let _slot = match crate::query_slot(&api).await {
+    let _slot = match crate::admission::query_slot(&api).await {
         Ok(s) => s,
         Err(r) => return r,
     };
