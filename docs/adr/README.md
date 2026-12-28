@@ -27,3 +27,4 @@ ADR that supersedes it instead). Template: [0000-template.md](0000-template.md).
 | [0020](0020-acl-tags-certificates-limits.md) | Series-level access, client-certificate login, per-caller limits, Kafka TLS and SASL (extends 0006, 0014, 0015) | Accepted |
 | [0021](0021-electronic-signatures.md) | Electronic signatures (21 CFR Part 11, EU GMP Annex 11) | Accepted |
 | [0022](0022-sl2-sign-in-and-audit-controls.md) | IEC 62443 SL2 sign-in and audit controls (notice, key expiry, lockout, CSP, audit-safe changes) | Accepted |
+| [0023](0023-embedded-mcp-server.md) | MCP server inside KairoX, on top of the REST API | Accepted |

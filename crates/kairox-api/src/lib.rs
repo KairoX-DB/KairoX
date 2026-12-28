@@ -19,6 +19,7 @@
 //! | `/api/v1/assets...`                    | ISA-95 asset hierarchy ([`assets`])            |
 //! | `/api/v1/compression...`               | deadband / swinging door rules ([`compression`]) |
 //! | `GET    /metrics`                      | Prometheus text format                         |
+//! | `POST   /mcp`                          | Model Context Protocol, for AI assistants ([`mcp`]) |
 //!
 //! Security endpoints and the access rules are in [`auth`]. Anything
 //! outside `/api/` is served from the built web UI, when configured.
@@ -45,6 +46,7 @@ pub mod features;
 pub mod jobs;
 pub mod join;
 pub mod live;
+pub mod mcp;
 pub mod metrics;
 pub mod openapi;
 pub mod quota;
@@ -171,6 +173,8 @@ pub struct Api {
     /// That restart keeps people signed in.
     keep_sessions: std::sync::atomic::AtomicBool,
     restart_now: tokio::sync::Notify,
+    /// Serve `POST /mcp` ([`mcp`]).
+    mcp: std::sync::atomic::AtomicBool,
 }
 
 impl Api {
@@ -205,6 +209,7 @@ impl Api {
             asset_lock: Default::default(),
             quotas: Default::default(),
             alerts: Default::default(),
+            mcp: std::sync::atomic::AtomicBool::new(true),
         })
     }
 
@@ -315,6 +320,15 @@ impl Api {
         *cur = n;
     }
 
+    /// Serve `POST /mcp` for AI assistants. On at first.
+    pub fn set_mcp_enabled(&self, on: bool) {
+        self.mcp.store(on, Relaxed);
+    }
+
+    pub(crate) fn mcp_enabled(&self) -> bool {
+        self.mcp.load(Relaxed)
+    }
+
     /// Queries allowed to run at once.
     pub fn max_concurrent_queries(&self) -> usize {
         *self.max_concurrent_queries.lock().unwrap_or_else(|e| e.into_inner())
@@ -373,7 +387,9 @@ pub const PERMISSIONS_POLICY: &str = "camera=(), microphone=(), geolocation=(), 
 pub fn router_with(api: Arc<Api>, opts: ApiOptions) -> Router {
     let auth_state = auth::AuthState::new(opts.security.clone(), opts.secure_cookie);
     let settings = api.settings.get().cloned();
-    let mut app = data_routes(api.clone());
+    let data = data_routes(api.clone());
+    let checked = data.clone().layer(axum::middleware::from_fn_with_state(auth_state.clone(), auth::middleware));
+    let mut app = data.merge(mcp::routes(api.clone(), opts.security.clone(), checked));
     if opts.admin {
         app = app
             .merge(auth::routes(auth_state.clone()))

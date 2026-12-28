@@ -22,6 +22,9 @@ The [roadmap](../project/roadmap/#connectors) has the full list.
 
 ## Tools that need no connector
 
+**AI assistants** such as Claude read KairoX through the MCP server that is
+built in. See [Connect an AI assistant](./ai-assistants/).
+
 KairoX answers the same REST API as KairosDB 1.3, so a tool or script written
 for KairosDB can usually point at KairoX as it is. See
 [Coming from KairosDB](../docs/kairosdb-compatibility/).

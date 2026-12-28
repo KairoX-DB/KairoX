@@ -111,6 +111,7 @@ level), 🚧 in progress, ⏳ planned.
 | Historian aggregates: `twa`, `interpolate`, `at_time`, `duration_in_state` | 2 | ✅ |
 | String, boolean and state values | 2 | ✅ |
 | Connector gRPC interface (`kairox.connector.v1`: handshake, health, streaming write with acks and backpressure) and `kairox-connector-sdk` client with retries and reconnect ([docs/connectors.md](connectors.md)) | 2 | ✅ (store-and-forward on disk and the Connectors page to come) |
+| MCP server for AI assistants (`POST /mcp`, read only, `http.mcp`) and a skill ([ADR 0023](adr/0023-embedded-mcp-server.md)) | – | ✅ |
 | Deadband and swinging-door compression per metric or prefix, at ingest, with stats and a preview on stored data (`/api/v1/compression`, Assets > Compression) | 3 | ✅ |
 | ISA-95 asset hierarchy with metric bindings and live values (`/api/v1/assets`, Assets > Asset tree) | 3 | ✅ |
 | Compressing stored data with a deadband or swinging-door rule (job `compress`, Assets > Compression), with a dry run | 3 | ✅ |

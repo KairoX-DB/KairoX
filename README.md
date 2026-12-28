@@ -91,6 +91,7 @@ Clusters, Docker Compose, Kubernetes (Helm) and systemd installs are in the
 - **Cluster**: gossip discovery, separate ingest and query nodes, leader-run jobs, snapshots
 - **Security**: local accounts, API keys, per-metric ACLs, login lockout, TLS
 - **Operations**: health checks, Prometheus `/metrics` endpoint, `kairoxctl` CLI, per-user query and ingest limits
+- **AI assistants**: a built-in, read-only MCP server lets Claude and others answer questions about your data ([guide](https://kairox-db.github.io/KairoX/connectors/ai-assistants/))
 - **Connector SDK**: a gRPC interface for OPC UA, MQTT and other plant protocols (connectors ship separately)
 - **Optional Kafka or Redpanda tier** in front of storage
 

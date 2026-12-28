@@ -67,6 +67,11 @@ All notable changes to KairoX are recorded here. The format follows
 
 ### Added
 
+- **AI assistants can read KairoX** through a built-in MCP server at `/mcp`:
+  find metrics, see tags and units, get latest values and run queries. They
+  sign in with an API key, see only what it may read and cannot change
+  anything. On by default; Settings > Web and API > AI assistants (MCP) turns
+  it off. Docs: **Connect an AI assistant**, with a skill to download.
 - **Beast mode** (Settings → Performance, off by default): long queries use every
   CPU core and run one after the other, so they no longer block short ones. In
   a cluster one switch turns it on for every server. The Overview shows a label
