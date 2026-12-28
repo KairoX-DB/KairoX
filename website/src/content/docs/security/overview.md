@@ -108,3 +108,8 @@ Changes, sign-ins and refused requests go to the [audit log](../../security/audi
 | 4 | Tag conditions in ACL rules, client-certificate login, per-user query limits, electronic signatures, IEC 62443 SL2 readiness review, sign-in notice, account lockout, API key expiry, Content-Security-Policy, audit-safe changes |
 
 LDAP and OIDC are out of scope for now.
+
+## Audits
+
+The [security audit reports](../../security/audits/) list the tests performed on
+KairoX, what they found and how it was fixed.
