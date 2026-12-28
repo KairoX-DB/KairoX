@@ -176,6 +176,8 @@ pub struct Api {
     restart_now: tokio::sync::Notify,
     /// Serve `POST /mcp` ([`mcp`]).
     mcp: std::sync::atomic::AtomicBool,
+    /// Background jobs, for what `/metrics` says about them ([`Api::set_jobs`]).
+    jobs: std::sync::OnceLock<kairox_jobs::Jobs>,
 }
 
 impl Api {
@@ -211,6 +213,7 @@ impl Api {
             quotas: Default::default(),
             alerts: Default::default(),
             mcp: std::sync::atomic::AtomicBool::new(true),
+            jobs: Default::default(),
         })
     }
 
@@ -319,6 +322,11 @@ impl Api {
             }
         }
         *cur = n;
+    }
+
+    /// Report on these jobs in `/metrics`.
+    pub fn set_jobs(&self, jobs: kairox_jobs::Jobs) {
+        let _ = self.jobs.set(jobs);
     }
 
     /// Serve `POST /mcp` for AI assistants. On at first.
@@ -1085,6 +1093,14 @@ async fn prometheus(State(api): State<Ctx>) -> Response {
         ("kairox_long_queries_waiting", "Long queries waiting for their turn (beast mode)", api.long_queries_waiting()),
     ] {
         metrics::sample(&mut body, name, help, false, v as f64);
+    }
+    if let Some(d) = api.jobs.get().and_then(|j| j.daily_compression()) {
+        for (name, help, v) in [
+            ("kairox_daily_compression", "1 while stored history is compressed at least once a day", d.on),
+            ("kairox_daily_compression_failed", "1 when the last daily compression failed", d.failed),
+        ] {
+            metrics::sample(&mut body, name, help, false, f64::from(u8::from(v)));
+        }
     }
     api.connectors.render(&mut body);
     cluster::render(&api, &mut body);

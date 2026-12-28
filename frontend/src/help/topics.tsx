@@ -472,7 +472,7 @@ const topics = {
   },
   jobSchedules: {
     title: 'Schedules',
-    body: <p>Repeats a backup or export every so many hours. A run missed while the server was off is skipped.</p>,
+    body: <p>Repeats a backup or export every so many hours. A run missed while the server was off is skipped. The switch pauses a schedule without deleting it.</p>,
     example: <p>Every 24 hours, export the last 24 hours: one file per day.</p>,
     doc: 'api/jobs/#schedules',
   },
@@ -502,7 +502,8 @@ const topics = {
     body: (
       <p>
         Packs old data tighter on disk. Every value stays exactly the same. This is different from the rules under Assets,
-        Compression, which skip values.
+        Compression, which skip values. The switch at the top does it once a day by itself; new installations start with
+        it on.
       </p>
     ),
     example: <p>“Only hours older than 24” leaves the last day alone and packs everything before it.</p>,

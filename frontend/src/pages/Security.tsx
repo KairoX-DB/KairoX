@@ -1475,6 +1475,7 @@ const ACTIONS: Record<string, string> = {
   'job.delete': 'Deleted job',
   'schedule.create': 'Created schedule',
   'schedule.delete': 'Deleted schedule',
+  'schedule.update': 'Paused or resumed schedule',
   'schedule.run': 'Ran schedule',
   'rollup.create': 'Created roll-up',
   'rollup.update': 'Changed roll-up',

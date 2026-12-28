@@ -25,7 +25,7 @@ use utoipa::{OpenApi, ToSchema};
         meta_service_keys, meta_keys, meta_get, meta_put, meta_delete, features, feature,
         health_check, health_status, stats, crate::cluster::get, crate::cluster::storage, crate::join::start, crate::join::start_address_get, crate::join::issue_key, crate::join::get_key, crate::join::find, crate::join::add, crate::join::about, crate::join::join_request, crate::join::nearby, crate::join::join, crate::join::joining, crate::join::wait, crate::join::stop_waiting, crate::join::hello, crate::join::accept, crate::join::remove_member, crate::join::change_role, crate::connect::about, crate::connect::ask, crate::connect::collect, crate::connect::list, crate::connect::accept, crate::connect::decline, crate::storage_join::control, crate::storage_join::set_copies, metrics, auth_status, auth_setup, auth_login, auth_logout, auth_password,
         list_keys, create_key, update_key, revoke_key, list_lockouts, unlock_account, list_jobs, submit_job, import_job, upload_snapshot, get_job, cancel_job, delete_job,
-        job_file, test_job_storage, list_schedules, create_schedule, delete_schedule, run_schedule, config_restore,
+        job_file, test_job_storage, list_schedules, create_schedule, update_schedule, delete_schedule, run_schedule, config_restore,
         list_rollups, create_rollup, get_rollup, update_rollup, delete_rollup, rollup_status, run_rollup,
         list_queries, kill_query, correct, correction_history, create_annotation, query_annotations,
         delete_annotation, list_users, create_user, get_user, update_user, delete_user, list_groups,
@@ -1202,6 +1202,8 @@ pub struct Schedule {
     pub name: String,
     pub every_hours: u32,
     pub next_run: i64,
+    /// False while paused: it stays in the list but does not run.
+    pub enabled: bool,
     pub job: ScheduledJob,
     pub owner: String,
     pub created: i64,
@@ -1209,6 +1211,12 @@ pub struct Schedule {
     /// The job the last run started.
     pub last_job: Option<String>,
     pub last_error: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct ScheduleUpdate {
+    /// False pauses the schedule, true resumes it. Runs missed while paused are skipped.
+    pub enabled: bool,
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -1846,6 +1854,13 @@ fn list_schedules() {}
     responses((status = 201, body = Schedule), (status = 400, body = Errors), (status = 403, body = Errors)),
     security(("basic" = [])))]
 fn create_schedule() {}
+
+/// Pause or resume a schedule (admin).
+#[utoipa::path(patch, path = "/api/v1/schedules/{id}", tag = "jobs", params(("id" = String, Path)),
+    request_body = ScheduleUpdate,
+    responses((status = 200, body = Schedule), (status = 400, body = Errors), (status = 404, body = Errors)),
+    security(("basic" = [])))]
+fn update_schedule() {}
 
 /// Delete a schedule; the jobs it started stay (admin).
 #[utoipa::path(delete, path = "/api/v1/schedules/{id}", tag = "jobs", params(("id" = String, Path)),

@@ -596,6 +596,35 @@ a.kx-beast-badge:hover {
   color: #2a0b1c;
   filter: brightness(1.08);
 }
+.kx-pack-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 12px 3px 9px;
+  border: 1px solid var(--kx-track);
+  border-radius: 999px;
+  color: var(--kx-muted);
+  font-size: 13px;
+  font-weight: 600;
+  text-decoration: none;
+}
+.kx-pack-badge.on {
+  border-color: color-mix(in srgb, var(--kx-ok) 45%, transparent);
+  background: color-mix(in srgb, var(--kx-ok) 14%, transparent);
+  color: var(--kx-text);
+}
+.kx-pack-badge.on svg {
+  color: var(--kx-ok);
+}
+.kx-pack-badge.bad {
+  border-color: color-mix(in srgb, var(--kx-bad) 55%, transparent);
+  background: color-mix(in srgb, var(--kx-bad) 14%, transparent);
+  color: var(--kx-text);
+}
+a.kx-pack-badge:hover {
+  color: var(--kx-text);
+  filter: brightness(1.08);
+}
 .kx-empty {
   flex: 1;
   display: flex;

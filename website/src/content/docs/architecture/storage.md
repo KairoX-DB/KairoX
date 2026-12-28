@@ -47,8 +47,9 @@ before. Text and boolean values stay rows.
 
 On a sample of 1 Hz sensor data the disk use dropped about 12 times (from
 7.9 to 0.67 bytes a point after Cassandra's own compression). Run a dry
-run first to see the saving for your data, then add a daily schedule so new
-hours are packed as they age. Details and the safety argument (concurrent
+run first to see the saving for your data. New installations pack new hours
+[once a day](../../api/jobs/#compress-new-history-every-day) by themselves; on
+an upgraded server you turn that on. Details and the safety argument (concurrent
 writes and deletes) are in ADR 0019.
 
 Compressed hours are also much faster to read. A query whose first

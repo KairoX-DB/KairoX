@@ -33,7 +33,7 @@ Docker image, a Compose file and the installer.
 2. **Copy** it to the server if you downloaded it elsewhere:
    `scp kairox-*-linux-amd64.zip user@server:`
 3. **Install**: unzip it and run `sudo ./install.sh` (below). Answer the
-   questions for the data folder, port and login; Enter keeps a default.
+   questions for the data folder, port, login and Beast mode; Enter keeps a default.
 4. **Check**: the installer prints the web address, admin password and API
    key. Open the address in a browser and sign in as `admin`, or run:
 
@@ -50,11 +50,13 @@ cd kairox-*-linux-amd64
 sudo ./install.sh
 ```
 
-On a first install it asks three questions; press Enter to keep a default:
+On a first install it asks four questions; press Enter to keep a default:
 
 - the **data folder** (default `/var/lib/kairox`; put it on your largest disk),
 - the **port** for the web UI and API (default 8080),
-- whether every data request needs a **login or API key** (default no, like KairosDB).
+- whether every data request needs a **login or API key** (default no, like KairosDB),
+- whether to turn on [**Beast mode**](../../guides/beast-mode/) (default no). It lets charts over
+  years of history use every CPU core. You can change it later in **Settings → Performance**.
 
 It shows the answers and installs only after you confirm. Options given on
 the command line are not asked again; `--yes` asks nothing (for scripts).
@@ -78,6 +80,7 @@ If that password no longer works, see
 |---|---|
 | `--port 8081` | Serve the web UI and API on another port (default 8080). |
 | `--secure` | Every data request needs a login or the API key. The default is open access, like KairosDB. |
+| `--beast-mode` | Turn on Beast mode. Default off. |
 | `--data /mnt/disk/kairox` | Keep the data on another disk. |
 | `--yes` | Ask nothing; use the options given and the defaults. |
 | `--cassandra-image cassandra:5.0.7` | Pin the Cassandra image (default `cassandra:5.0`). |
@@ -85,6 +88,14 @@ If that password no longer works, see
 Cassandra listens only on a private Docker network, so only the KairoX port
 is reachable from outside. With the `ufw` firewall on, open the port with
 `sudo ufw allow 8080/tcp`.
+
+## Daily history compression
+
+A new installation compresses stored history once a day, so it needs less disk
+and charts over long ranges load faster. No value changes. The **Overview**
+page shows **Daily compression on**. To turn it off, open
+**Jobs → Compress history** and click the switch
+([more](../../api/jobs/#compress-new-history-every-day)).
 
 ## Manage
 
@@ -101,6 +112,9 @@ Unzip the new release and run its `install.sh`. It keeps the data, settings,
 port and passwords. If the new version's default settings differ from
 yours, it leaves your `kairox.toml` alone and puts the new default next to
 it as `kairox.toml.new`.
+
+An upgrade does not turn on [daily history compression](#daily-history-compression):
+the Overview then shows **Daily compression off**, and you decide.
 
 ## Remove
 

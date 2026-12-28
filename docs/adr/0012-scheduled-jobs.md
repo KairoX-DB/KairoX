@@ -31,5 +31,11 @@ clicking a button.
   table, so a schedule could start once per node. Until the cluster has a
   leader (phase 3), run schedules on one node: set
   `[jobs] run_schedules = false` on the others.
+- 2026-12-28: every node now reads the schedule records again every 30 s
+  before it looks for due runs, so a schedule made, paused or deleted on any
+  node counts on the leader. New installations get one schedule by default,
+  daily `pack_blocks`; whether to is decided once and recorded under
+  `defaults/daily-compression` in the job table. Installations with metrics or
+  job records are left as they are.
 - A stored backup passphrase is a secret at rest; anyone who can read the
   security keyspace can read it and open the backups.

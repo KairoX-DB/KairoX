@@ -426,6 +426,8 @@ export const api = {
     `/api/v1/jobs/${encodeURIComponent(id)}/files/${encodeURIComponent(name)}`,
   schedules: () => request<{ schedules: Schedule[] }>('/api/v1/schedules').then((r) => r.schedules),
   createSchedule: (s: NewSchedule) => request<Schedule>('/api/v1/schedules', post(s)),
+  setScheduleEnabled: (id: string, enabled: boolean) =>
+    request<Schedule>(`/api/v1/schedules/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({ enabled }) }),
   deleteSchedule: (id: string) => request<void>(`/api/v1/schedules/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   runSchedule: (id: string) => request<Job>(`/api/v1/schedules/${encodeURIComponent(id)}/run`, post({})),
   rollups: () => request<RollupTask[]>('/api/v1/rollups'),

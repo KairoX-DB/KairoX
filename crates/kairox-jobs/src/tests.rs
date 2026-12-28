@@ -960,3 +960,80 @@ async fn other_nodes_list_finished_jobs_and_name_the_holder() {
 fn sample_sync() -> Arc<dyn Storage> {
     Arc::new(MemoryStore::new())
 }
+
+/// Two nodes on one job table.
+async fn node_on(records: &Arc<dyn SecretStore>, store: Arc<dyn Storage>, dir: &Path) -> Jobs {
+    let mut cfg = JobsConfig::new(dir.to_path_buf());
+    cfg.points_per_sec = 0;
+    let jobs = Jobs::open(store, records.clone(), Arc::new(MemorySecretStore::default()), None, cfg).await.unwrap();
+    jobs.set_packer(Arc::new(FakePacker::default()));
+    jobs
+}
+
+#[tokio::test]
+async fn new_installation_compresses_daily() {
+    let (d1, d2) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let records: Arc<dyn SecretStore> = Arc::new(MemorySecretStore::default());
+    let empty: Arc<dyn Storage> = Arc::new(MemoryStore::new());
+    let (a, b) = (node_on(&records, empty.clone(), d1.path()).await, node_on(&records, empty, d2.path()).await);
+    assert_eq!(a.daily_compression().map(|d| d.on), Some(false));
+    a.compress_by_default().await;
+    b.compress_by_default().await;
+    b.refresh().await;
+    for n in [&a, &b] {
+        let all = n.schedules();
+        assert_eq!(all.len(), 1, "one schedule for the whole cluster");
+        assert!(all[0].enabled && all[0].every_hours == 24 && all[0].next_run > now_ms());
+        assert_eq!(n.daily_compression().map(|d| (d.on, d.failed)), Some((true, false)));
+    }
+    let id = a.schedules()[0].id.clone();
+
+    // Turned off on one node: the other does not run it, nor turn it on again.
+    assert!(!b.set_schedule_enabled(&id, false).await.unwrap().unwrap().enabled);
+    let ran = a.run_schedule(&id).await.unwrap();
+    finish(&a, &ran.id).await;
+    a.refresh().await;
+    assert!(!a.schedules()[0].enabled, "a run does not undo the pause");
+    let later = now_ms() + 100 * 3_600_000;
+    a.run_due(later).await;
+    assert_eq!(a.schedules()[0].last_job.as_deref(), Some(ran.id.as_str()), "paused: nothing started");
+    assert_eq!(a.daily_compression().map(|d| d.on), Some(false));
+
+    // On again, and due: it runs.
+    a.set_schedule_enabled(&id, true).await.unwrap();
+    a.run_due(later).await;
+    let s = a.schedule(&id).unwrap();
+    assert!(s.next_run > later && s.last_job.as_deref() != Some(ran.id.as_str()));
+    finish(&a, s.last_job.as_deref().unwrap()).await;
+
+    // Deleted on one node: gone on the other, and it stays gone.
+    assert!(b.delete_schedule(&id).await.unwrap());
+    a.refresh().await;
+    assert!(a.schedules().is_empty());
+    a.compress_by_default().await;
+    let again = node_on(&records, Arc::new(MemoryStore::new()), d1.path()).await;
+    again.compress_by_default().await;
+    assert!(a.schedules().is_empty() && again.schedules().is_empty());
+    assert!(a.set_schedule_enabled(&id, true).await.unwrap().is_none());
+}
+
+#[tokio::test]
+async fn existing_installation_keeps_its_schedules() {
+    // Data, and no schedule.
+    let dir = tempfile::tempdir().unwrap();
+    let records: Arc<dyn SecretStore> = Arc::new(MemorySecretStore::default());
+    let jobs = node_on(&records, sample().await, dir.path()).await;
+    jobs.compress_by_default().await;
+    assert!(jobs.schedules().is_empty());
+    // Emptied later: still not a new installation.
+    let jobs = node_on(&records, Arc::new(MemoryStore::new()), dir.path()).await;
+    jobs.compress_by_default().await;
+    assert!(jobs.schedules().is_empty());
+
+    // A schedule record from an older version has no `enabled`: it runs.
+    let old = r#"{"id":"x","name":"n","job":{"type":"pack_blocks"},"every_hours":24,"next_run":1,"owner":"admin","created":1,"last_run":null,"last_job":null,"last_error":null}"#;
+    records.put("schedule/x", old).await.unwrap();
+    jobs.refresh().await;
+    assert!(jobs.schedule("x").unwrap().enabled);
+    assert_eq!(jobs.daily_compression().map(|d| d.on), Some(true));
+}
