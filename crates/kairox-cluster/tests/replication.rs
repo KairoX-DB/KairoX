@@ -174,6 +174,9 @@ async fn peer_replays_a_dead_nodes_log(ack: ReplicationAck) {
         .await;
     }
     assert!(other.cluster.replicas().unwrap().list().is_empty(), "only one node holds the copy");
+    // n1 counts a record as sent once the peer's answer is back, a moment
+    // after the peer holds it.
+    until("n1 counts what it sent", 10, || n1.store.replication_stats().is_some_and(|s| s.sent_records >= 300)).await;
     let st = n1.store.replication_stats().unwrap();
     assert_eq!(st.sent_records, 300);
     assert!(st.sent_bytes > 0);
@@ -189,7 +192,8 @@ async fn peer_replays_a_dead_nodes_log(ack: ReplicationAck) {
     .await;
     peer.store.flush(Duration::from_secs(10)).await.unwrap();
     assert_eq!(stored(&db).await, 300, "every write of the dead node is in storage");
-    assert!(peer.cluster.replicas().unwrap().list().is_empty(), "the copy is gone");
+    // Only n1's: the other survivor may have started its own copy here already.
+    assert!(peer.cluster.replicas().unwrap().list().iter().all(|r| r.origin != "n1"), "the copy is gone");
     // Replayed once: nothing more happens on later rounds.
     tokio::time::sleep(Duration::from_millis(500)).await;
     let r = peer.cluster.replicas().unwrap();
