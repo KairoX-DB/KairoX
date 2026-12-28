@@ -42,6 +42,13 @@ In phase 2 every setting will also be editable in the web UI.
 When set, the port serves HTTPS only. Send `SIGHUP` (`systemctl reload
 kairox`) after renewing the files. See [TLS](../../security/tls/).
 
+## `[performance]`
+
+| Key | Default | Meaning |
+|---|---|---|
+| `beast_mode` | `false` | Long queries use every CPU core, one after the other. See [Beast mode](../../guides/beast-mode/) |
+| `long_query_wait_secs` | `60` | In beast mode, how long a long query waits for its turn before it gets 503 |
+
 ## `[storage]`
 
 | Key | Default | Meaning |

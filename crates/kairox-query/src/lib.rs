@@ -47,6 +47,10 @@ pub enum QueryError {
     Storage(kairox_core::Error),
     /// The query read more than [`QueryEnv::max_points`] points.
     TooManyPoints(u64),
+    /// The query read more than [`QueryEnv::long_after`] points and stopped.
+    /// Run it again (with the same `now`) as a long query; `save_as` writes
+    /// the same points twice at worst.
+    Long,
 }
 
 impl From<kairox_core::Error> for QueryError {
@@ -258,6 +262,11 @@ pub struct QueryEnv<'a> {
     /// Most points the query may read (per-caller limit); it stops with
     /// [`QueryError::TooManyPoints`] once its reads pass this.
     pub max_points: Option<u64>,
+    /// Decode on every core; otherwise the query uses one at a time.
+    pub all_cores: bool,
+    /// Stop with [`QueryError::Long`] once a query that aggregates while it
+    /// reads passes this many points.
+    pub long_after: Option<u64>,
 }
 
 /// Metrics of one query read at once. Each runs its own series reads side
@@ -276,6 +285,7 @@ struct Read<'a> {
     /// Points read so far by every metric of the query, and the limit.
     read_points: std::sync::atomic::AtomicU64,
     max_points: Option<u64>,
+    long_after: Option<u64>,
 }
 
 /// [`execute`] with node services.
@@ -295,13 +305,15 @@ pub async fn execute_with<S: Storage + ?Sized>(
         now,
         read_points: Default::default(),
         max_points: env.max_points,
+        long_after: env.long_after,
     };
     // The metrics of one query are independent: read them side by side, as
     // KairosDB does, at most METRICS_AT_ONCE at a time, answers in order.
     // (Futures collected first: a stream with a borrowing closure in it is
     // not provably Send, which spawned callers such as roll-ups need.)
     let reads: Vec<_> = p.metrics.iter().map(|m| run_metric(store, m, p.start, p.end, &read)).collect();
-    let queries: Vec<J> = futures::stream::iter(reads).buffered(METRICS_AT_ONCE).try_collect().await?;
+    let run = futures::stream::iter(reads).buffered(METRICS_AT_ONCE).try_collect();
+    let queries: Vec<J> = kairox_storage::cores::scope(env.all_cores, run).await?;
     Ok(object([("queries", J::Array(queries))]))
 }
 
@@ -363,6 +375,14 @@ impl Read<'_> {
             _ => Ok(()),
         }
     }
+
+    /// [`Read::count`] for points aggregated as they arrive, where a long
+    /// query can still stop cheaply.
+    fn count_streamed(&self, n: u64) -> Result<(), QueryError> {
+        self.count(n)?;
+        let read = self.read_points.load(std::sync::atomic::Ordering::Relaxed);
+        if self.long_after.is_some_and(|max| read > max) { Err(QueryError::Long) } else { Ok(()) }
+    }
 }
 
 /// What the aggregators left of a group's series.
@@ -416,7 +436,7 @@ async fn fold_metric<S: Storage + ?Sized>(
                 let had = f.read;
                 chunks?.into_iter().for_each(|c| f.push(c));
                 counted.fetch_add(f.read - had, std::sync::atomic::Ordering::Relaxed);
-                read.count(f.read - had)?;
+                read.count_streamed(f.read - had)?;
             }
             let points = f.read;
             let mut values = f.finish();
@@ -762,9 +782,28 @@ mod tests {
         let q = || -> QueryRequest {
             serde_json::from_value(json!({"start_absolute": 0, "metrics": [{"name": "a"}, {"name": "b"}]})).unwrap()
         };
-        let env = |n| QueryEnv { cache: None, max_points: Some(n) };
+        let env = |n| QueryEnv { cache: None, max_points: Some(n), ..Default::default() };
         assert!(execute_with(&s, q(), 1000, env(120)).await.is_ok());
         // Both metrics together pass the limit, though each alone does not.
         assert!(matches!(execute_with(&s, q(), 1000, env(100)).await, Err(QueryError::TooManyPoints(100))));
+    }
+
+    #[tokio::test]
+    async fn a_long_query_stops_and_answers_the_same_when_run_again() {
+        let s = MemoryStore::new();
+        let points = (0..600).map(|t| Point::new(t, Value::Long(t))).collect();
+        let tags = [("h".to_string(), "x".to_string())].into();
+        s.write(vec![WriteBatch { name: "a".into(), tags, points }]).await.unwrap();
+        let q = || -> QueryRequest {
+            serde_json::from_value(json!({"start_absolute": 0, "metrics": [{"name": "a", "aggregators": [
+                {"name": "avg", "sampling": {"value": 100, "unit": "milliseconds"}}
+            ]}]}))
+            .unwrap()
+        };
+        let env = |long_after, all_cores| QueryEnv { long_after, all_cores, ..Default::default() };
+        assert!(matches!(execute_with(&s, q(), 1000, env(Some(599), true)).await, Err(QueryError::Long)));
+        let gentle = execute_with(&s, q(), 1000, env(None, false)).await.unwrap();
+        assert_eq!(execute_with(&s, q(), 1000, env(Some(600), true)).await.unwrap(), gentle);
+        assert_eq!(execute_with(&s, q(), 1000, env(None, true)).await.unwrap(), gentle);
     }
 }

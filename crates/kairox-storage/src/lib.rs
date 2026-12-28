@@ -42,6 +42,31 @@ pub struct ScanOptions {
     pub split_reads: Option<bool>,
 }
 
+/// How many cores a query may use to decode what it reads. A query runs
+/// inside [`cores::scope`]; stores take a [`cores::permit`] for each piece
+/// of work they hand to another thread.
+pub mod cores {
+    use std::sync::Arc;
+    use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+
+    tokio::task_local! {
+        static DECODERS: Option<Arc<Semaphore>>;
+    }
+
+    /// Run `f` decoding on every core (`all`), or on one at a time.
+    pub async fn scope<F: std::future::Future>(all: bool, f: F) -> F::Output {
+        let one = (!all).then(|| Arc::new(Semaphore::new(1)));
+        DECODERS.scope(one, f).await
+    }
+
+    /// Wait until the current query may start another decoder; hold the
+    /// result while decoding. `None`: no limit.
+    pub async fn permit() -> Option<OwnedSemaphorePermit> {
+        let slots = DECODERS.try_with(Clone::clone).ok().flatten()?;
+        slots.acquire_owned().await.ok()
+    }
+}
+
 /// Answers that are not complete because the storage backend could not be
 /// read (it was down) and only the points still in the write-ahead log were
 /// returned. A caller runs a query inside [`partial::scope`] and learns

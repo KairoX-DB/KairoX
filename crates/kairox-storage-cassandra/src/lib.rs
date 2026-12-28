@@ -980,8 +980,10 @@ impl CassandraStore {
             .map(move |((row, from, to), slot)| async move {
                 let blocks = read_raw_blocks(c, &c.st.sel_blocks, id, row, from, to);
                 let (rows, blocks) = futures::try_join!(read_rows(c, id, row, from, to), blocks)?;
-                // Decoding is all CPU: spread it over the cores.
+                // Decoding is all CPU: spread it over the cores the query may use.
+                let core = kairox_storage::cores::permit().await;
                 let chunks = tokio::task::spawn_blocking(move || {
+                    let _core = core;
                     let chunks = blocks.into_iter().filter_map(|(start, data)| {
                         let mut chunk = checked(blocks::decode_chunk(&data), id, start)?;
                         chunk.clip(from, to);

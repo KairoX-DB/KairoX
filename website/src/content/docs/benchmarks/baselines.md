@@ -64,6 +64,9 @@ panel over four years needs) and gets 4,383 values back.
 | Compressed hours | 1 year | 19.8 M | 4.7 to 5.7 s | 0.43 to 0.49 s |
 | Rows, not compressed yet | 30 days | 1.62 M | not measured | 1.0 to 1.3 s |
 
+The times under Now are with [beast mode](../../guides/beast-mode/) on. With it
+off, its default, the four years take 2.1 to 2.4 s.
+
 Measured 2026-12-28 over HTTP on a 4-CPU cloud VM with 16 GB that also ran
 Cassandra 5.0.7 (3 GB heap). The timestamps jitter and the values are random
 walks, so a block holds 7.9 bytes a point; steadier signals are smaller. Peak

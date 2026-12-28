@@ -36,10 +36,14 @@ All notable changes to KairoX are recorded here. The format follows
 - Aggregates over long ranges of compressed history are about 10 times faster and
   need far less memory: points are averaged (or summed, counted, ...) while they
   are read instead of being collected first. The daily average of 79 million
-  readings over four years went from 20 s to under 2 s. Answers are the same.
+  readings over four years went from 20 s to about 2 s. Answers are the same.
 
 ### Added
 
+- **Beast mode** (Settings → Performance, off by default): long queries use every
+  CPU core and run one after the other, so they no longer block short ones. The
+  Overview shows a label while it is on. See the
+  [guide](https://kairox-db.github.io/KairoX/guides/beast-mode/).
 - Query Explorer: **Query time** (the work on the server) and **Response time**
   (until the chart is on the screen) in place of one number. Query answers
   carry the query time in the `Server-Timing` header.

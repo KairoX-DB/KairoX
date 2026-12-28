@@ -450,6 +450,8 @@ async fn main() -> ExitCode {
             .max_concurrent_queries
             .unwrap_or(kairox_api::Limits::default().max_concurrent_queries),
         query_queue_timeout: Duration::from_secs(cfg.http.query_queue_timeout_secs),
+        beast_mode: cfg.performance.beast_mode,
+        long_query_wait: Duration::from_secs(cfg.performance.long_query_wait_secs),
         max_clock_drift: Duration::from_secs(cfg.http.max_clock_drift_secs),
         query_cache_points: cfg.http.query_cache_points,
         stamp_server_time: cfg.http.stamp_server_time,
@@ -805,6 +807,16 @@ fn wire_live_settings(api: &Arc<kairox_api::Api>, settings: &kairox_api::setting
     let a = api.clone();
     settings.on_change("http.query_queue_timeout_secs", move |v| {
         a.set_query_queue_timeout(secs(v)?);
+        Ok(())
+    });
+    let a = api.clone();
+    settings.on_change("performance.beast_mode", move |v| {
+        a.set_beast_mode(v.as_bool().ok_or_else(|| "not true or false".to_string())?);
+        Ok(())
+    });
+    let a = api.clone();
+    settings.on_change("performance.long_query_wait_secs", move |v| {
+        a.set_long_query_wait(secs(v)?);
         Ok(())
     });
     let a = api.clone();
