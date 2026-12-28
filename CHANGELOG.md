@@ -23,6 +23,8 @@ All notable changes to KairoX are recorded here. The format follows
 
 ### Added
 
+- Docs: **Lost admin password**, how to look up the saved password or reset it
+  from the server without losing data.
 - **Per-series and across-series aggregation.** With the new query field
   `across_series`, the aggregators run on each series on its own, then the
   series are combined per time slot by `avg`, `min`, `max`, `sum` or `count`,
