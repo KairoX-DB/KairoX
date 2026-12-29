@@ -45,7 +45,7 @@ const permLabel = (p: Permission) => PERMISSIONS.find((x) => x.value === p)?.lab
 const MODE_TEXT: Record<AccessMode, { title: string; text: string; rules: string }> = {
   passwordless: {
     title: 'Passwordless',
-    text: 'Anyone who can reach the server can read and write every metric, like KairosDB. Only the security and admin pages need a sign-in.',
+    text: 'Anyone who can reach the server can read and write every metric. Only the security and admin pages need a sign-in.',
     rules: 'Rules are kept but not enforced in passwordless mode. Switch to mixed or authenticated mode to use them.',
   },
   mixed: {

@@ -133,7 +133,6 @@ only the data API and `/metrics`.
 ## Running queries and kill query (KairoX extension)
 
 An administrator can list the queries running on a node and stop one.
-KairosDB 1.3 has no equivalent.
 
 ```
 GET /api/v1/queries

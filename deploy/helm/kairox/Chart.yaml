@@ -1,6 +1,6 @@
 apiVersion: v2
 name: kairox
-description: KairoX time series database (KairosDB compatible) on Kubernetes, as one all-in-one StatefulSet or as separate ingest, query and coordinator workloads.
+description: KairoX Historian, the new-generation time series historian, on Kubernetes, as one all-in-one StatefulSet or as separate ingest, query and coordinator workloads.
 type: application
 version: 0.1.0
 # The image tag when image.tag is not set. Releases move `latest`, so this

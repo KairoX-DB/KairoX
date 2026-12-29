@@ -73,7 +73,7 @@ export default function Layout() {
       <div aria-hidden="true" className="kx-orb kx-orb-a" />
       <div aria-hidden="true" className="kx-orb kx-orb-b" />
       <nav className="kx-top kx-glass" aria-label="Main menu">
-        <Link to="/" className="kx-brand" aria-label="KairoX home" title={version.data?.version}>
+        <Link to="/" className="kx-brand" aria-label="KairoX Historian home" title={version.data?.version}>
           <Logo />
           KairoX
         </Link>

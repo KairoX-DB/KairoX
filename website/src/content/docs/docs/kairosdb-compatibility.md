@@ -7,6 +7,9 @@ KairoX aims to be a drop-in replacement for KairosDB 1.3. Clients that use the
 public REST API should work unchanged. Clients that write over KairosDB's
 telnet protocol need to switch to REST (see below).
 
+An older [speed comparison](../../benchmarks/kairosdb/) of the two is kept as an
+archive.
+
 ## What stays the same
 
 | Area | Notes |

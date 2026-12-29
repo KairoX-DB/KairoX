@@ -106,7 +106,7 @@ run_rollups = true                    # roll-up tasks; with several nodes, true 
 # service_account_key = "..."         # GCS, the JSON key
 
 [security]
-# passwordless: anyone who can reach the port reads and writes (KairosDB behaviour)
+# passwordless: anyone who can reach the port reads and writes
 # mixed:        open, except metrics named by an access rule (Security > Metric access)
 # authenticated: every data request needs a user or API key; rules grant access
 # The admin password is always required for admin pages and APIs. On first

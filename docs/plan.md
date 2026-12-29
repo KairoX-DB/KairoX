@@ -1,7 +1,7 @@
 # KairoX development plan
 
-KairoX rebuilds KairosDB in Rust as an industrial-grade, Linux-first
-time-series historian. This page is the working plan in the repo; the full
+KairoX Historian is a new-generation, industrial-grade, Linux-first
+time-series historian in Rust. This page is the working plan in the repo; the full
 design rationale is in the project's build-plan document, and decisions are
 recorded in [adr/](adr/).
 

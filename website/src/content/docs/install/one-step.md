@@ -54,7 +54,7 @@ On a first install it asks four questions; press Enter to keep a default:
 
 - the **data folder** (default `/var/lib/kairox`; put it on your largest disk),
 - the **port** for the web UI and API (default 8080),
-- whether every data request needs a **login or API key** (default no, like KairosDB),
+- whether every data request needs a **login or API key** (default no),
 - whether to turn on [**Beast mode**](../../guides/beast-mode/) (default no). It lets charts over
   years of history use every CPU core. You can change it later in **Settings → Performance**.
 
@@ -79,7 +79,7 @@ If that password no longer works, see
 | Option | Meaning |
 |---|---|
 | `--port 8081` | Serve the web UI and API on another port (default 8080). |
-| `--secure` | Every data request needs a login or the API key. The default is open access, like KairosDB. |
+| `--secure` | Every data request needs a login or the API key. The default is open access. |
 | `--beast-mode` | Turn on Beast mode. Default off. |
 | `--data /mnt/disk/kairox` | Keep the data on another disk. |
 | `--yes` | Ask nothing; use the options given and the defaults. |

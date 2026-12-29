@@ -1,5 +1,5 @@
 [Unit]
-Description=KairoX time-series historian
+Description=KairoX Historian
 Documentation=https://github.com/bisudw/KairoX
 After=network-online.target
 Wants=network-online.target

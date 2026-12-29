@@ -175,8 +175,7 @@ your hardware, also when they are worse.
 - **Generated data, one machine, one Cassandra node.** Real meters compress
   differently, and other hardware gives other times. With only four cores, this
   test cannot say how much a larger server gains.
-- **It compares KairoX with KairoX.** It says nothing about other databases. For
-  KairosDB, see [KairoX vs KairosDB](../kairosdb/).
+- **It compares KairoX with KairoX.** It says nothing about other databases.
 
 ## Earlier numbers
 
