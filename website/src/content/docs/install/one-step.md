@@ -14,6 +14,12 @@ The easiest way to run KairoX. Every release has a zip per CPU type on
 Each has a `.tar.gz` twin and `.sha256` checksums. The zip holds the KairoX
 Docker image, a Compose file and the installer.
 
+Watch the whole install (2 minutes), or follow the steps below:
+
+<div class="kx-video">
+  <iframe src="https://www.youtube-nocookie.com/embed/f5PdeoFZbV8" title="Video: install KairoX in 3 commands" loading="lazy" referrerpolicy="strict-origin-when-cross-origin" allow="encrypted-media; picture-in-picture; fullscreen" allowfullscreen></iframe>
+</div>
+
 ## Step by step
 
 1. **Download** the zip for your server's CPU (check with `uname -m`:

@@ -9,6 +9,12 @@ joins one storage cluster, so the disk space of all servers adds up. You do
 it all in the web UI with a one-time key. No config files to edit and
 nothing to type on the command line.
 
+Watch it done in 3 steps (2 minutes), then follow the details below:
+
+<div class="kx-video">
+  <iframe src="https://www.youtube-nocookie.com/embed/8AYnjXaDV0s" title="Video: a KairoX cluster in 3 steps" loading="lazy" referrerpolicy="strict-origin-when-cross-origin" allow="encrypted-media; picture-in-picture; fullscreen" allowfullscreen></iframe>
+</div>
+
 ## Before you start
 
 - Install KairoX on every server with the install bundle (see
