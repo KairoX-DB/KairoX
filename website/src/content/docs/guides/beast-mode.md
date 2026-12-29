@@ -58,10 +58,13 @@ values.
 
 | | Off | On |
 |---|---|---|
-| One chart on its own | 2.2 s | 1.7 s |
-| First of the eight charts | 10.4 s | 2.0 s |
-| Last of the eight charts | 10.4 s | 12.4 s |
-| Small charts opened meanwhile | some refused after 10 s | about 0.1 s each |
+| One chart on its own | 1.6 s | 1.4 s |
+| First of the eight charts | 8.9 s | 1.6 s |
+| Last of the eight charts | 9.0 s | 11.9 s |
+| Small charts opened meanwhile | typically 8.7 s | typically 0.07 s |
+
+The [test report](../../benchmarks/long-range/) has the hardware, the script and
+the steps to repeat this.
 
 So the first people get their chart much sooner, the last one waits a little
 longer, and everyday dashboards keep working.
@@ -97,7 +100,8 @@ It helps most with history packed by the
 [Compress history job](../../architecture/storage/#compressed-point-blocks),
 which new installations run [once a day](../../api/jobs/#compress-new-history-every-day).
 Readings that are not packed yet are limited by how fast Cassandra hands them
-out, not by the CPU.
+out, not by the CPU. The same goes for a while after you pack a large amount of old
+history at once, [until Cassandra has cleaned up the old rows](../../architecture/storage/#compressed-point-blocks).
 
 ## In the config file
 

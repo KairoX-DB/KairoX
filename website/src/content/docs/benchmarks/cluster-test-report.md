@@ -158,6 +158,52 @@ setup advertised the wrong network address.
    (found by the gate, see above). Only a batch Cassandra rejects is set
    aside now; a new test checks that timeouts never are.
 
+## Repeat it yourself
+
+You need three or four Linux servers in one network (ours had 8 vCPU and 16 GB
+each) and a computer with SSH access to them. The tests stop servers and fill
+disks, so use servers that hold nothing else.
+
+**The phase 4 tests and the 280,000 points/s gate**, about 50 minutes without
+anyone watching:
+
+1. Install the same release on every server with
+   [`install.sh`](../../install/one-step/) and
+   [join them into one cluster](../../install/cluster-setup/).
+2. On your computer, with Git, Rust and Python 3.10 or newer:
+
+   ```sh
+   git clone https://github.com/KairoX-DB/KairoX.git
+   cd KairoX
+   cargo build --release -p kairox-loadgen
+   python3 tools/cluster-test/run.py --servers 10.0.0.11,10.0.0.12,10.0.0.13 \
+       --ssh-key ~/.ssh/id_ed25519 --rf 2 phase4
+   ```
+
+3. Read `cluster-test-results/<time>/summary.txt`: one line per test with
+   `PASS` or `FAIL` and its numbers. The log of each test is next to it.
+
+On smaller servers, lower the load with `KX_GATE_RATE` (points per second) and
+`KX_GATE_SECS`.
+
+This command runs P2, P4, P6, P8 and the gate. The other phase 4 tests in the
+table were run separately.
+
+**The phase 3 tests** (T1 to T8 and F1 to F4) start their own KairoX processes
+from a `hosts.json` file:
+
+```sh
+python3 tools/cluster-test/run.py hosts.json setup
+python3 tools/cluster-test/run.py hosts.json all
+python3 tools/cluster-test/run.py hosts.json teardown
+```
+
+The [tool's README](https://github.com/KairoX-DB/KairoX/blob/main/tools/cluster-test/README.md)
+has every option and says what each test checks. The format of `hosts.json` is at
+the top of
+[`run.py`](https://github.com/KairoX-DB/KairoX/blob/main/tools/cluster-test/run.py).
+We have not repeated these tests on KairoX 1.1.0 yet.
+
 ## Limits of this test
 
 - The failure tests (F1–F4, T1–T8) ran with one Cassandra node: they are

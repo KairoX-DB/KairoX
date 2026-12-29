@@ -56,8 +56,22 @@ Compressed hours are also much faster to read. A query whose first
 aggregator has a sampling (`avg` per day, say) is folded while it is read,
 hour by hour, so four years of readings need memory for a few
 weeks of them. Points still stored as rows go through the same path, but
-Cassandra hands rows out far more slowly than blocks. Numbers are in
-[Engine benchmark baselines](../../benchmarks/baselines/#long-ranges-from-cassandra).
+Cassandra hands rows out far more slowly than blocks. Numbers are in the
+[79 million readings report](../../benchmarks/long-range/).
+
+After you pack a large amount of old history, the replaced rows stay on disk until
+Cassandra compacts its files, and reading that history stays slow until then. In
+the report's test, a query over 79 million readings took 26 s before the compaction
+and 1.6 s after. To compact right away, on each server:
+
+```sh
+docker exec kairox-cassandra-1 nodetool flush kairox
+docker exec kairox-cassandra-1 nodetool compact kairox
+```
+
+It needs free disk space about as large as the stored data, and keeps the disk busy
+while it runs.
+
 [Beast mode](../../guides/beast-mode/) unpacks on every core instead of one.
 Queries that pool several series in one group, split points by time, value
 or bin, set a `limit` without `across_series` or ask for `cache_time` still

@@ -1,0 +1,689 @@
+{
+ "about": "compare_kairosdb.py --split --skip-ingest after flush and compaction, 29 December 2026, 4 vCPU / 16 GB cloud VM, deploy/test-server containers. See website/src/content/docs/benchmarks/kairosdb.md",
+ "ingest_seconds_until_readable": {
+  "KairoX 1.1.0, one meter": 4.43,
+  "KairosDB, one meter": 6.83,
+  "KairoX 1.1.0, ten meters": 30.79,
+  "KairosDB, ten meters": 47.74
+ },
+ "KairoX 1.1.0, one meter": [
+  {
+   "query": "Raw, 1 metric, 1 day",
+   "KairoX": {
+    "median_ms": 5.0,
+    "p95_ms": 6.8,
+    "points": 1440,
+    "first": 44.948
+   },
+   "KairosDB": {
+    "median_ms": 7.4,
+    "p95_ms": 9.7,
+    "points": 1440,
+    "first": 44.948
+   },
+   "KairoX split": {
+    "median_ms": 5.1,
+    "p95_ms": 7.6,
+    "points": 1440,
+    "first": 44.948
+   }
+  },
+  {
+   "query": "Raw, 1 metric, month",
+   "KairoX": {
+    "median_ms": 49.4,
+    "p95_ms": 63.9,
+    "points": 43035,
+    "first": 44.222
+   },
+   "KairosDB": {
+    "median_ms": 69.4,
+    "p95_ms": 98.3,
+    "points": 43035,
+    "first": 44.222
+   },
+   "KairoX split": {
+    "median_ms": 41.0,
+    "p95_ms": 50.0,
+    "points": 43035,
+    "first": 44.222
+   }
+  },
+  {
+   "query": "Raw, 10 metrics, month",
+   "KairoX": {
+    "median_ms": 378.8,
+    "p95_ms": 424.8,
+    "points": 430350,
+    "first": 230.757
+   },
+   "KairosDB": {
+    "median_ms": 632.7,
+    "p95_ms": 705.0,
+    "points": 430350,
+    "first": 230.757
+   },
+   "KairoX split": {
+    "median_ms": 342.1,
+    "p95_ms": 431.2,
+    "points": 430350,
+    "first": 230.757
+   }
+  },
+  {
+   "query": "Avg 1 h, month",
+   "KairoX": {
+    "median_ms": 30.0,
+    "p95_ms": 38.8,
+    "points": 720,
+    "first": 45.326699999999995
+   },
+   "KairosDB": {
+    "median_ms": 45.0,
+    "p95_ms": 56.4,
+    "points": 720,
+    "first": 45.326699999999995
+   },
+   "KairoX split": {
+    "median_ms": 21.5,
+    "p95_ms": 28.4,
+    "points": 720,
+    "first": 45.326699999999995
+   }
+  },
+  {
+   "query": "Daily max of 15-min demand",
+   "KairoX": {
+    "median_ms": 31.3,
+    "p95_ms": 38.2,
+    "points": 31,
+    "first": 47.7922
+   },
+   "KairosDB": {
+    "median_ms": 45.4,
+    "p95_ms": 54.8,
+    "points": 31,
+    "first": 47.7922
+   },
+   "KairoX split": {
+    "median_ms": 20.8,
+    "p95_ms": 27.4,
+    "points": 31,
+    "first": 47.7922
+   }
+  },
+  {
+   "query": "Avg 1 h, 5 metrics",
+   "KairoX": {
+    "median_ms": 90.8,
+    "p95_ms": 125.8,
+    "points": 3600,
+    "first": 229.54520000000002
+   },
+   "KairosDB": {
+    "median_ms": 214.9,
+    "p95_ms": 234.1,
+    "points": 3600,
+    "first": 229.54520000000002
+   },
+   "KairoX split": {
+    "median_ms": 93.4,
+    "p95_ms": 116.4,
+    "points": 3600,
+    "first": 229.54520000000002
+   }
+  },
+  {
+   "query": "Group by tag + avg 1 day",
+   "KairoX": {
+    "median_ms": 32.2,
+    "p95_ms": 42.3,
+    "points": 31,
+    "first": 76.25779393939398
+   },
+   "KairosDB": {
+    "median_ms": 46.4,
+    "p95_ms": 55.6,
+    "points": 31,
+    "first": 76.25779393939398
+   },
+   "KairoX split": {
+    "median_ms": 21.9,
+    "p95_ms": 32.2,
+    "points": 31,
+    "first": 76.25779393939398
+   }
+  },
+  {
+   "query": "P95 per day",
+   "KairoX": {
+    "median_ms": 32.2,
+    "p95_ms": 42.0,
+    "points": 31,
+    "first": 232.33445
+   },
+   "KairosDB": {
+    "median_ms": 48.7,
+    "p95_ms": 67.6,
+    "points": 31,
+    "first": 232.33445
+   },
+   "KairoX split": {
+    "median_ms": 21.8,
+    "p95_ms": 29.6,
+    "points": 31,
+    "first": 232.33445
+   }
+  }
+ ],
+ "KairoX 1.1.0, ten meters": [
+  {
+   "query": "Raw, 1 metric, 1 day",
+   "KairoX": {
+    "median_ms": 14.1,
+    "p95_ms": 17.5,
+    "points": 14400,
+    "first": 39.944
+   },
+   "KairosDB": {
+    "median_ms": 21.7,
+    "p95_ms": 25.5,
+    "points": 14400,
+    "first": 24.474
+   },
+   "KairoX split": {
+    "median_ms": 15.7,
+    "p95_ms": 20.3,
+    "points": 14400,
+    "first": 39.944
+   }
+  },
+  {
+   "query": "Raw, 1 metric, month",
+   "KairoX": {
+    "median_ms": 388.5,
+    "p95_ms": 474.2,
+    "points": 431835,
+    "first": 41.454
+   },
+   "KairosDB": {
+    "median_ms": 456.0,
+    "p95_ms": 516.6,
+    "points": 431835,
+    "first": 19.824
+   },
+   "KairoX split": {
+    "median_ms": 408.7,
+    "p95_ms": 482.6,
+    "points": 431835,
+    "first": 41.454
+   }
+  },
+  {
+   "query": "Raw, 10 metrics, month",
+   "KairoX": {
+    "median_ms": 4464.6,
+    "p95_ms": 5668.1,
+    "points": 4318350,
+    "first": 229.803
+   },
+   "KairosDB": {
+    "median_ms": 4705.4,
+    "p95_ms": 5073.1,
+    "points": 4318350,
+    "first": 227.02
+   },
+   "KairoX split": {
+    "median_ms": 4439.7,
+    "p95_ms": 4738.2,
+    "points": 4318350,
+    "first": 229.803
+   }
+  },
+  {
+   "query": "Avg 1 h, month",
+   "KairoX": {
+    "median_ms": 235.6,
+    "p95_ms": 284.1,
+    "points": 721,
+    "first": 46.513603333333336
+   },
+   "KairosDB": {
+    "median_ms": 230.8,
+    "p95_ms": 253.8,
+    "points": 721,
+    "first": 46.51360333333333
+   },
+   "KairoX split": {
+    "median_ms": 222.6,
+    "p95_ms": 264.3,
+    "points": 721,
+    "first": 46.513603333333336
+   }
+  },
+  {
+   "query": "Daily max of 15-min demand",
+   "KairoX": {
+    "median_ms": 235.3,
+    "p95_ms": 282.5,
+    "points": 31,
+    "first": 47.24123333333331
+   },
+   "KairosDB": {
+    "median_ms": 227.6,
+    "p95_ms": 251.9,
+    "points": 31,
+    "first": 47.24123333333332
+   },
+   "KairoX split": {
+    "median_ms": 219.7,
+    "p95_ms": 256.5,
+    "points": 31,
+    "first": 47.24123333333331
+   }
+  },
+  {
+   "query": "Avg 1 h, 5 metrics",
+   "KairoX": {
+    "median_ms": 1085.5,
+    "p95_ms": 1257.9,
+    "points": 3605,
+    "first": 229.4720433333331
+   },
+   "KairosDB": {
+    "median_ms": 1145.5,
+    "p95_ms": 1201.6,
+    "points": 3605,
+    "first": 229.47204333333312
+   },
+   "KairoX split": {
+    "median_ms": 1167.6,
+    "p95_ms": 1327.7,
+    "points": 3605,
+    "first": 229.4720433333331
+   }
+  },
+  {
+   "query": "Group by tag + avg 1 day",
+   "KairoX": {
+    "median_ms": 84.4,
+    "p95_ms": 102.7,
+    "points": 155,
+    "first": 76.25779393939398
+   },
+   "KairosDB": {
+    "median_ms": 113.7,
+    "p95_ms": 126.5,
+    "points": 155,
+    "first": 76.25779393939398
+   },
+   "KairoX split": {
+    "median_ms": 88.0,
+    "p95_ms": 103.5,
+    "points": 155,
+    "first": 76.25779393939398
+   }
+  },
+  {
+   "query": "P95 per day",
+   "KairoX": {
+    "median_ms": 225.6,
+    "p95_ms": 281.0,
+    "points": 31,
+    "first": 232.28995
+   },
+   "KairosDB": {
+    "median_ms": 253.3,
+    "p95_ms": 288.8,
+    "points": 31,
+    "first": 232.1376
+   },
+   "KairoX split": {
+    "median_ms": 236.3,
+    "p95_ms": 271.7,
+    "points": 31,
+    "first": 232.28995
+   }
+  }
+ ],
+ "KairoX 1.0.4, one meter": [
+  {
+   "query": "Raw, 1 metric, 1 day",
+   "KairoX": {
+    "median_ms": 3.8,
+    "p95_ms": 4.9,
+    "points": 1440,
+    "first": 44.948
+   },
+   "KairosDB": {
+    "median_ms": 5.4,
+    "p95_ms": 6.5,
+    "points": 1440,
+    "first": 44.948
+   },
+   "KairoX split": {
+    "median_ms": 3.6,
+    "p95_ms": 4.3,
+    "points": 1440,
+    "first": 44.948
+   }
+  },
+  {
+   "query": "Raw, 1 metric, month",
+   "KairoX": {
+    "median_ms": 44.9,
+    "p95_ms": 50.7,
+    "points": 43035,
+    "first": 44.222
+   },
+   "KairosDB": {
+    "median_ms": 60.2,
+    "p95_ms": 73.2,
+    "points": 43035,
+    "first": 44.222
+   },
+   "KairoX split": {
+    "median_ms": 33.9,
+    "p95_ms": 50.9,
+    "points": 43035,
+    "first": 44.222
+   }
+  },
+  {
+   "query": "Raw, 10 metrics, month",
+   "KairoX": {
+    "median_ms": 329.2,
+    "p95_ms": 401.7,
+    "points": 430350,
+    "first": 230.757
+   },
+   "KairosDB": {
+    "median_ms": 604.9,
+    "p95_ms": 645.2,
+    "points": 430350,
+    "first": 230.757
+   },
+   "KairoX split": {
+    "median_ms": 339.7,
+    "p95_ms": 383.2,
+    "points": 430350,
+    "first": 230.757
+   }
+  },
+  {
+   "query": "Avg 1 h, month",
+   "KairoX": {
+    "median_ms": 30.4,
+    "p95_ms": 32.9,
+    "points": 720,
+    "first": 45.326699999999995
+   },
+   "KairosDB": {
+    "median_ms": 41.9,
+    "p95_ms": 47.1,
+    "points": 720,
+    "first": 45.326699999999995
+   },
+   "KairoX split": {
+    "median_ms": 20.0,
+    "p95_ms": 23.0,
+    "points": 720,
+    "first": 45.326699999999995
+   }
+  },
+  {
+   "query": "Daily max of 15-min demand",
+   "KairoX": {
+    "median_ms": 31.1,
+    "p95_ms": 34.9,
+    "points": 31,
+    "first": 47.7922
+   },
+   "KairosDB": {
+    "median_ms": 43.7,
+    "p95_ms": 49.8,
+    "points": 31,
+    "first": 47.7922
+   },
+   "KairoX split": {
+    "median_ms": 21.0,
+    "p95_ms": 24.7,
+    "points": 31,
+    "first": 47.7922
+   }
+  },
+  {
+   "query": "Avg 1 h, 5 metrics",
+   "KairoX": {
+    "median_ms": 91.5,
+    "p95_ms": 106.3,
+    "points": 3600,
+    "first": 229.54520000000002
+   },
+   "KairosDB": {
+    "median_ms": 205.6,
+    "p95_ms": 234.3,
+    "points": 3600,
+    "first": 229.54520000000002
+   },
+   "KairoX split": {
+    "median_ms": 85.1,
+    "p95_ms": 100.9,
+    "points": 3600,
+    "first": 229.54520000000002
+   }
+  },
+  {
+   "query": "Group by tag + avg 1 day",
+   "KairoX": {
+    "median_ms": 30.0,
+    "p95_ms": 33.4,
+    "points": 31,
+    "first": 76.25779393939398
+   },
+   "KairosDB": {
+    "median_ms": 42.2,
+    "p95_ms": 47.0,
+    "points": 31,
+    "first": 76.25779393939398
+   },
+   "KairoX split": {
+    "median_ms": 20.4,
+    "p95_ms": 24.7,
+    "points": 31,
+    "first": 76.25779393939398
+   }
+  },
+  {
+   "query": "P95 per day",
+   "KairoX": {
+    "median_ms": 32.0,
+    "p95_ms": 35.0,
+    "points": 31,
+    "first": 232.33445
+   },
+   "KairosDB": {
+    "median_ms": 44.9,
+    "p95_ms": 49.2,
+    "points": 31,
+    "first": 232.33445
+   },
+   "KairoX split": {
+    "median_ms": 21.5,
+    "p95_ms": 24.8,
+    "points": 31,
+    "first": 232.33445
+   }
+  }
+ ],
+ "KairoX 1.0.4, ten meters": [
+  {
+   "query": "Raw, 1 metric, 1 day",
+   "KairoX": {
+    "median_ms": 12.6,
+    "p95_ms": 15.7,
+    "points": 14400,
+    "first": 39.944
+   },
+   "KairosDB": {
+    "median_ms": 18.1,
+    "p95_ms": 21.2,
+    "points": 14400,
+    "first": 24.474
+   },
+   "KairoX split": {
+    "median_ms": 13.7,
+    "p95_ms": 17.4,
+    "points": 14400,
+    "first": 39.944
+   }
+  },
+  {
+   "query": "Raw, 1 metric, month",
+   "KairoX": {
+    "median_ms": 370.7,
+    "p95_ms": 399.7,
+    "points": 431835,
+    "first": 41.454
+   },
+   "KairosDB": {
+    "median_ms": 441.7,
+    "p95_ms": 505.4,
+    "points": 431835,
+    "first": 19.824
+   },
+   "KairoX split": {
+    "median_ms": 373.1,
+    "p95_ms": 464.3,
+    "points": 431835,
+    "first": 41.454
+   }
+  },
+  {
+   "query": "Raw, 10 metrics, month",
+   "KairoX": {
+    "median_ms": 4379.1,
+    "p95_ms": 5492.3,
+    "points": 4318350,
+    "first": 229.803
+   },
+   "KairosDB": {
+    "median_ms": 4594.8,
+    "p95_ms": 4765.6,
+    "points": 4318350,
+    "first": 227.02
+   },
+   "KairoX split": {
+    "median_ms": 4499.1,
+    "p95_ms": 4787.1,
+    "points": 4318350,
+    "first": 229.803
+   }
+  },
+  {
+   "query": "Avg 1 h, month",
+   "KairoX": {
+    "median_ms": 207.0,
+    "p95_ms": 225.6,
+    "points": 721,
+    "first": 46.513603333333336
+   },
+   "KairosDB": {
+    "median_ms": 211.5,
+    "p95_ms": 232.1,
+    "points": 721,
+    "first": 46.51360333333333
+   },
+   "KairoX split": {
+    "median_ms": 232.9,
+    "p95_ms": 277.1,
+    "points": 721,
+    "first": 46.513603333333336
+   }
+  },
+  {
+   "query": "Daily max of 15-min demand",
+   "KairoX": {
+    "median_ms": 200.1,
+    "p95_ms": 224.0,
+    "points": 31,
+    "first": 47.24123333333331
+   },
+   "KairosDB": {
+    "median_ms": 212.2,
+    "p95_ms": 233.0,
+    "points": 31,
+    "first": 47.24123333333332
+   },
+   "KairoX split": {
+    "median_ms": 225.1,
+    "p95_ms": 271.2,
+    "points": 31,
+    "first": 47.24123333333331
+   }
+  },
+  {
+   "query": "Avg 1 h, 5 metrics",
+   "KairoX": {
+    "median_ms": 1089.1,
+    "p95_ms": 1228.3,
+    "points": 3605,
+    "first": 229.4720433333331
+   },
+   "KairosDB": {
+    "median_ms": 1110.1,
+    "p95_ms": 1229.2,
+    "points": 3605,
+    "first": 229.47204333333312
+   },
+   "KairoX split": {
+    "median_ms": 1164.5,
+    "p95_ms": 1316.1,
+    "points": 3605,
+    "first": 229.4720433333331
+   }
+  },
+  {
+   "query": "Group by tag + avg 1 day",
+   "KairoX": {
+    "median_ms": 92.2,
+    "p95_ms": 117.1,
+    "points": 155,
+    "first": 76.25779393939398
+   },
+   "KairosDB": {
+    "median_ms": 118.3,
+    "p95_ms": 171.3,
+    "points": 155,
+    "first": 76.25779393939398
+   },
+   "KairoX split": {
+    "median_ms": 96.1,
+    "p95_ms": 114.3,
+    "points": 155,
+    "first": 76.25779393939398
+   }
+  },
+  {
+   "query": "P95 per day",
+   "KairoX": {
+    "median_ms": 224.1,
+    "p95_ms": 258.8,
+    "points": 31,
+    "first": 232.28995
+   },
+   "KairosDB": {
+    "median_ms": 243.7,
+    "p95_ms": 297.3,
+    "points": 31,
+    "first": 232.15865
+   },
+   "KairoX split": {
+    "median_ms": 240.7,
+    "p95_ms": 258.4,
+    "points": 31,
+    "first": 232.28995
+   }
+  }
+ ]
+}

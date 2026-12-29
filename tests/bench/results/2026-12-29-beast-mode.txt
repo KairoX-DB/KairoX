@@ -1,0 +1,111 @@
+# Output of tests/bench/beast_mode.py, 29 December 2026, 4 vCPU cloud VM (see website/src/content/docs/benchmarks/long-range.md).
+# '==' lines are section marks with the time (UTC). 'cold' = both services restarted and the file cache dropped.
+
+== load [01:22:40]
+  bench79m.meter1.power_w: 13,000,000
+  bench79m.meter3.power_w: 12,500,000
+  bench79m.meter2.power_w: 12,140,000
+  bench79m.meter1.power_w: 26,140,000
+  bench79m.meter3.power_w: 24,900,000
+  bench79m.meter2.power_w: 24,700,000
+79,009,185 readings generated and accepted in 64 s (1,239,587/s)
+all of them stored in Cassandra after 187 s
+== pack [01:25:47]
+waiting 90 s, so that the job takes every reading
+job succeeded after 198 s
+  "block_bytes": 623321924,
+  "kept_rows": 0,
+  "points": 79009185,
+  "ratio": 2.1548353960994318,
+  "row_bytes": 1343156145,
+== cleanup [01:30:35]
+1.1G	/var/lib/kairox/cassandra/data/kairox
+== 1.0.4 [01:31:25]
+KairoX 1.0.4, 4 CPUs, Beast mode not in this version
+1461 days, average per day of 3 meters, 79,009,185 readings:
+  first run  18.79 s   wrong averages: 0 of 4,383
+  run 1      19.15 s   wrong averages: 0 of 4,383
+  run 2      18.97 s   wrong averages: 0 of 4,383
+  run 3      19.81 s   wrong averages: 0 of 4,383
+  run 4      20.10 s   wrong averages: 0 of 4,383
+  run 5      19.43 s   wrong averages: 0 of 4,383
+  median of 5: 19.43 s (fastest 18.97, slowest 20.10); KairoX peak memory 4,568 MB
+Mem:           16087        6634        8839          16         895        9453
+== upgrade [01:33:22]
+3
+== off [01:33:30]
+KairoX 1.1.0, 4 CPUs, Beast mode off
+1461 days, average per day of 3 meters, 79,009,185 readings:
+  first run   1.67 s   wrong averages: 0 of 4,383
+  run 1       1.51 s   wrong averages: 0 of 4,383
+  run 2       1.91 s   wrong averages: 0 of 4,383
+  run 3       1.58 s   wrong averages: 0 of 4,383
+  run 4       1.57 s   wrong averages: 0 of 4,383
+  run 5       1.49 s   wrong averages: 0 of 4,383
+  median of 5: 1.57 s (fastest 1.49, slowest 1.91); KairoX peak memory 222 MB
+== on [01:33:41]
+KairoX 1.1.0, 4 CPUs, Beast mode on
+1461 days, average per day of 3 meters, 79,009,185 readings:
+  first run   1.63 s   wrong averages: 0 of 4,383
+  run 1       1.49 s   wrong averages: 0 of 4,383
+  run 2       1.23 s   wrong averages: 0 of 4,383
+  run 3       1.21 s   wrong averages: 0 of 4,383
+  run 4       1.47 s   wrong averages: 0 of 4,383
+  run 5       1.38 s   wrong averages: 0 of 4,383
+  median of 5: 1.38 s (fastest 1.21, slowest 1.49); KairoX peak memory 371 MB
+== crowd off [01:33:49]
+KairoX 1.1.0, 4 CPUs, Beast mode off
+short query (one meter, one day, 10-minute averages) on its own: median 3 ms
+4 four-year queries at once: 4 answered, 0 refused; first after 4.7 s, last after 4.7 s; wrong averages: 0; peak memory 374 MB
+   4 clients sending short queries meanwhile: 177 answered, median 102 ms, slowest 0.25 s, refused none
+8 four-year queries at once: 8 answered, 0 refused; first after 8.9 s, last after 9.0 s; wrong averages: 0; peak memory 378 MB
+   4 clients sending short queries meanwhile: 6 answered, median 8701 ms, slowest 8.71 s, refused none
+16 four-year queries at once: 16 answered, 0 refused; first after 8.8 s, last after 17.9 s; wrong averages: 0; peak memory 378 MB
+   4 clients sending short queries meanwhile: 25 answered, median 12 ms, slowest 7.50 s, refused {503: 4}
+== crowd on [01:34:24]
+KairoX 1.1.0, 4 CPUs, Beast mode on
+short query (one meter, one day, 10-minute averages) on its own: median 3 ms
+4 four-year queries at once: 4 answered, 0 refused; first after 1.4 s, last after 5.5 s; wrong averages: 0; peak memory 384 MB
+   4 clients sending short queries meanwhile: 350 answered, median 54 ms, slowest 0.18 s, refused none
+8 four-year queries at once: 8 answered, 0 refused; first after 1.6 s, last after 11.9 s; wrong averages: 0; peak memory 414 MB
+   4 clients sending short queries meanwhile: 637 answered, median 73 ms, slowest 0.25 s, refused none
+16 four-year queries at once: 16 answered, 0 refused; first after 2.2 s, last after 23.4 s; wrong averages: 0; peak memory 426 MB
+   4 clients sending short queries meanwhile: 1249 answered, median 74 ms, slowest 0.58 s, refused none
+== cold off [01:35:07]
+KairoX 1.1.0, 4 CPUs, Beast mode off
+1461 days, average per day of 3 meters, 79,009,185 readings:
+  first run   2.36 s   wrong averages: 0 of 4,383
+== cold on [01:35:42]
+KairoX 1.1.0, 4 CPUs, Beast mode on
+1461 days, average per day of 3 meters, 79,009,185 readings:
+  first run   2.57 s   wrong averages: 0 of 4,383
+== ALL-DONE [01:36:17]
+
+# An earlier run on the same machine, without the cleanup step (nodetool compact) after compressing:
+
+== 1.0.4
+KairoX 1.0.4, 4 CPUs, Beast mode not in this version
+1461 days, average per day of 3 meters, 79,009,185 readings:
+  answered 504 after 5.32 s: {"errors":["storage timeout: cassandra: Failed to fetch the first page of the result: Database returned an error: Not enough nodes responded to the read request in time to satisfy required consistency level (consistency: LocalQuorum, received: 0, required: 1, data_present: false), Error message: Ope
+== upgrade
+
+== off
+KairoX 1.1.0, 4 CPUs, Beast mode off
+1461 days, average per day of 3 meters, 79,009,185 readings:
+  first run  25.09 s   wrong averages: 0 of 4,383
+  run 1      25.79 s   wrong averages: 0 of 4,383
+  run 2      28.78 s   wrong averages: 0 of 4,383
+  run 3      25.04 s   wrong averages: 0 of 4,383
+  run 4      26.07 s   wrong averages: 0 of 4,383
+  run 5      25.08 s   wrong averages: 0 of 4,383
+  median of 5: 25.79 s (fastest 25.04, slowest 28.78); KairoX peak memory 261 MB
+== on
+KairoX 1.1.0, 4 CPUs, Beast mode on
+1461 days, average per day of 3 meters, 79,009,185 readings:
+  first run  27.63 s   wrong averages: 0 of 4,383
+  run 1      29.08 s   wrong averages: 0 of 4,383
+  run 2      27.19 s   wrong averages: 0 of 4,383
+  run 3      28.89 s   wrong averages: 0 of 4,383
+  run 4      24.63 s   wrong averages: 0 of 4,383
+  run 5      25.93 s   wrong averages: 0 of 4,383
+  median of 5: 27.19 s (fastest 24.63, slowest 29.08); KairoX peak memory 321 MB
