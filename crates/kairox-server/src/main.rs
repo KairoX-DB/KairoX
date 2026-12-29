@@ -464,6 +464,10 @@ async fn main() -> ExitCode {
     let lease_store = store.clone();
     let api = kairox_api::Api::new(store, limits);
     api.set_mcp_enabled(cfg.http.mcp);
+    match events_addon(&cfg) {
+        Ok(e) => api.set_events(e),
+        Err(e) => tracing::error!("events add-on: {e}"),
+    }
 
     // In a cluster: join, serve the node-to-node API, and run roll-ups and
     // schedules only on the node holding the coordinator lease.
@@ -1201,6 +1205,54 @@ async fn shutdown_signal() {
         _ = term => {},
     }
     tracing::info!("shutting down");
+}
+
+/// How to reach the events add-on (ADR 0025). KairoX makes the shared token
+/// itself; where the add-on is installed by hand, `KAIROX_EVENTS_URL` and
+/// `KAIROX_EVENTS_TOKEN_FILE` say where it is and what its token is.
+fn events_addon(cfg: &Config) -> Result<kairox_api::events::Events, String> {
+    use kairox_api::events::{DEFAULT_URL, Database, Events};
+    let given = std::env::var_os("KAIROX_EVENTS_TOKEN_FILE").map(PathBuf::from);
+    let file = given.clone().unwrap_or_else(|| cfg.node.data_dir.join("events.token"));
+    let token = match std::fs::read_to_string(&file) {
+        Ok(t) => t.trim().to_string(),
+        Err(e) if given.is_none() && e.kind() == std::io::ErrorKind::NotFound => {
+            let t = kairox_auth::security::random_token(32);
+            write_secret(&file, &t).map_err(|e| format!("{}: {e}", file.display()))?;
+            t
+        }
+        Err(e) => return Err(format!("{}: {e}", file.display())),
+    };
+    let database = match &cfg.storage.cassandra {
+        _ if given.is_some() => Err("the add-on's token is set by hand, so install it by hand too".to_string()),
+        Some(c) if cfg.storage.backend == Backend::Cassandra => {
+            if c.tls.is_some() {
+                Err("the add-on can't use an encrypted connection to Cassandra yet".into())
+            } else {
+                Ok(Database {
+                    cassandra: c.contact_points.clone(),
+                    keyspace: c.keyspace.clone(),
+                    datacenter: Some(c.write_datacenter.clone()),
+                    username: c.username.clone(),
+                    password: c.password.clone(),
+                })
+            }
+        }
+        _ => Err("the add-on needs KairoX to store its data in Cassandra".into()),
+    };
+    Ok(Events::new(std::env::var("KAIROX_EVENTS_URL").unwrap_or_else(|_| DEFAULT_URL.into()), token, database))
+}
+
+/// Write a file only this user can read.
+fn write_secret(path: &std::path::Path, text: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+    let mut f = o.open(path)?;
+    f.write_all(text.as_bytes())?;
+    f.sync_all()
 }
 
 /// `kairox helper`: the storage helper (Docker backend), configured by

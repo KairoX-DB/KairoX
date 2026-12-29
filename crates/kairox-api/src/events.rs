@@ -1,0 +1,359 @@
+//! Events, saved by the optional KairoX Events add-on (ADR 0025).
+//!
+//! | Endpoint                           | Needs | |
+//! |------------------------------------|-------|-|
+//! | `POST   /api/v1/events`            | write | save events |
+//! | `POST   /api/v1/events/query`      | read  | search them |
+//! | `POST   /api/v1/events/count`      | read  | count them |
+//! | `GET    /api/v1/events/streams`    | read  | the streams the caller may see |
+//! | `PUT    /api/v1/events/streams/{s}`| admin | how long a stream is kept |
+//! | `GET    /api/v1/events/addon`      | read  | is the add-on here, and how is it |
+//! | `POST   /api/v1/events/addon`      | admin | install, update or configure it |
+//! | `DELETE /api/v1/events/addon`      | admin | remove it |
+//!
+//! KairoX checks the caller and passes the request on to the add-on, which
+//! listens on this server only and trusts whoever has the shared token. The
+//! access rules are the metric rules: stream `boiler01` is checked under
+//! the name `event:boiler01`, so a rule for `event:*` covers every stream
+//! and a rule for `*` covers events too.
+
+use crate::{AccessExt, Caller, Ctx, auth, errors, parse_json};
+use axum::Json;
+use axum::body::Bytes;
+use axum::extract::{Path, State};
+use axum::http::{Method, StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use kairox_auth::Permission;
+use kairox_helper::events::Install;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::collections::BTreeSet;
+use std::time::Duration;
+use utoipa::ToSchema;
+
+/// Where the add-on listens unless configured otherwise.
+pub const DEFAULT_URL: &str = "http://127.0.0.1:8094";
+/// What the name of a stream starts with in access rules.
+pub const RULE_PREFIX: &str = "event:";
+const DEFAULT_BUFFER_MB: u32 = 2048;
+
+/// The Cassandra the add-on saves to, which is KairoX's own.
+#[derive(Clone)]
+pub struct Database {
+    pub cassandra: Vec<String>,
+    pub keyspace: String,
+    pub datacenter: Option<String>,
+    pub username: Option<String>,
+    pub password: Option<String>,
+}
+
+/// How KairoX reaches the add-on and what it installs it with.
+pub struct Events {
+    url: String,
+    token: String,
+    /// Why it can't be installed from here, or what to install it with.
+    database: Result<Database, String>,
+    http: reqwest::Client,
+}
+
+impl Events {
+    pub fn new(url: String, token: String, database: Result<Database, String>) -> Events {
+        // Never through a proxy: the add-on is on this server.
+        let http = reqwest::Client::builder().no_proxy().timeout(Duration::from_secs(60)).build().unwrap_or_default();
+        Events { url: url.trim_end_matches('/').to_string(), token, database, http }
+    }
+
+    async fn call(&self, method: Method, path: &str, body: Option<&Value>) -> Result<(StatusCode, Bytes), String> {
+        let mut r = self.http.request(method, format!("{}{path}", self.url)).bearer_auth(&self.token);
+        if let Some(b) = body {
+            r = r.header(header::CONTENT_TYPE, "application/json").body(b.to_string());
+        }
+        let r = r
+            .send()
+            .await
+            .map_err(|e| if e.is_timeout() { "it does not answer in time" } else { "it is not running" })?;
+        let status = r.status();
+        Ok((status, r.bytes().await.map_err(|e| e.to_string())?))
+    }
+
+    async fn status(&self) -> Option<AddonStatus> {
+        let ask = tokio::time::timeout(Duration::from_secs(15), self.call(Method::GET, "/status", None));
+        let (code, body) = ask.await.ok()?.ok()?;
+        code.is_success().then(|| serde_json::from_slice(&body).ok()).flatten()
+    }
+}
+
+/// Is an event add-on set up on this node? `None` in embedded use.
+fn addon(api: &Ctx) -> Result<&Events, Response> {
+    api.events.get().ok_or_else(not_installed)
+}
+
+fn not_installed() -> Response {
+    unavailable(
+        "KairoX Events is not installed or not running on this server; an administrator can install it on the Events page",
+    )
+}
+
+/// 503, so that senders keep their events and try again.
+fn unavailable(why: &str) -> Response {
+    errors(StatusCode::SERVICE_UNAVAILABLE, vec![why.into()])
+}
+
+/// Ask the add-on and return its answer as it is.
+async fn forward(e: &Events, method: Method, path: &str, body: Option<&Value>) -> Response {
+    match e.call(method, path, body).await {
+        Err(why) if why.contains("not running") => not_installed(),
+        Err(why) => unavailable(&format!("KairoX Events: {why}")),
+        // Our token, not the caller's: they can't fix it by signing in.
+        Ok((StatusCode::UNAUTHORIZED, _)) => {
+            unavailable("KairoX Events does not accept this server's token; install it again on the Events page")
+        }
+        Ok((code, body)) => (code, [(header::CONTENT_TYPE, "application/json")], body).into_response(),
+    }
+}
+
+fn check(access: &AccessExt, streams: &BTreeSet<String>, perm: Permission) -> Result<(), Response> {
+    let names: Vec<String> = streams.iter().map(|s| format!("{RULE_PREFIX}{s}")).collect();
+    auth::check_access(access, names.iter().map(String::as_str), perm)
+}
+
+/// The streams the caller may read.
+async fn readable(e: &Events, access: &AccessExt) -> Result<Vec<Value>, Response> {
+    let r = e.call(Method::GET, "/events/streams", None).await;
+    let list = match &r {
+        Ok((StatusCode::OK, b)) => {
+            serde_json::from_slice::<Value>(b).ok().and_then(|v| v["streams"].as_array().cloned())
+        }
+        _ => None,
+    };
+    // Any other answer explains itself.
+    let Some(list) = list else { return Err(forward(e, Method::GET, "/events/streams", None).await) };
+    let Some(a) = access else { return Ok(list) };
+    let name = |s: &Value| format!("{RULE_PREFIX}{}", s["name"].as_str().unwrap_or_default());
+    let allowed: BTreeSet<String> = a.readable(list.iter().map(name).collect()).into_iter().collect();
+    Ok(list.into_iter().filter(|s| allowed.contains(&name(s))).collect())
+}
+
+/// Save events. The streams they name need write access.
+pub async fn save(State(api): State<Ctx>, caller: Caller, access: AccessExt, body: Bytes) -> Response {
+    let run = async {
+        let e = addon(&api)?;
+        let body = parse_json(&body)?;
+        let top = body.get("stream").and_then(Value::as_str);
+        let events = body.as_array().or_else(|| body.get("events").and_then(Value::as_array));
+        let Some(events) = events else {
+            return Err(errors(
+                StatusCode::BAD_REQUEST,
+                vec!["send a list of events, or {\"stream\": \"name\", \"events\": [...]}".into()],
+            ));
+        };
+        // An event that names no stream anywhere is refused by the add-on.
+        let streams = events.iter().filter_map(|e| e.get("stream").and_then(Value::as_str).or(top));
+        check(&access, &streams.map(str::to_string).collect(), Permission::Write)?;
+        if let Some(a) = &access {
+            let who = caller.map_or_else(|| "anonymous".into(), |p| p.0.label());
+            api.quotas.ingest(&who, &a.security.limits_of(&a.principal), events.len())?;
+        }
+        // Sent on as parsed here, so both sides read the same streams in it.
+        Ok(forward(e, Method::POST, "/events", Some(&body)).await)
+    };
+    run.await.unwrap_or_else(|r: Response| r)
+}
+
+pub async fn query(state: State<Ctx>, caller: Caller, access: AccessExt, body: Bytes) -> Response {
+    read(state, caller, access, body, "/events/query").await
+}
+
+pub async fn count(state: State<Ctx>, caller: Caller, access: AccessExt, body: Bytes) -> Response {
+    read(state, caller, access, body, "/events/count").await
+}
+
+/// Search or count. Without streams in the filter: every one the caller may
+/// read.
+async fn read(State(api): State<Ctx>, caller: Caller, access: AccessExt, body: Bytes, path: &str) -> Response {
+    let run = async {
+        let e = addon(&api)?;
+        let bad = |m: &str| errors(StatusCode::BAD_REQUEST, vec![m.into()]);
+        let mut body = parse_json(&body)?;
+        let Some(o) = body.as_object_mut() else { return Err(bad("send {\"filter\": {...}}")) };
+        let filter = o.entry("filter").or_insert_with(|| json!({}));
+        let Some(filter) = filter.as_object_mut() else { return Err(bad("filter must be an object")) };
+        let mut streams = BTreeSet::new();
+        for s in match filter.get("streams") {
+            None => &[][..],
+            Some(Value::Array(l)) => l,
+            Some(_) => return Err(bad("streams must be a list of names")),
+        } {
+            streams.insert(s.as_str().ok_or_else(|| bad("streams must be a list of names"))?.to_string());
+        }
+        if streams.is_empty() {
+            let all = readable(e, &access).await?;
+            streams = all.iter().filter_map(|s| s["name"].as_str()).map(str::to_string).collect();
+            if streams.is_empty() {
+                let empty = json!({"events": [], "total": 0, "buckets": [], "next": null, "read": 0, "waiting": 0});
+                return Ok(Json(empty).into_response());
+            }
+        } else {
+            check(&access, &streams, Permission::Read)?;
+        }
+        filter.insert("streams".into(), json!(streams));
+        let who = caller.map_or_else(|| "anonymous".into(), |p| p.0.label());
+        let _one = api.quotas.start_query(&who, &crate::limits_of(&access))?;
+        Ok(forward(e, Method::POST, path, Some(&body)).await)
+    };
+    run.await.unwrap_or_else(|r: Response| r)
+}
+
+pub async fn streams(State(api): State<Ctx>, access: AccessExt) -> Response {
+    let run = async { readable(addon(&api)?, &access).await };
+    match run.await {
+        Ok(list) => Json(json!({ "streams": list })).into_response(),
+        Err(r) => r,
+    }
+}
+
+pub async fn set_stream(State(api): State<Ctx>, Path(stream): Path<String>, body: Bytes) -> Response {
+    let run = async {
+        let e = addon(&api)?;
+        let ok = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.');
+        // It becomes part of the address.
+        if stream.is_empty() || !stream.chars().all(ok) || stream.chars().all(|c| c == '.') {
+            return Err(errors(StatusCode::BAD_REQUEST, vec![format!("not a stream name: {stream:?}")]));
+        }
+        let body = parse_json(&body)?;
+        let r = forward(e, Method::PUT, &format!("/events/streams/{stream}"), Some(&body)).await;
+        Ok(auth::noted(r, Some(stream), body.to_string()))
+    };
+    run.await.unwrap_or_else(|r: Response| r)
+}
+
+/// What the add-on says about itself.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct AddonStatus {
+    pub version: String,
+    /// It reaches Cassandra.
+    pub cassandra: bool,
+    pub problem: Option<String>,
+    /// Events on this server's disk that Cassandra does not have yet.
+    pub waiting: u64,
+}
+
+/// The container, as the storage helper sees it.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct AddonContainer {
+    pub installed: bool,
+    pub running: bool,
+    /// The version that was asked for, such as `latest`.
+    pub version: String,
+    pub buffer_mb: Option<u32>,
+    /// The last install or removal: `kind`, `ok` and `message`.
+    #[schema(value_type = Object)]
+    pub job: Option<kairox_helper::Job>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct Addon {
+    /// Set while the add-on answers.
+    pub status: Option<AddonStatus>,
+    /// Only for administrators, where there is a storage helper.
+    pub container: Option<AddonContainer>,
+    /// Why it can't be installed from here. Only for administrators.
+    pub cannot_install: Option<String>,
+}
+
+fn helper(e: &Events) -> Result<(kairox_helper::Client, &Database), String> {
+    let db = e.database.as_ref().map_err(String::clone)?;
+    let h = crate::storage_join::helper()
+        .ok_or("there is no storage helper on this server, so KairoX can't start containers; see the docs for installing by hand")?;
+    Ok((h, db))
+}
+
+#[utoipa::path(get, path = "/api/v1/events/addon", tag = "events",
+    responses((status = 200, description = "The events add-on on this server", body = Addon)),
+    security((), ("bearer" = []), ("basic" = [])))]
+pub async fn addon_get(State(api): State<Ctx>, access: AccessExt) -> Json<Addon> {
+    let mut a = Addon { status: None, container: None, cannot_install: None };
+    let Some(e) = api.events.get() else { return Json(a) };
+    a.status = e.status().await;
+    if access.as_ref().is_none_or(|a| a.admin().is_ok()) {
+        let c = match helper(e) {
+            Ok((h, _)) => h.events().await,
+            Err(e) => Err(e),
+        };
+        match c {
+            Ok(s) => {
+                a.container = Some(AddonContainer {
+                    installed: s.installed,
+                    running: s.running,
+                    version: s.version,
+                    buffer_mb: s.buffer_mb,
+                    job: s.job,
+                })
+            }
+            Err(e) => a.cannot_install = Some(e),
+        }
+    }
+    Json(a)
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AddonInstall {
+    /// Version to install. Default `latest`.
+    pub version: Option<String>,
+    /// Most disk space, in MB, for events waiting for Cassandra. Default 2048.
+    pub buffer_mb: Option<u32>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct AddonChange {
+    pub message: String,
+}
+
+/// Install the add-on, or replace it with another version or setting.
+/// Answers at once; `GET` shows when it is done.
+#[utoipa::path(post, path = "/api/v1/events/addon", tag = "events", request_body = AddonInstall,
+    responses((status = 202, description = "Started", body = AddonChange), (status = 409, description = "Can't be done now")),
+    security((), ("bearer" = []), ("basic" = [])))]
+pub async fn addon_install(State(api): State<Ctx>, body: Bytes) -> Response {
+    let i: AddonInstall = match parse_json(&body).and_then(|b| {
+        serde_json::from_value(b).map_err(|e| errors(StatusCode::BAD_REQUEST, vec![format!("invalid request: {e}")]))
+    }) {
+        Ok(i) => i,
+        Err(r) => return r,
+    };
+    let Some(e) = api.events.get() else { return not_installed() };
+    let version = i.version.unwrap_or_else(|| "latest".into());
+    let r = async {
+        let (h, db) = helper(e)?;
+        let db = db.clone();
+        h.events_install(&Install {
+            version: version.clone(),
+            token: e.token.clone(),
+            cassandra: db.cassandra,
+            keyspace: db.keyspace,
+            datacenter: db.datacenter,
+            username: db.username,
+            password: db.password,
+            buffer_mb: i.buffer_mb.unwrap_or(DEFAULT_BUFFER_MB),
+        })
+        .await
+    };
+    auth::noted(started(r.await), Some(version), "")
+}
+
+/// Remove the add-on. The saved events stay in Cassandra.
+#[utoipa::path(delete, path = "/api/v1/events/addon", tag = "events",
+    responses((status = 202, description = "Started", body = AddonChange), (status = 409, description = "Can't be done now")),
+    security((), ("bearer" = []), ("basic" = [])))]
+pub async fn addon_remove(State(api): State<Ctx>) -> Response {
+    let Some(e) = api.events.get() else { return not_installed() };
+    started(async { helper(e)?.0.events_remove().await }.await)
+}
+
+fn started(r: Result<String, String>) -> Response {
+    match r {
+        Ok(message) => (StatusCode::ACCEPTED, Json(AddonChange { message })).into_response(),
+        Err(m) => errors(StatusCode::CONFLICT, vec![m]),
+    }
+}

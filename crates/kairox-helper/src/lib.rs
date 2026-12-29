@@ -12,11 +12,13 @@
 //! | `POST /v1/open`      | Cassandra listens on the server's address (not only on itself) so others can join it; restarts Cassandra |
 //! | `POST /v1/join`      | Cassandra joins another storage cluster: stops, moves its own data aside (kept), takes the seeds, starts and copies its share |
 //! | `POST /v1/job`       | `repair` (copy data to where it belongs, after the number of copies grew), `cleanup` (drop data this server no longer holds) or `decommission` (hand its data to the others and leave) |
+//! | `/v1/events`         | `GET` the state of the events add-on's container, `POST` installs or updates it, `DELETE` removes it ([`events`]) |
 //!
 //! Backends: Docker (the zip install). Kubernetes and plain Linux follow.
 
 pub mod conf;
 pub mod docker;
+pub mod events;
 pub mod nodetool;
 pub mod unix_http;
 
@@ -102,7 +104,9 @@ fn now_ms() -> i64 {
 // ------------------------------------------------------------------ server
 
 pub struct Helper {
-    pub docker: docker::Docker,
+    pub docker: Arc<docker::Docker>,
+    /// The optional events add-on.
+    pub events: Arc<events::Events>,
     /// Cassandra's settings folder (its /etc/cassandra).
     pub conf_dir: PathBuf,
     /// Cassandra's data folder (its /var/lib/cassandra).
@@ -116,7 +120,15 @@ const NODETOOL: Duration = Duration::from_secs(60);
 
 impl Helper {
     pub fn new(docker: docker::Docker, conf_dir: PathBuf, data_dir: PathBuf) -> Arc<Helper> {
-        Arc::new(Helper { docker, conf_dir, data_dir, job: Mutex::new(None), busy: Default::default() })
+        let image = std::env::var("KAIROX_HELPER_EVENTS_IMAGE").unwrap_or_else(|_| events::IMAGE.into());
+        Arc::new(Helper {
+            docker: Arc::new(docker),
+            events: events::Events::new(image),
+            conf_dir,
+            data_dir,
+            job: Mutex::new(None),
+            busy: Default::default(),
+        })
     }
 
     fn yaml_path(&self) -> PathBuf {
@@ -349,7 +361,23 @@ pub fn router(h: Arc<Helper>) -> Router {
             "/v1/job",
             post(|State(h): State<Arc<Helper>>, Json(r): Json<JobRequest>| async move { answer(h.start_job(r)) }),
         )
+        .route("/v1/events", get(events_status).post(events_install).delete(events_remove))
         .with_state(h)
+}
+
+async fn events_status(State(h): State<Arc<Helper>>) -> Response {
+    match h.events.status(&h.docker).await {
+        Ok(s) => Json(s).into_response(),
+        Err(e) => answer(Err(e)),
+    }
+}
+
+async fn events_install(State(h): State<Arc<Helper>>, Json(i): Json<events::Install>) -> Response {
+    answer(h.events.start(h.docker.clone(), Some(i)))
+}
+
+async fn events_remove(State(h): State<Arc<Helper>>) -> Response {
+    answer(h.events.start(h.docker.clone(), None))
 }
 
 /// Serve on `socket` until the process ends. The socket is made readable
@@ -400,6 +428,9 @@ impl Client {
     ) -> Result<T, String> {
         let body = body.map(|b| serde_json::to_vec(&b)).transpose().map_err(|e| e.to_string())?;
         let (status, bytes) = unix_http::call(&self.socket, method, path, &[], body, timeout).await?;
+        if status == StatusCode::NOT_FOUND {
+            return Err("the storage helper is older than KairoX; run the installer again to update it".into());
+        }
         if !status.is_success() {
             let r: Reply = serde_json::from_slice(&bytes)
                 .unwrap_or_else(|_| Reply { message: String::from_utf8_lossy(&bytes).into_owned() });
@@ -424,6 +455,20 @@ impl Client {
 
     pub async fn job(&self, r: &JobRequest) -> Result<String, String> {
         let r: Reply = self.call(hyper::Method::POST, "/v1/job", Some(r), Duration::from_secs(30)).await?;
+        Ok(r.message)
+    }
+
+    pub async fn events(&self) -> Result<events::Status, String> {
+        self.call(hyper::Method::GET, "/v1/events", None::<()>, Duration::from_secs(30)).await
+    }
+
+    pub async fn events_install(&self, i: &events::Install) -> Result<String, String> {
+        let r: Reply = self.call(hyper::Method::POST, "/v1/events", Some(i), Duration::from_secs(30)).await?;
+        Ok(r.message)
+    }
+
+    pub async fn events_remove(&self) -> Result<String, String> {
+        let r: Reply = self.call(hyper::Method::DELETE, "/v1/events", None::<()>, Duration::from_secs(30)).await?;
         Ok(r.message)
     }
 }

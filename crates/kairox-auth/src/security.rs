@@ -367,7 +367,7 @@ pub fn random_id() -> String {
     random_token(12)
 }
 
-pub(crate) fn random_token(bytes: usize) -> String {
+pub fn random_token(bytes: usize) -> String {
     let mut b = vec![0u8; bytes];
     OsRng.fill_bytes(&mut b);
     URL_SAFE_NO_PAD.encode(b)
