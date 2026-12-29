@@ -47,12 +47,13 @@ const TOTAL = 8;
     <article class="slide" aria-roledescription="slide" aria-label={`1 of ${TOTAL}`}>
       <div class="slide-copy">
         <p class="eyebrow-k">Benchmark round 2 · Dec 2026</p>
-        <h3>KairoX vs KairosDB: faster on <span class="grad">every read.</span></h3>
-        <p class="muted">KairoX (Rust) against KairosDB 1.3 (Java) on the same server, the same Cassandra node and the same data.</p>
+        <h3>KairoX vs KairosDB: <span class="grad">up to 4.7× faster reads.</span></h3>
+        <p class="muted">KairoX (Rust) against KairosDB 1.3 (Java) on the same server, the same Cassandra node and the same data. These slides show an 8-core server.</p>
+        <p class="muted"><b>On a 4-core server the lead was smaller:</b> reads 1.4 to 2.4× faster with one meter and about level on most with ten, writes 1.6× faster.</p>
       </div>
       <div class="big-tiles">
-        <div class="tile"><strong class="huge grad">4.7×</strong><p>faster reading 10 metrics for a whole month</p></div>
-        <div class="tile"><strong class="huge grad">2.5×</strong><p>faster loading 4.3 million points</p></div>
+        <div class="tile"><strong class="huge grad">4.7×</strong><p>faster reading 10 metrics for a whole month, 8 cores</p></div>
+        <div class="tile"><strong class="huge grad">2.5×</strong><p>faster loading 4.3 million points, 8 cores</p></div>
       </div>
     </article>
 
@@ -204,6 +205,7 @@ const TOTAL = 8;
           <ul class="caveats">
             <li>One small VM, one Cassandra node. The data fits in memory. Clusters not tested.</li>
             <li>Timings can swing 30% between rounds. Gaps above 1.5× held in every round.</li>
+            <li>A repeat on a 4-core server showed a smaller lead. The full report has both.</li>
           </ul>
         </div>
       </div>

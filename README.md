@@ -36,7 +36,7 @@ API and query JSON), with a web UI, security and clustering built in.
 | **Free scale-out cluster** | Gossip discovery, shards and replication on Cassandra 5. No paid enterprise tier, every feature is Apache-2.0 |
 | **Built for plants** | Backfill and imports of old history are normal, not a special case. CSV and KairosDB import included |
 | **Batteries included** | Web UI, accounts, API keys, per-metric access rules, login lockout, rollups |
-| **Faster than KairosDB** | Up to 4.7x faster reads and 2.5x faster writes on the same server and data ([benchmarks](https://kairox-db.github.io/KairoX/benchmarks/kairosdb/)) |
+| **Faster than KairosDB** | On an 8-core server: up to 4.7x faster reads and 2.5x faster writes. On a 4-core server: 1.4x to 2.4x faster reads with one meter, about level on most reads with ten, and 1.6x faster writes ([benchmarks and steps to repeat them](https://kairox-db.github.io/KairoX/benchmarks/kairosdb/)) |
 
 ## How it compares
 
