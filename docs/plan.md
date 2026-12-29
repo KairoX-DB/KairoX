@@ -158,19 +158,19 @@ Built in three independent tracks:
 
 ### V2 (after 1.0)
 
-**Plant historian**, added on 2026-12-29. Planned order in KairoX itself: correct roll-ups, then the API changes, then retention. The audit trail comes last.
+**Plant historian**, added on 2026-12-29. Planned order in KairoX itself: correct roll-ups, then the API changes, then retention.
 
 - [ ] Roll-ups that stay correct after late values ([#91](https://github.com/KairoX-DB/KairoX/issues/91))
 - [ ] API changes for a SQL Server connector ([#87](https://github.com/KairoX-DB/KairoX/issues/87))
 - [ ] Retention per data set, for example audit events for years and fast data for months ([#97](https://github.com/KairoX-DB/KairoX/issues/97))
-- [ ] Plant audit trail: who changed what, from what to what, and why (last priority) ([#93](https://github.com/KairoX-DB/KairoX/issues/93))
 
 **Add-ons.** Optional parts, each in its own container and its own repository. You install them
 from the KairoX UI, and can run them on another server.
 
-- [ ] Events: event store for alarms, operator actions and system messages ([#88](https://github.com/KairoX-DB/KairoX/issues/88)), stored in Cassandra. Being built
-- [ ] Events: alarm records pushed by connectors, and a list of what is still active ([#90](https://github.com/KairoX-DB/KairoX/issues/90))
-- [ ] Events: batches and event frames: ask for data by batch, shift or stoppage (last priority) ([#94](https://github.com/KairoX-DB/KairoX/issues/94))
+- [ ] Events: event store for alarms, operator actions and system messages ([Kairox-Events #2](https://github.com/KairoX-DB/Kairox-Events/issues/2)), stored in Cassandra. Being built
+- [ ] Events: alarm records pushed by connectors, and a list of what is still active ([Kairox-Events #3](https://github.com/KairoX-DB/Kairox-Events/issues/3))
+- [ ] Events: plant audit trail: who changed what, from what to what, and why (last priority) ([Kairox-Events #4](https://github.com/KairoX-DB/Kairox-Events/issues/4))
+- [ ] Events: batches and event frames: ask for data by batch, shift or stoppage (last priority) ([Kairox-Events #5](https://github.com/KairoX-DB/Kairox-Events/issues/5))
 - [ ] Calculated tags: a formula over other tags, saved as its own tag. It reads from KairoX and pushes the result back. After events
 
 **Platform.** Moved out of phase 4 on 2026-12-13, except the Cassandra storage page,
