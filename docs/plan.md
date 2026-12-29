@@ -161,8 +161,8 @@ Built in three independent tracks:
 **Plant historian**, added on 2026-12-29. Planned order: the API changes, then events and alarms, then roll-ups, then the audit trail and batches, then the rest.
 
 - [ ] Event store for alarms, operator actions and system messages ([#88](https://github.com/KairoX-DB/KairoX/issues/88))
-- [ ] Alarm life cycle and a list of active alarms ([#90](https://github.com/KairoX-DB/KairoX/issues/90))
-- [ ] Alarm reports ([#95](https://github.com/KairoX-DB/KairoX/issues/95))
+- [ ] Alarm records pushed by connectors, and a list of what is still active ([#90](https://github.com/KairoX-DB/KairoX/issues/90))
+- [ ] Alarm reports from the saved records ([#95](https://github.com/KairoX-DB/KairoX/issues/95))
 - [ ] Plant audit trail: who changed what, from what to what, and why ([#93](https://github.com/KairoX-DB/KairoX/issues/93))
 - [ ] Batches and event frames: ask for data by batch, shift or stoppage ([#94](https://github.com/KairoX-DB/KairoX/issues/94))
 - [ ] Roll-ups that stay correct after late values ([#91](https://github.com/KairoX-DB/KairoX/issues/91))
