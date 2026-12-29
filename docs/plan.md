@@ -158,7 +158,7 @@ Built in three independent tracks:
 
 ### V2 (after 1.0)
 
-**Plant historian**, added on 2026-12-29. Planned order: original quality codes and the API changes, then events and alarms, then roll-ups and gaps, then the audit trail and batches, then the rest.
+**Plant historian**, added on 2026-12-29. Planned order: the API changes, then events and alarms, then roll-ups and gaps, then the audit trail and batches, then the rest.
 
 - [ ] Event store for alarms, operator actions and system messages ([#88](https://github.com/KairoX-DB/KairoX/issues/88))
 - [ ] Alarms and events over OPC UA ([#89](https://github.com/KairoX-DB/KairoX/issues/89))
@@ -170,7 +170,6 @@ Built in three independent tracks:
 - [ ] Gaps after an outage filled from the plant server's history ([#92](https://github.com/KairoX-DB/KairoX/issues/92))
 - [ ] Calculated tags and manual entry ([#96](https://github.com/KairoX-DB/KairoX/issues/96))
 - [ ] Retention per data set, for example audit events for years and fast data for months ([#97](https://github.com/KairoX-DB/KairoX/issues/97))
-- [ ] The source's original quality code, kept beside good, uncertain and bad ([#86](https://github.com/KairoX-DB/KairoX/issues/86))
 - [ ] API changes for a SQL Server connector ([#87](https://github.com/KairoX-DB/KairoX/issues/87))
 - [ ] Events from vendor systems such as FactoryTalk, Experion and Exaquantum, once we can test against them ([#98](https://github.com/KairoX-DB/KairoX/issues/98))
 

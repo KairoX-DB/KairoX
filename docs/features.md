@@ -126,7 +126,6 @@ level), 🚧 in progress, ⏳ planned.
 | Gaps after an outage filled from the plant server's history ([#92](https://github.com/KairoX-DB/KairoX/issues/92)) | V2 | ⏳ |
 | Calculated tags and manual entry ([#96](https://github.com/KairoX-DB/KairoX/issues/96)) | V2 | ⏳ |
 | Retention per data set, for example audit events for years and fast data for months ([#97](https://github.com/KairoX-DB/KairoX/issues/97)) | V2 | ⏳ |
-| The source's original quality code, kept beside good, uncertain and bad ([#86](https://github.com/KairoX-DB/KairoX/issues/86)) | V2 | ⏳ |
 | API changes for a SQL Server connector ([#87](https://github.com/KairoX-DB/KairoX/issues/87)) | V2 | ⏳ |
 | Events from vendor systems such as FactoryTalk, Experion and Exaquantum, once we can test against them ([#98](https://github.com/KairoX-DB/KairoX/issues/98)) | V2 | ⏳ |
 
