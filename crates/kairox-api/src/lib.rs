@@ -39,6 +39,7 @@ pub mod auth;
 pub mod certauth;
 pub mod cluster;
 pub mod compression;
+pub mod connect;
 pub mod connector;
 pub mod corrections;
 pub mod esign;
@@ -403,6 +404,7 @@ pub fn router_with(api: Arc<Api>, opts: ApiOptions) -> Router {
             .merge(auth::routes(auth_state.clone()))
             .merge(accounts::routes(auth_state.clone()))
             .merge(certauth::routes(auth_state.clone()))
+            .merge(connect::admin_routes())
             .merge(alerts::routes(api));
         if let Some(s) = settings {
             app = app.merge(settings::routes(s));
@@ -480,6 +482,9 @@ fn data_routes(api: Ctx) -> Router {
         .route("/api/v1/stats", get(stats::get))
         .route("/api/v1/cluster", get(cluster::get))
         .route("/api/v1/cluster/storage", get(cluster::storage))
+        .route("/api/v1/connectors/about", get(connect::about))
+        .route("/api/v1/connectors/requests", post(connect::ask))
+        .route("/api/v1/connectors/requests/{id}/key", post(connect::collect))
         .route("/api/v1/cluster/start", get(join::start_address_get).post(join::start))
         .route("/api/v1/cluster/join-key", get(join::get_key).post(join::issue_key))
         .route("/api/v1/cluster/find", post(join::find))

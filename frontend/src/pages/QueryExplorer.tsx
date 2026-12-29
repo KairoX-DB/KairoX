@@ -1039,7 +1039,7 @@ export default function QueryExplorer() {
                       const q = flags[j]?.get(t * 1000)
                       return (
                         <td key={j} className="text-end kx-num">
-                          {cell(raw[j]?.get(t * 1000), ys[i])}
+                          {cell(raw[j]?.get(t * 1000), ys[i] ?? null)}
                           {q && (
                             <span
                               className="kx-badge ms-2"

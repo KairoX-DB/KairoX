@@ -26,6 +26,7 @@ import {
   api,
 } from '../api/client.ts'
 import { useAuth } from '../auth.tsx'
+import { Help } from '../components/Help.tsx'
 import { NeedsAdmin, SubPageHeader } from '../components/SectionLayout.tsx'
 import { Select } from '../components/Select.tsx'
 import { csvCell } from '../security/csv.ts'
@@ -1257,6 +1258,76 @@ function KeyExpiry({ k }: { k: ApiKey }) {
   )
 }
 
+/** Connectors that found this server and ask for a key. */
+function ConnectorRequests() {
+  const client = useQueryClient()
+  const waiting = useQuery({ queryKey: ['connector-requests'], queryFn: api.connectorRequests, refetchInterval: 3000 })
+  const refresh = () => client.invalidateQueries({ queryKey: ['connector-requests'] })
+  const answer = useMutation({
+    mutationFn: (a: { id: string; yes: boolean }) => (a.yes ? api.acceptConnector(a.id) : api.declineConnector(a.id)),
+    // The connector collects its key within seconds: then it is in the list below.
+    onSuccess: () => window.setTimeout(() => client.invalidateQueries({ queryKey: ['apikeys'] }), 4000),
+    onSettled: refresh,
+  })
+  if (!waiting.data?.length && !answer.isError) return null
+  return (
+    <Card className="mb-3" role="region" aria-label="Connectors asking for access">
+      <Card.Header>
+        <Card.Title>
+          Connectors asking for access <Help topic="connectorRequests" />
+        </Card.Title>
+      </Card.Header>
+      <Table responsive className="card-table table-vcenter mb-0">
+        <thead>
+          <tr>
+            <th>Connector</th>
+            <th>Code</th>
+            <th>May write</th>
+            <th>From</th>
+            <th />
+          </tr>
+        </thead>
+        <tbody>
+          {waiting.data?.map((r) => (
+            <tr key={r.id}>
+              <td>
+                <div className="fw-semibold">{r.name}</div>
+                <div className="text-secondary small">
+                  {r.kind} {r.version}
+                </div>
+              </td>
+              <td className="font-monospace fw-semibold">{r.code}</td>
+              <td className="font-monospace">{r.metrics}</td>
+              <td className="font-monospace text-secondary">{r.source}</td>
+              <td className="text-end text-nowrap">
+                <Button size="sm" className="me-2" disabled={answer.isPending} onClick={() => answer.mutate({ id: r.id, yes: true })}>
+                  Accept
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline-secondary"
+                  disabled={answer.isPending}
+                  onClick={() => answer.mutate({ id: r.id, yes: false })}
+                >
+                  Decline
+                </Button>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </Table>
+      <Card.Footer className="small text-secondary">
+        Accept only when the connector shows the same code. It then gets an API key that may only write these metrics.
+      </Card.Footer>
+      {answer.isError && (
+        <Alert variant="danger" className="m-2">
+          {errorText(answer.error)}
+        </Alert>
+      )}
+    </Card>
+  )
+}
+
 export function KeysPage() {
   const client = useQueryClient()
   const keys = useQuery({ queryKey: ['apikeys'], queryFn: api.apiKeys })
@@ -1294,6 +1365,7 @@ export function KeysPage() {
           )}
         </Alert>
       )}
+      <ConnectorRequests />
       <Split side={<NewKeyForm />}>
         <Table responsive className="card-table table-vcenter mb-0">
           <thead>
@@ -1389,6 +1461,9 @@ const ACTIONS: Record<string, string> = {
   'apikey.create': 'Created API key',
   'apikey.revoke': 'Revoked API key',
   'apikey.update': 'Changed API key',
+  'connector.request': 'Connector asked for access',
+  'connector.accept': 'Accepted connector',
+  'connector.decline': 'Declined connector',
   'account.lock': 'Locked account',
   'account.unlock': 'Unlocked account',
   'access.cross_site': 'Refused cross-site request',

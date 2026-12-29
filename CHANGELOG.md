@@ -45,6 +45,10 @@ All notable changes to KairoX are recorded here. The format follows
   `Key not found`, and listing keys accepts `?startsWith=`.
 - Memory backend: when several clients set the same metadata key at once, a
   restart could bring back a different value.
+- Time-weighted averages, values at a time, interpolation and time in state no
+  longer carry a value across a reading marked `bad`: the time after it counts
+  as missing. Chart lines stop there too, and `bad` readings are not drawn as
+  normal points.
 - Query Explorer: a long chart legend no longer covers the numbers below it.
 - Query Explorer: with many lines, the legend is a list beside the chart with
   short names (`Pune`, not `aqms.pm10 {city=Pune}`), a colour for each line, a
@@ -75,6 +79,11 @@ All notable changes to KairoX are recorded here. The format follows
 
 ### Added
 
+- **Connectors can ask for access.** A connector, such as the new
+  [OPC UA connector](https://github.com/KairoX-DB/OPCUA-Connector), finds KairoX
+  on the network and asks to connect. An administrator compares a code and
+  presses Accept in Security > API keys; the connector then gets a key that may
+  only write its own metrics. Turn it off with `connectors.requests`.
 - **AI assistants can read KairoX** through a built-in MCP server at `/mcp`:
   find metrics, see tags and units, get latest values and run queries. They
   sign in with an API key, see only what it may read and cannot change

@@ -97,6 +97,8 @@ export type Permission = Schemas['Permission']
 export type Principal = Schemas['Principal']
 export type AuthStatus = Schemas['AuthStatus']
 export type ApiKey = Schemas['ApiKey']
+/** A connector waiting for an administrator to accept it. */
+export type ConnectorRequest = Schemas['WaitingConnector']
 export type KeyRule = Schemas['KeyRule']
 export type User = Schemas['User']
 export type NewUser = Schemas['NewUser']
@@ -349,6 +351,10 @@ export const api = {
   /** Rename a key or change its expiry (`null` removes it). */
   updateApiKey: (id: string, u: { name?: string; expires?: number | null }) =>
     request<{ key: ApiKey }>(`/api/v1/apikeys/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(u) }),
+  /** Connectors asking for a key. */
+  connectorRequests: () => request<{ requests: ConnectorRequest[] }>('/api/v1/connectors/requests').then((r) => r.requests),
+  acceptConnector: (id: string) => request<void>(`/api/v1/connectors/requests/${encodeURIComponent(id)}/accept`, post({})),
+  declineConnector: (id: string) => request<void>(`/api/v1/connectors/requests/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   /** Accounts locked after failed sign-ins. */
   lockouts: () => request<{ lockouts: Lockout[] }>('/api/v1/lockouts').then((r) => r.lockouts),
   unlockAccount: (name: string) =>

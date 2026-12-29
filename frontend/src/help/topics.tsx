@@ -646,6 +646,22 @@ const topics = {
     example: <p>A data collector on line 1 only needs to write. A dashboard only needs to read.</p>,
     doc: 'security/api-keys/#create-a-key',
   },
+  connectorRequests: {
+    title: 'Connectors asking for access',
+    body: (
+      <p>
+        A connector found this server and asks for a key. Compare the code with the one the connector shows, then accept.
+        The connector gets its key by itself. A request ends after 15 minutes.
+      </p>
+    ),
+    example: (
+      <p>
+        The OPC UA connector <em>kolkata-1</em> shows <code>K7M-2QX</code> and so does this page: press Accept, and it may
+        write <code>acme.kolkata.*</code>.
+      </p>
+    ),
+    doc: 'security/api-keys/#connectors-that-ask',
+  },
   securityCertificates: {
     title: 'Client certificates',
     body: (

@@ -179,7 +179,7 @@ pub(crate) fn bad(status: StatusCode, msg: impl Into<String>) -> Response {
 }
 
 impl Api {
-    fn setting(&self, key: &str) -> Value {
+    pub(crate) fn setting(&self, key: &str) -> Value {
         self.settings.get().and_then(|s| s.value(key)).unwrap_or(Value::Null)
     }
 
@@ -210,7 +210,7 @@ impl Api {
 }
 
 /// The name a server goes by: its cluster name, else the host name.
-fn host_name(api: &Api) -> String {
+pub(crate) fn host_name(api: &Api) -> String {
     let id = api.setting_str("cluster.node_id");
     if !id.is_empty() {
         return id;
@@ -229,7 +229,7 @@ fn host_name(api: &Api) -> String {
         .unwrap_or_else(|| "kairox".into())
 }
 
-fn port_of(addr: &str, default: u16) -> u16 {
+pub(crate) fn port_of(addr: &str, default: u16) -> u16 {
     addr.rsplit_once(':').and_then(|(_, p)| p.parse().ok()).unwrap_or(default)
 }
 
@@ -806,6 +806,11 @@ async fn cluster_mark(secret: &str, name: &str) -> Result<String, String> {
     .map_err(|e| e.to_string())?
 }
 
+/// The web API uses HTTPS.
+pub(crate) fn serves_https(api: &Api) -> bool {
+    api.setting("http.self_signed_tls") == Value::Bool(true) || !api.setting_str("http.tls.cert_file").is_empty()
+}
+
 /// This member's answer to a search for clusters; none outside a cluster.
 async fn about_here(api: &Api) -> Option<ClusterAbout> {
     let c = api.cluster()?;
@@ -818,8 +823,7 @@ async fn about_here(api: &Api) -> Option<ClusterAbout> {
         id,
         server: c.id().to_string(),
         http_port: port_of(&api.setting_str("http.listen"), 8080),
-        https: api.setting("http.self_signed_tls") == Value::Bool(true)
-            || !api.setting_str("http.tls.cert_file").is_empty(),
+        https: serves_https(api),
         version: env!("CARGO_PKG_VERSION").into(),
         server_count: up.len(),
         servers: up.into_iter().take(MAX_SERVERS).map(|m| NearbyServer { name: m.id, address: m.http }).collect(),
@@ -912,18 +916,16 @@ pub async fn nearby(axum::extract::Query(q): axum::extract::Query<NearbyQuery>) 
     Json(NearbyResult { clusters: group_clusters(answers.collect()), problem: None })
 }
 
-/// Answer searches for clusters for as long as this server is a member.
+/// Answer searches: a cluster member's for clusters, and every server's for
+/// servers that take connectors ([`crate::connect`]).
 pub fn spawn_announcer(api: &Ctx) {
-    if api.cluster().is_none() {
-        return;
-    }
     let weak = Arc::downgrade(api);
     tokio::spawn(async move {
         let sock = match search_socket() {
             Ok(s) => s,
             Err(e) => {
                 tracing::warn!(
-                    "cluster: cannot listen on UDP {PORT}: {e}; new servers must type this server's address"
+                    "cannot listen on UDP {PORT}: {e}; new servers and connectors must type this server's address"
                 );
                 return;
             }
@@ -941,13 +943,18 @@ pub fn spawn_announcer(api: &Ctx) {
                     tokio::time::sleep(Duration::from_millis(100)).await;
                     continue;
                 };
-                if n < CLUSTERS_LEN || !buf[..n].starts_with(CLUSTERS_PREFIX.as_bytes()) {
+                if n < CLUSTERS_LEN {
                     continue;
                 }
                 let Some(api) = weak.upgrade() else { return };
-                if let Some(a) = about_here(&api).await
-                    && let Ok(b) = serde_json::to_vec(&a)
-                {
+                let answer = if buf[..n].starts_with(CLUSTERS_PREFIX.as_bytes()) {
+                    about_here(&api).await.and_then(|a| serde_json::to_vec(&a).ok())
+                } else if buf[..n].starts_with(crate::connect::SEARCH.as_bytes()) {
+                    crate::connect::about_here(&api).and_then(|a| serde_json::to_vec(&a).ok())
+                } else {
+                    None
+                };
+                if let Some(b) = answer {
                     let _ = sock.send_to(&b, from).await;
                 }
             }

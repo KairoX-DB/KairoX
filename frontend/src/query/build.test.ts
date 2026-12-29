@@ -175,6 +175,16 @@ describe('results', () => {
     expect(alignSeries([a, b])).toEqual([[1, 2, 3], [1, null, 3], [null, 2, 4]])
   })
 
+  it('breaks a line of raw values at bad quality only', () => {
+    const a = { name: 'a', tags: {}, values: [[1000, 1, 'good'], [3000, 1, 'bad'], [5000, 2, 'uncertain']] }
+    const b = { name: 'b', tags: {}, values: [[2000, 7, 'good'], [5000, 8, 'good']] }
+    expect(alignSeries([a, b] as QueryResult[])).toEqual([
+      [1, 2, 3, 5],
+      [1, undefined, null, 2],
+      [undefined, 7, undefined, 8],
+    ])
+  })
+
   it('plots booleans as 0/1 and states as steps', () => {
     const r = {
       name: 's',

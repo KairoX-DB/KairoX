@@ -436,14 +436,32 @@ impl Aggregator {
     /// Apply to points sorted by timestamp; output is sorted too. `gaps`
     /// marks buckets up to `query_end`.
     pub fn apply(&self, points: &[(i64, Value)], query_start: i64, query_end: i64) -> Vec<(i64, Value)> {
-        if !self.takes_text() && points.iter().any(|p| !p.1.is_numeric()) {
-            let numeric: Vec<(i64, Value)> = points.iter().filter(|p| p.1.is_numeric()).cloned().collect();
-            return self.apply_to(&numeric, query_start, query_end);
-        }
-        self.apply_to(points, query_start, query_end)
+        self.apply_known(points, &[], query_start, query_end)
     }
 
-    fn apply_to(&self, points: &[(i64, Value)], query_start: i64, query_end: i64) -> Vec<(i64, Value)> {
+    /// [`Self::apply`] for points of one series, where `breaks` are the
+    /// timestamps of its points with bad quality: the historian aggregates
+    /// stop there ([`historian`]).
+    pub fn apply_known(
+        &self,
+        points: &[(i64, Value)],
+        breaks: &[i64],
+        query_start: i64,
+        query_end: i64,
+    ) -> Vec<(i64, Value)> {
+        if !self.takes_text() && points.iter().any(|p| !p.1.is_numeric()) {
+            let numeric: Vec<(i64, Value)> = points.iter().filter(|p| p.1.is_numeric()).cloned().collect();
+            return self.apply_to(&numeric, breaks, query_start, query_end);
+        }
+        self.apply_to(points, breaks, query_start, query_end)
+    }
+
+    /// Whether the output stands for time buckets rather than for points read.
+    fn makes_buckets(&self) -> bool {
+        matches!(self, Aggregator::Range { .. } | Aggregator::Historian { .. })
+    }
+
+    fn apply_to(&self, points: &[(i64, Value)], breaks: &[i64], query_start: i64, query_end: i64) -> Vec<(i64, Value)> {
         match self {
             Aggregator::Range { kind, step, anchor, tz, align_start, align_end } => {
                 let origin = floor_to(*anchor, tz, query_start);
@@ -509,11 +527,11 @@ impl Aggregator {
             Aggregator::Historian { kind, step, anchor, tz } => {
                 let b = Buckets::new(step.clone(), floor_to(*anchor, tz, query_start));
                 match kind {
-                    Historian::Twa(i) => historian::twa(points, &b, *i),
-                    Historian::Interpolate(i) => historian::interpolate(points, &b, *i, query_end),
-                    Historian::AtTime => historian::at_time(points, &b, query_end),
+                    Historian::Twa(i) => historian::twa(points, breaks, &b, *i),
+                    Historian::Interpolate(i) => historian::interpolate(points, breaks, &b, *i, query_end),
+                    Historian::AtTime => historian::at_time(points, breaks, &b, query_end),
                     Historian::DurationInState(state, per) => {
-                        historian::duration_in_state(points, &b, state, *per, query_end)
+                        historian::duration_in_state(points, breaks, &b, state, *per, query_end)
                     }
                 }
             }
@@ -554,6 +572,26 @@ impl Aggregator {
             }
         }
     }
+}
+
+/// Run `chain` in order on points of one series, with `breaks` as in
+/// [`Aggregator::apply_known`]; `each` sees the output of every aggregator.
+pub fn run(
+    chain: &[Aggregator],
+    mut values: Vec<(i64, Value)>,
+    mut breaks: &[i64],
+    start: i64,
+    end: i64,
+    mut each: impl FnMut(&Aggregator, &[(i64, Value)]),
+) -> Vec<(i64, Value)> {
+    for a in chain {
+        values = a.apply_known(&values, breaks, start, end);
+        if a.makes_buckets() {
+            breaks = &[];
+        }
+        each(a, &values);
+    }
+    values
 }
 
 fn range(

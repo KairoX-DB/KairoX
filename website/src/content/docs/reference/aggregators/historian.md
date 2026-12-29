@@ -14,7 +14,18 @@ All need a `sampling`. Results are stamped with the **bucket start**, and bucket
 | `state` | `duration_in_state` | The value to time: a number, `true`/`false` or a text such as `"RUNNING"` |
 | `unit` | `duration_in_state` | Unit of the result: `milliseconds` (default), `seconds`, `minutes`, `hours`, … |
 
-Nothing is extrapolated, and only points inside the query range are used: start the query a little earlier when the value just before the first bucket matters. Points with bad quality are left out first, as for every aggregator, and the remaining points are joined across the gap.
+Nothing is extrapolated, and only points inside the query range are used: start the query a little earlier when the value just before the first bucket matters.
+
+**Gaps.** A point with bad quality says that nothing is known from then on. The last good value holds up to that point, and the time from there to the next good value counts neither in the average nor in the state. A bucket that lies wholly in such a gap has no result. For example, a temperature of 10 with a bad point at 00:20 and a good 20 at 00:50:
+
+| Hour from 00:00 | Result of `twa` with `linear` |
+|---|---|
+| 00:00 to 00:20 | counts as 10 |
+| 00:20 to 00:50 | left out |
+| 00:50 to 01:00 | counts as 20 |
+| **The hour** | **13.33** (20 minutes of 10 and 10 minutes of 20) |
+
+This applies when each result comes from one series (group by the tags that tell the series apart, or use [across series](../../../guides/across-series/)) and no aggregator that makes buckets, such as `avg`, runs before. Otherwise the good points are joined.
 
 :::note[How these examples were made]
 Every result on this page was produced by a KairoX server from the sample data below, KairoX prints whole doubles as `11.0` where KairosDB prints `11`; JSON readers see the same number.

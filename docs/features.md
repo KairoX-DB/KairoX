@@ -104,7 +104,7 @@ level), 🚧 in progress, ⏳ planned.
 
 | Feature | Phase | Status |
 |---|---|---|
-| Data quality per value (OPC UA severities): stored, `include_quality` on raw queries, bad values left out of aggregates, shown in the explorer table | 1–2 | ✅ (aggregate quality output in phase 2) |
+| Data quality per value (OPC UA severities): stored, `include_quality` on raw queries, bad values left out of aggregates, time-weighted aggregates and chart lines stop at them, shown in the explorer table | 1–2 | ✅ (aggregate quality output in phase 2) |
 | Source and server timestamps | 2 | ✅ |
 | Corrections that keep originals (`/api/v1/datapoints/corrections`) | 2 | ✅ |
 | Annotations (`/api/v1/annotations`, Explorer chart) | 2 | ✅ |
@@ -122,7 +122,10 @@ level), 🚧 in progress, ⏳ planned.
 Available: [Grafana data source](https://github.com/KairoX-DB/kairox-grafana-connector)
 (unsigned until it is in the Grafana catalog).
 
-Planned: OPC UA client, MQTT / Sparkplug B, OTLP, edge store-and-forward agent, OPC UA
+In testing: [OPC UA client](https://github.com/KairoX-DB/OPCUA-Connector). Connectors find KairoX on the
+network and ask for a key that an administrator accepts (ADR 0024).
+
+Planned: MQTT / Sparkplug B, OTLP, edge store-and-forward agent, OPC UA
 Historical Access server, Modbus TCP.
 
 ## Operations (Linux)
