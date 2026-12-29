@@ -158,7 +158,23 @@ Built in three independent tracks:
 
 ### V2 (after 1.0)
 
-Moved out of phase 4 on 2026-12-13, except the Cassandra storage page,
+**Plant historian**, added on 2026-12-29. Planned order: original quality codes and the API changes, then events and alarms, then roll-ups and gaps, then the audit trail and batches, then the rest.
+
+- [ ] Event store for alarms, operator actions and system messages ([#88](https://github.com/KairoX-DB/KairoX/issues/88))
+- [ ] Alarms and events over OPC UA ([#89](https://github.com/KairoX-DB/KairoX/issues/89))
+- [ ] Alarm life cycle and a list of active alarms ([#90](https://github.com/KairoX-DB/KairoX/issues/90))
+- [ ] Alarm reports ([#95](https://github.com/KairoX-DB/KairoX/issues/95))
+- [ ] Plant audit trail: who changed what, from what to what, and why ([#93](https://github.com/KairoX-DB/KairoX/issues/93))
+- [ ] Batches and event frames: ask for data by batch, shift or stoppage ([#94](https://github.com/KairoX-DB/KairoX/issues/94))
+- [ ] Roll-ups that stay correct after late values ([#91](https://github.com/KairoX-DB/KairoX/issues/91))
+- [ ] Gaps after an outage filled from the plant server's history ([#92](https://github.com/KairoX-DB/KairoX/issues/92))
+- [ ] Calculated tags and manual entry ([#96](https://github.com/KairoX-DB/KairoX/issues/96))
+- [ ] Retention per data set, for example audit events for years and fast data for months ([#97](https://github.com/KairoX-DB/KairoX/issues/97))
+- [ ] The source's original quality code, kept beside good, uncertain and bad ([#86](https://github.com/KairoX-DB/KairoX/issues/86))
+- [ ] API changes for a SQL Server connector ([#87](https://github.com/KairoX-DB/KairoX/issues/87))
+- [ ] Events from vendor systems such as FactoryTalk, Experion and Exaquantum, once we can test against them ([#98](https://github.com/KairoX-DB/KairoX/issues/98))
+
+**Platform.** Moved out of phase 4 on 2026-12-13, except the Cassandra storage page,
 added on 2026-12-22, and the extension SDK and keystore items, added on
 2026-12-23.
 
