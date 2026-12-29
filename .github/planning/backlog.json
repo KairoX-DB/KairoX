@@ -29,7 +29,7 @@
     { "title": "Phase 3: Scale-out", "description": "Node roles, 4,096-shard routing, gossip and discovery, dc_write/dc_read split, cluster UI, Kafka tier, mTLS, 1B points/hour load test, ISA-95, compression. Gate: 280k points/s with one node down." },
     { "title": "Phase 4: Hardening", "description": "Three tracks. A durability: WAL peer replication, WAL tail reads, Gorilla point blocks, Cassandra snapshot backup from the UI. B security: ACL tag conditions, client-certificate login, per-user and per-key limits, Kafka TLS/SASL. C compliance: e-signatures, validation package, IEC 62443 SL2 review, in-app alerts, golden bucketing check. Gate: security review and compliance checklist; 280k points/s on 16 GB servers." },
     { "title": "Connectors", "description": "Separately released connectors over the gRPC plugin interface." },
-    { "title": "V2", "description": "After 1.0. Plant historian: event store, alarms, plant audit trail, batches, correct roll-ups, gap filling, calculated tags, retention. Platform: extension SDK, keystore compatibility, Postgres backend, webhook alert connector, full nodetool coverage in the UI, Connectors page, Cassandra storage page." }
+    { "title": "V2", "description": "After 1.0. Plant historian: event store, alarms, plant audit trail, batches, correct roll-ups, calculated tags, retention. Platform: extension SDK, keystore compatibility, Postgres backend, webhook alert connector, full nodetool coverage in the UI, Connectors page, Cassandra storage page." }
   ],
   "issues": [
     { "m": 0, "title": "Golden-test harness against KairosDB 1.3 in Docker", "labels": ["area:compat", "type:feature"], "body": "Record responses from a real KairosDB 1.3 (on Cassandra, in Docker) and compare KairoX output in CI. Layout in tests/golden/README.md." },
@@ -111,7 +111,6 @@
     { "m": 6, "title": "Collect alarms and events over OPC UA", "labels": ["area:connectors", "area:historian", "type:feature"], "body": "GitHub issue #89. The OPC UA connector also records alarms and events." },
     { "m": 6, "title": "Alarm life cycle and active alarm list", "labels": ["area:historian", "area:ui", "type:feature"], "body": "GitHub issue #90. Show which alarms are active now, for how long, and who acknowledged them." },
     { "m": 6, "title": "Roll-ups that stay correct after late values", "labels": ["area:query", "area:historian", "type:feature"], "body": "GitHub issue #91. Hourly, daily and monthly totals include values that arrive late." },
-    { "m": 6, "title": "Fill gaps from the plant server's history", "labels": ["area:connectors", "area:historian", "type:feature"], "body": "GitHub issue #92. After a lost connection, read the missing period from the server's own history." },
     { "m": 6, "title": "Plant audit trail", "labels": ["area:historian", "area:security", "type:feature"], "body": "GitHub issue #93. Who changed what in the plant, when, from what to what, and why." },
     { "m": 6, "title": "Batches and event frames", "labels": ["area:historian", "area:query", "type:feature"], "body": "GitHub issue #94. Ask for data by batch, shift or stoppage instead of by start and end time." },
     { "m": 6, "title": "Alarm reports", "labels": ["area:historian", "area:ui", "type:feature"], "body": "GitHub issue #95. Reports that help a plant bring its number of alarms down." },

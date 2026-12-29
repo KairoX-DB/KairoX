@@ -123,7 +123,6 @@ level), 🚧 in progress, ⏳ planned.
 | Plant audit trail: who changed what, from what to what, and why ([#93](https://github.com/KairoX-DB/KairoX/issues/93)) | V2 | ⏳ |
 | Batches and event frames: ask for data by batch, shift or stoppage ([#94](https://github.com/KairoX-DB/KairoX/issues/94)) | V2 | ⏳ |
 | Roll-ups that stay correct after late values ([#91](https://github.com/KairoX-DB/KairoX/issues/91)) | V2 | ⏳ |
-| Gaps after an outage filled from the plant server's history ([#92](https://github.com/KairoX-DB/KairoX/issues/92)) | V2 | ⏳ |
 | Calculated tags and manual entry ([#96](https://github.com/KairoX-DB/KairoX/issues/96)) | V2 | ⏳ |
 | Retention per data set, for example audit events for years and fast data for months ([#97](https://github.com/KairoX-DB/KairoX/issues/97)) | V2 | ⏳ |
 | API changes for a SQL Server connector ([#87](https://github.com/KairoX-DB/KairoX/issues/87)) | V2 | ⏳ |
