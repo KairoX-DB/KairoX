@@ -65,9 +65,16 @@ const features: { title: string; body: string; icon: string; href?: string }[] =
 
 const reports: { title: string; body: string; href: string; when: string; icon: string }[] = [
   {
+    title: '79 million readings and Beast mode',
+    when: 'KairoX 1.1.0 · Dec 2026',
+    body: 'A four-year chart in 1.4 s, down from 19.4 s in version 1.0.4. With the hardware, the limits, and one script to run the same test on your own server.',
+    href: '/benchmarks/long-range/',
+    icon: 'M13 2L4 14h7l-1 8 9-12h-7z',
+  },
+  {
     title: 'KairoX vs KairosDB',
     when: 'Round 2 · Dec 2026',
-    body: 'Every query from the slides above, one meter and ten meters, plus write speed and the correctness check, with the setup and caveats.',
+    body: 'Every query from the slides above, one meter and ten meters, plus write speed and the correctness check. With a repeat on a smaller server, where the lead was smaller, and the steps to run it yourself.',
     href: '/benchmarks/kairosdb/',
     icon: 'M4 20V10M10 20V4M16 20v-7M22 20H2',
   },
@@ -227,6 +234,7 @@ const jsonLd = {
         <h2>KairoX vs KairosDB, measured.</h2>
         <p class="muted">
           Round 2, December 2026. Both systems on the same server, the same Cassandra node and the same 4.3 million points.
+          The lead depends on the server, so the first slide has the results of a smaller one too.
           Use the arrows or swipe through the slides.
         </p>
       </header>
