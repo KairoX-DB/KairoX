@@ -158,14 +158,14 @@ Built in three independent tracks:
 
 ### V2 (after 1.0)
 
-**Plant historian**, added on 2026-12-29. Planned order: the API changes, then events and alarms, then roll-ups, then calculated tags and retention. The audit trail and batches come last.
+**Plant historian**, added on 2026-12-29. Planned order: correct roll-ups, then events and alarms, then the API changes, then retention, then calculated tags. The audit trail and batches come last.
 
+- [ ] Roll-ups that stay correct after late values ([#91](https://github.com/KairoX-DB/KairoX/issues/91))
 - [ ] Event store for alarms, operator actions and system messages ([#88](https://github.com/KairoX-DB/KairoX/issues/88))
 - [ ] Alarm records pushed by connectors, and a list of what is still active ([#90](https://github.com/KairoX-DB/KairoX/issues/90))
-- [ ] Roll-ups that stay correct after late values ([#91](https://github.com/KairoX-DB/KairoX/issues/91))
-- [ ] Calculated tags and manual entry ([#96](https://github.com/KairoX-DB/KairoX/issues/96))
-- [ ] Retention per data set, for example audit events for years and fast data for months ([#97](https://github.com/KairoX-DB/KairoX/issues/97))
 - [ ] API changes for a SQL Server connector ([#87](https://github.com/KairoX-DB/KairoX/issues/87))
+- [ ] Retention per data set, for example audit events for years and fast data for months ([#97](https://github.com/KairoX-DB/KairoX/issues/97))
+- [ ] Calculated tags and manual entry ([#96](https://github.com/KairoX-DB/KairoX/issues/96))
 - [ ] Plant audit trail: who changed what, from what to what, and why (last priority) ([#93](https://github.com/KairoX-DB/KairoX/issues/93))
 - [ ] Batches and event frames: ask for data by batch, shift or stoppage (last priority) ([#94](https://github.com/KairoX-DB/KairoX/issues/94))
 

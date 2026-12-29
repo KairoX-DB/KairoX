@@ -116,12 +116,12 @@ level), 🚧 in progress, ⏳ planned.
 | ISA-95 asset hierarchy with metric bindings and live values (`/api/v1/assets`, Assets > Asset tree) | 3 | ✅ |
 | Compressing stored data with a deadband or swinging-door rule (job `compress`, Assets > Compression), with a dry run | 3 | ✅ |
 | Clock drift warnings (`max_clock_drift_secs`, `kairox_future_points_total`) | 1 | ✅ |
+| Roll-ups that stay correct after late values ([#91](https://github.com/KairoX-DB/KairoX/issues/91)) | V2 | ⏳ |
 | Event store for alarms, operator actions and system messages ([#88](https://github.com/KairoX-DB/KairoX/issues/88)) | V2 | ⏳ |
 | Alarm records pushed by connectors, and a list of what is still active ([#90](https://github.com/KairoX-DB/KairoX/issues/90)) | V2 | ⏳ |
-| Roll-ups that stay correct after late values ([#91](https://github.com/KairoX-DB/KairoX/issues/91)) | V2 | ⏳ |
-| Calculated tags and manual entry ([#96](https://github.com/KairoX-DB/KairoX/issues/96)) | V2 | ⏳ |
-| Retention per data set, for example audit events for years and fast data for months ([#97](https://github.com/KairoX-DB/KairoX/issues/97)) | V2 | ⏳ |
 | API changes for a SQL Server connector ([#87](https://github.com/KairoX-DB/KairoX/issues/87)) | V2 | ⏳ |
+| Retention per data set, for example audit events for years and fast data for months ([#97](https://github.com/KairoX-DB/KairoX/issues/97)) | V2 | ⏳ |
+| Calculated tags and manual entry ([#96](https://github.com/KairoX-DB/KairoX/issues/96)) | V2 | ⏳ |
 | Plant audit trail: who changed what, from what to what, and why (last priority) ([#93](https://github.com/KairoX-DB/KairoX/issues/93)) | V2 | ⏳ |
 | Batches and event frames: ask for data by batch, shift or stoppage (last priority) ([#94](https://github.com/KairoX-DB/KairoX/issues/94)) | V2 | ⏳ |
 
