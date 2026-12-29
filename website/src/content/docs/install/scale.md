@@ -14,6 +14,13 @@ The two can share machines (small sites) or run apart (large sites).
 **Cluster → Storage** in the web UI shows the Cassandra layout and tells you
 what to change; **Cluster → Servers** shows every KairoX server and its disk.
 
+Watch a second server join from the web UI in 3 steps (2 minutes;
+[written steps](../cluster-setup/)):
+
+<div class="kx-video">
+  <iframe src="https://www.youtube-nocookie.com/embed/8AYnjXaDV0s" title="Video: a KairoX cluster in 3 steps" loading="lazy" referrerpolicy="strict-origin-when-cross-origin" allow="encrypted-media; picture-in-picture; fullscreen" allowfullscreen></iframe>
+</div>
+
 ## Two ways to grow
 
 ### HA: copies of the data (Cassandra nodes 1 to 3)
