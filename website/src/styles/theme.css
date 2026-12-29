@@ -407,3 +407,13 @@ mobile-starlight-toc a[aria-current='true'] {
   max-width: 100%;
   max-height: none;
 }
+
+/* YouTube videos: full text width, 16:9 on every screen size. */
+.kx-video iframe {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 16 / 9;
+  border: 1px solid var(--kx-line);
+  border-radius: 14px;
+}
