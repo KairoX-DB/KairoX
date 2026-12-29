@@ -158,21 +158,20 @@ Built in three independent tracks:
 
 ### V2 (after 1.0)
 
-**Plant historian**, added on 2026-12-29. Planned order: original quality codes and the API changes, then events and alarms, then roll-ups and gaps, then the audit trail and batches, then the rest.
+**Plant historian**, added on 2026-12-29. Planned order in KairoX itself: correct roll-ups, then the API changes, then retention.
 
-- [ ] Event store for alarms, operator actions and system messages ([#88](https://github.com/KairoX-DB/KairoX/issues/88))
-- [ ] Alarms and events over OPC UA ([#89](https://github.com/KairoX-DB/KairoX/issues/89))
-- [ ] Alarm life cycle and a list of active alarms ([#90](https://github.com/KairoX-DB/KairoX/issues/90))
-- [ ] Alarm reports ([#95](https://github.com/KairoX-DB/KairoX/issues/95))
-- [ ] Plant audit trail: who changed what, from what to what, and why ([#93](https://github.com/KairoX-DB/KairoX/issues/93))
-- [ ] Batches and event frames: ask for data by batch, shift or stoppage ([#94](https://github.com/KairoX-DB/KairoX/issues/94))
 - [ ] Roll-ups that stay correct after late values ([#91](https://github.com/KairoX-DB/KairoX/issues/91))
-- [ ] Gaps after an outage filled from the plant server's history ([#92](https://github.com/KairoX-DB/KairoX/issues/92))
-- [ ] Calculated tags and manual entry ([#96](https://github.com/KairoX-DB/KairoX/issues/96))
-- [ ] Retention per data set, for example audit events for years and fast data for months ([#97](https://github.com/KairoX-DB/KairoX/issues/97))
-- [ ] The source's original quality code, kept beside good, uncertain and bad ([#86](https://github.com/KairoX-DB/KairoX/issues/86))
 - [ ] API changes for a SQL Server connector ([#87](https://github.com/KairoX-DB/KairoX/issues/87))
-- [ ] Events from vendor systems such as FactoryTalk, Experion and Exaquantum, once we can test against them ([#98](https://github.com/KairoX-DB/KairoX/issues/98))
+- [ ] Retention per data set, for example audit events for years and fast data for months ([#97](https://github.com/KairoX-DB/KairoX/issues/97))
+
+**Add-ons.** Optional parts, each in its own container and its own repository. You install them
+from the KairoX UI, and can run them on another server.
+
+- [ ] Events: event store for alarms, operator actions and system messages ([Kairox-Events #2](https://github.com/KairoX-DB/Kairox-Events/issues/2)), stored in Cassandra. Being built
+- [ ] Events: alarm records pushed by connectors, and a list of what is still active ([Kairox-Events #3](https://github.com/KairoX-DB/Kairox-Events/issues/3))
+- [ ] Events: plant audit trail: who changed what, from what to what, and why (last priority) ([Kairox-Events #4](https://github.com/KairoX-DB/Kairox-Events/issues/4))
+- [ ] Events: batches and event frames: ask for data by batch, shift or stoppage (last priority) ([Kairox-Events #5](https://github.com/KairoX-DB/Kairox-Events/issues/5))
+- [ ] Calculated tags: a formula over other tags, saved as its own tag. It reads from KairoX and pushes the result back. After events
 
 **Platform.** Moved out of phase 4 on 2026-12-13, except the Cassandra storage page,
 added on 2026-12-22, and the extension SDK and keystore items, added on
