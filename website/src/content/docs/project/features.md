@@ -107,7 +107,6 @@ description: Every planned KairoX feature with its phase and current status.
 | Clock drift warnings | 1 | <span class="kx-ok">Done</span> |
 | Event store for alarms, operator actions and system messages ([#88](https://github.com/KairoX-DB/KairoX/issues/88)) | V2 | <span class="kx-plan">Planned</span> |
 | Alarm records pushed by connectors, and a list of what is still active ([#90](https://github.com/KairoX-DB/KairoX/issues/90)) | V2 | <span class="kx-plan">Planned</span> |
-| Alarm reports from the saved records ([#95](https://github.com/KairoX-DB/KairoX/issues/95)) | V2 | <span class="kx-plan">Planned</span> |
 | Plant audit trail: who changed what, from what to what, and why ([#93](https://github.com/KairoX-DB/KairoX/issues/93)) | V2 | <span class="kx-plan">Planned</span> |
 | Batches and event frames: ask for data by batch, shift or stoppage ([#94](https://github.com/KairoX-DB/KairoX/issues/94)) | V2 | <span class="kx-plan">Planned</span> |
 | Roll-ups that stay correct after late values ([#91](https://github.com/KairoX-DB/KairoX/issues/91)) | V2 | <span class="kx-plan">Planned</span> |

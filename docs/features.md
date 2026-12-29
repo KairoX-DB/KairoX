@@ -118,7 +118,6 @@ level), 🚧 in progress, ⏳ planned.
 | Clock drift warnings (`max_clock_drift_secs`, `kairox_future_points_total`) | 1 | ✅ |
 | Event store for alarms, operator actions and system messages ([#88](https://github.com/KairoX-DB/KairoX/issues/88)) | V2 | ⏳ |
 | Alarm records pushed by connectors, and a list of what is still active ([#90](https://github.com/KairoX-DB/KairoX/issues/90)) | V2 | ⏳ |
-| Alarm reports from the saved records ([#95](https://github.com/KairoX-DB/KairoX/issues/95)) | V2 | ⏳ |
 | Plant audit trail: who changed what, from what to what, and why ([#93](https://github.com/KairoX-DB/KairoX/issues/93)) | V2 | ⏳ |
 | Batches and event frames: ask for data by batch, shift or stoppage ([#94](https://github.com/KairoX-DB/KairoX/issues/94)) | V2 | ⏳ |
 | Roll-ups that stay correct after late values ([#91](https://github.com/KairoX-DB/KairoX/issues/91)) | V2 | ⏳ |
