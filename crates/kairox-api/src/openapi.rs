@@ -44,7 +44,7 @@ use utoipa::{OpenApi, ToSchema};
         ScoreThreshold, Permission, KeyRule, ApiKey, NewKey, KeyUpdate, UpdatedKey, CreatedKey, KeyList, Lockout, LockoutList, Setup, Login, PasswordChange, NewJob, ExportFormat,
         ExportCompression, ImportFormat, RestoreMode, JobStatus, JobProgress, JobFile, Job, JobList, StorageTest, RestoreRequest, RestoreReport,
         ScheduledJob, NewSchedule, Schedule, ScheduleList, RollupTask, Rollup, RollupCreated, RollupStatus,
-        RollupRunStatus, Correction, Corrected, CorrectionQuery, CorrectionHistory, NewAnnotation, Annotation,
+        RollupRunStatus, RollupRecalculated, Correction, Corrected, CorrectionQuery, CorrectionHistory, NewAnnotation, Annotation,
         AnnotationQuery, AnnotationList, User, NewUser, UserUpdate, UserList, Group, NewGroup, GroupUpdate, GroupList, Subject,
         AclRule, NewRule, RuleList, CheckSubject, AccessCheck, AccessCheckResult, AuditOutcome, AuditEvent, AuditList,
         CertMode, CertField, CertTarget, CertInfo, CertMapping, NewCertMapping, CertAuthView, CertAuthUpdate,
@@ -1233,6 +1233,9 @@ pub struct RollupTask {
     /// How often the task runs.
     pub execution_interval: RelativeTime,
     pub rollups: Vec<Rollup>,
+    /// KairoX extension: calculate a period again when readings arrive for it
+    /// after it is over, or its readings are corrected or deleted. Off by default.
+    pub recalculate_late: Option<bool>,
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -1271,6 +1274,16 @@ pub struct RollupStatus {
     pub statuses: Vec<RollupRunStatus>,
     /// RFC 3339; absent after a run started by hand.
     pub next_scheduled: Option<String>,
+    /// The last time late values made it calculate periods again.
+    pub recalculated: Option<RollupRecalculated>,
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct RollupRecalculated {
+    /// Milliseconds since the epoch.
+    pub at: i64,
+    /// Values in the periods calculated again.
+    pub values: u64,
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]

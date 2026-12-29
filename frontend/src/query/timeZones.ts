@@ -80,3 +80,14 @@ export function allTimeZones(): Option[] {
   }
   return all
 }
+
+/** This computer's time zone; empty for UTC. */
+export function ownTimeZone(): string {
+  try {
+    const zone = new Intl.DateTimeFormat().resolvedOptions().timeZone
+    const own = RENAMED[zone] ?? zone
+    return own === 'UTC' ? '' : own
+  } catch {
+    return ''
+  }
+}

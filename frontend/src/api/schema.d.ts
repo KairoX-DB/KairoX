@@ -3589,6 +3589,18 @@ export interface components {
             /** @description `{"url": "/api/v1/rollups/{id}"}`. */
             attributes: Record<string, never>;
         };
+        RollupRecalculated: {
+            /**
+             * Format: int64
+             * @description Milliseconds since the epoch.
+             */
+            at: number;
+            /**
+             * Format: int64
+             * @description Values in the periods calculated again.
+             */
+            values: number;
+        };
         RollupRunStatus: {
             metric_name: string;
             save_as: string;
@@ -3612,6 +3624,7 @@ export interface components {
             statuses: components["schemas"]["RollupRunStatus"][];
             /** @description RFC 3339; absent after a run started by hand. */
             next_scheduled?: string | null;
+            recalculated?: components["schemas"]["RollupRecalculated"] | null;
         };
         /** @description A roll-up task, as in KairosDB 1.3. */
         RollupTask: {
@@ -3621,6 +3634,11 @@ export interface components {
             /** @description How often the task runs. */
             execution_interval: components["schemas"]["RelativeTime"];
             rollups: components["schemas"]["Rollup"][];
+            /**
+             * @description KairoX extension: calculate a period again when readings arrive for it
+             *     after it is over, or its readings are corrected or deleted. Off by default.
+             */
+            recalculate_late?: boolean | null;
         };
         RuleList: {
             rules: components["schemas"]["AclRule"][];

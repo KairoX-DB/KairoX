@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { buildTask } from './build.ts'
+import { buildTask as build, startOf, withLate } from './build.ts'
+
+const buildTask = (f: Omit<Parameters<typeof build>[0], 'startFrom' | 'timeZone' | 'recalculateLate'>) =>
+  build({ ...f, startFrom: 'recent', timeZone: '', recalculateLate: false })
 
 describe('buildTask', () => {
   it('builds a KairosDB roll-up task', () => {
@@ -65,5 +68,45 @@ describe('buildTask', () => {
       value: 1,
       unit: 'days',
     })
+  })
+})
+
+describe('start, time zone and late values', () => {
+  const form = {
+    name: 'd',
+    intervalValue: 1,
+    intervalUnit: 'days' as const,
+    metric: 'm',
+    saveAs: 'm.1d',
+    aggregator: 'sum',
+    groupTags: '',
+    startFrom: 'recent' as const,
+    timeZone: '',
+    recalculateLate: false,
+  }
+
+  it('leaves out what is not chosen', () => {
+    const t = build(form)
+    expect(t).not.toHaveProperty('recalculate_late')
+    expect(t.rollups[0].query).not.toHaveProperty('time_zone')
+    expect(t.rollups[0].query.start_relative).toEqual({ value: 1, unit: 'days' })
+  })
+
+  it('adds what is chosen', () => {
+    const t = build({ ...form, startFrom: 'all', timeZone: 'Asia/Kolkata', recalculateLate: true })
+    expect(t.recalculate_late).toBe(true)
+    expect(t.rollups[0].query.time_zone).toBe('Asia/Kolkata')
+    expect(t.rollups[0].query.start_absolute).toBe(0)
+    expect(startOf('year', t.execution_interval)).toEqual({ start_relative: { value: 1, unit: 'years' } })
+  })
+
+  it('turns late values on, with or without another start, and off', () => {
+    const t = { ...build(form), id: 'x' }
+    const on = withLate(t, true)
+    expect(on).toEqual({ ...build(form), recalculate_late: true })
+    const all = withLate(t, true, 'all').rollups[0].query
+    expect(all.start_absolute).toBe(0)
+    expect(all).not.toHaveProperty('start_relative')
+    expect(withLate(on, false)).toEqual({ ...build(form), recalculate_late: false })
   })
 })

@@ -272,12 +272,52 @@ const topics = {
     title: 'Every',
     body: (
       <p>
-        How often the task runs, and also how much time each summary value covers. The first run starts one day back (one
-        interval back for days and longer).
+        How often the task runs, and also how much time each summary value covers.
       </p>
     ),
     example: <p>1 hours: one value per hour, updated at the top of every hour.</p>,
     doc: 'guides/rollups/#how-far-back-it-goes',
+  },
+  rollupStartFrom: {
+    title: 'Start from',
+    body: (
+      <p>
+        How far back the first run reads. Choose more to summarise data you already have. A long history takes a while
+        the first time.
+      </p>
+    ),
+    example: <p>The last year, with one value per hour: 8,760 values for each series.</p>,
+    doc: 'guides/rollups/#how-far-back-it-goes',
+  },
+  rollupTimeZone: {
+    title: 'Time zone',
+    body: <p>Where a day, week or month begins and ends.</p>,
+    example: (
+      <p>
+        A daily total in Asia/Kolkata runs from midnight to midnight in India. In UTC it runs from 5:30 AM to 5:30 AM
+        in India.
+      </p>
+    ),
+    doc: 'guides/rollups/#days-in-your-time-zone',
+  },
+  rollupLate: {
+    title: 'Late values',
+    body: (
+      <>
+        <p>
+          Off: a period that is over keeps its value. On: when readings arrive for it later, or are corrected or
+          deleted, that period is calculated again. It is done once for each period, not for each reading.
+        </p>
+        <p>If you delete readings while it is on, their roll-up values are deleted too.</p>
+      </>
+    ),
+    example: (
+      <p>
+        A data logger is offline for a week, then sends 604,800 readings. With this on, its 168 hours are filled in a
+        minute or so after the upload ends. With it off, they stay empty.
+      </p>
+    ),
+    doc: 'guides/rollups/#values-that-arrive-late',
   },
   rollupGroupBy: {
     title: 'Group by tags',

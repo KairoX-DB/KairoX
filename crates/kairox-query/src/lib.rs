@@ -268,6 +268,8 @@ pub struct QueryEnv<'a> {
     /// Stop with [`QueryError::Long`] once a query that aggregates while it
     /// reads passes this many points.
     pub long_after: Option<u64>,
+    /// Collect what `save_as` would write instead of writing it.
+    pub saves: Option<&'a std::sync::Mutex<Vec<WriteBatch>>>,
 }
 
 /// Metrics of one query read at once. Each runs its own series reads side
@@ -287,6 +289,7 @@ struct Read<'a> {
     read_points: std::sync::atomic::AtomicU64,
     max_points: Option<u64>,
     long_after: Option<u64>,
+    saves: Option<&'a std::sync::Mutex<Vec<WriteBatch>>>,
 }
 
 /// [`execute`] with node services.
@@ -307,6 +310,7 @@ pub async fn execute_with<S: Storage + ?Sized>(
         read_points: Default::default(),
         max_points: env.max_points,
         long_after: env.long_after,
+        saves: env.saves,
     };
     // The metrics of one query are independent: read them side by side, as
     // KairosDB does, at most METRICS_AT_ONCE at a time, answers in order.
@@ -521,7 +525,7 @@ async fn run_metric<S: Storage + ?Sized>(
                 answers.combined(&g.key, &tags, group_by, Combined::of(g.series.into_iter()));
             }
         }
-        return answers.finish(store, sample_size).await;
+        return answers.finish(store, sample_size, read.saves).await;
     }
 
     let mut groups: BTreeMap<Vec<Option<String>>, Group> = BTreeMap::new();
@@ -591,7 +595,7 @@ async fn run_metric<S: Storage + ?Sized>(
             answers.values(&tags, group_by, values);
         }
     }
-    answers.finish(store, sample_size).await
+    answers.finish(store, sample_size, read.saves).await
 }
 
 /// The results of one metric as they are made.
@@ -643,7 +647,12 @@ impl<'a> Answers<'a> {
         ]));
     }
 
-    async fn finish<S: Storage + ?Sized>(mut self, store: &S, sample_size: usize) -> Result<J, QueryError> {
+    async fn finish<S: Storage + ?Sized>(
+        mut self,
+        store: &S,
+        sample_size: usize,
+        saves: Option<&std::sync::Mutex<Vec<WriteBatch>>>,
+    ) -> Result<J, QueryError> {
         if self.results.is_empty() && self.plan.groupers.is_empty() {
             // KairosDB returns one empty result for an unknown or empty metric,
             // and none at all when a time, value or bin grouper has nothing to split.
@@ -653,7 +662,9 @@ impl<'a> Answers<'a> {
                 "values": [],
             }));
         }
-        if !self.saves.is_empty() {
+        if let Some(saves) = saves {
+            saves.lock().unwrap_or_else(|e| e.into_inner()).append(&mut self.saves);
+        } else if !self.saves.is_empty() {
             store.write(self.saves).await?;
         }
         Ok(object([("sample_size", J::from(sample_size)), ("results", J::Array(self.results))]))

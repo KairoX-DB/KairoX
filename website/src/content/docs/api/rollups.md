@@ -71,12 +71,38 @@ on the next run.
   current hour is rewritten until it is complete.
 - Results are stamped with the start of their bucket and tagged
   `saved_from` with the source metric, plus any tags you group by.
+- The first run starts at the beginning of the bucket that holds the query's
+  start, so no value covers only a part of its bucket.
 - Points that arrive for a bucket that already closed are not rolled up
-  again. To redo a task, save it again: an edited task starts from its
-  query's start.
+  again, unless the task has [`recalculate_late`](#late-values). To redo a task,
+  save it again: an edited task starts from its query's start.
+
+## Late values
+
+`"recalculate_late": true` next to `name` calculates a bucket again when points
+arrive for it after it closed, or its points are corrected or deleted. The
+default is `false`. The [guide](../../guides/rollups/#values-that-arrive-late)
+explains it with an example.
+
+- Buckets are calculated again once no point has arrived for them for a minute,
+  or after ten minutes. `POST /api/v1/rollups/{id}/run` does it at once.
+- Results whose points are gone are deleted.
+- After saving a task with it, the first run comes within about 40 seconds
+  instead of at the next interval. It starts from the query's start, which also adds
+  points that arrived late before. Only turning it off does not start the task again.
+- The status gets `"recalculated": {"at": 1796907600000, "values": 168}`: when it
+  last happened, and how many values those buckets have.
+- Not possible with `limit`, `align_end_time`, a `group_by` other than `tag`, a
+  `save_as` that the task also reads or that another task writes from the same
+  metric, or a sampling that does not start at the same times every day, week,
+  month or year (such as 5 hours or 2 days).
+- Aggregators that look at neighbouring points (`twa`, `interpolate`, `diff`,
+  `rate`, `sma` and others) also use the points of the bucket before.
+- Compressing stored history does not count as a change.
 
 ## Differences from KairosDB
 
 - `PUT` keeps the task's id.
+- `recalculate_late` is a KairoX extension.
 - Status times are RFC 3339, and there is no `executing_host`.
 - Tasks are kept in the metadata store under the service `_rollups`.
