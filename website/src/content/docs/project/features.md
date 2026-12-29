@@ -105,6 +105,19 @@ description: Every planned KairoX feature with its phase and current status.
 | Deadband and swinging-door compression, also of stored data | 3 | <span class="kx-ok">Done</span> ([guide](../../guides/compression/)) |
 | ISA-95 asset hierarchy | 3 | <span class="kx-ok">Done</span> ([guide](../../guides/assets/)) |
 | Clock drift warnings | 1 | <span class="kx-ok">Done</span> |
+| Event store for alarms, operator actions and system messages ([#88](https://github.com/KairoX-DB/KairoX/issues/88)) | V2 | <span class="kx-plan">Planned</span> |
+| Alarms and events over OPC UA ([#89](https://github.com/KairoX-DB/KairoX/issues/89)) | V2 | <span class="kx-plan">Planned</span> |
+| Alarm life cycle and a list of active alarms ([#90](https://github.com/KairoX-DB/KairoX/issues/90)) | V2 | <span class="kx-plan">Planned</span> |
+| Alarm reports ([#95](https://github.com/KairoX-DB/KairoX/issues/95)) | V2 | <span class="kx-plan">Planned</span> |
+| Plant audit trail: who changed what, from what to what, and why ([#93](https://github.com/KairoX-DB/KairoX/issues/93)) | V2 | <span class="kx-plan">Planned</span> |
+| Batches and event frames: ask for data by batch, shift or stoppage ([#94](https://github.com/KairoX-DB/KairoX/issues/94)) | V2 | <span class="kx-plan">Planned</span> |
+| Roll-ups that stay correct after late values ([#91](https://github.com/KairoX-DB/KairoX/issues/91)) | V2 | <span class="kx-plan">Planned</span> |
+| Gaps after an outage filled from the plant server's history ([#92](https://github.com/KairoX-DB/KairoX/issues/92)) | V2 | <span class="kx-plan">Planned</span> |
+| Calculated tags and manual entry ([#96](https://github.com/KairoX-DB/KairoX/issues/96)) | V2 | <span class="kx-plan">Planned</span> |
+| Retention per data set, for example audit events for years and fast data for months ([#97](https://github.com/KairoX-DB/KairoX/issues/97)) | V2 | <span class="kx-plan">Planned</span> |
+| The source's original quality code, kept beside good, uncertain and bad ([#86](https://github.com/KairoX-DB/KairoX/issues/86)) | V2 | <span class="kx-plan">Planned</span> |
+| API changes for a SQL Server connector ([#87](https://github.com/KairoX-DB/KairoX/issues/87)) | V2 | <span class="kx-plan">Planned</span> |
+| Events from vendor systems such as FactoryTalk, Experion and Exaquantum, once we can test against them ([#98](https://github.com/KairoX-DB/KairoX/issues/98)) | V2 | <span class="kx-plan">Planned</span> |
 
 ## Operations
 
