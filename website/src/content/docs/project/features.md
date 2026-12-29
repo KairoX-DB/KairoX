@@ -106,7 +106,6 @@ description: Every planned KairoX feature with its phase and current status.
 | ISA-95 asset hierarchy | 3 | <span class="kx-ok">Done</span> ([guide](../../guides/assets/)) |
 | Clock drift warnings | 1 | <span class="kx-ok">Done</span> |
 | Event store for alarms, operator actions and system messages ([#88](https://github.com/KairoX-DB/KairoX/issues/88)) | V2 | <span class="kx-plan">Planned</span> |
-| Alarms and events over OPC UA ([#89](https://github.com/KairoX-DB/KairoX/issues/89)) | V2 | <span class="kx-plan">Planned</span> |
 | Alarm life cycle and a list of active alarms ([#90](https://github.com/KairoX-DB/KairoX/issues/90)) | V2 | <span class="kx-plan">Planned</span> |
 | Alarm reports ([#95](https://github.com/KairoX-DB/KairoX/issues/95)) | V2 | <span class="kx-plan">Planned</span> |
 | Plant audit trail: who changed what, from what to what, and why ([#93](https://github.com/KairoX-DB/KairoX/issues/93)) | V2 | <span class="kx-plan">Planned</span> |
