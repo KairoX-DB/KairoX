@@ -2875,3 +2875,45 @@ a.kx-pack-badge:hover {
   background: var(--kx-popover) !important;
   box-shadow: -8px 0 8px -8px rgba(0, 0, 0, 0.35);
 }
+
+/* Events: the list, and beside it the event that was clicked. Each scrolls by itself. */
+.kx-events {
+  flex: 0 1 auto;
+  min-height: 0;
+  display: flex;
+  gap: 12px;
+}
+.kx-events > .card {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.kx-events-list {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.kx-events-detail {
+  flex: 0 0 300px;
+}
+.kx-events > .card > .card-header,
+.kx-events > .card > .card-footer {
+  flex: none;
+}
+.kx-events > .card > .card-body,
+.kx-events > .card > .table-responsive {
+  min-height: 0;
+  overflow: auto;
+}
+.kx-events-list > .table-responsive thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--kx-popover);
+}
+.kx-linklike {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+}

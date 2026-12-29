@@ -706,6 +706,74 @@ const topics = {
     example: <p>A chart of the last four years: turn it on. Mostly charts of today: you do not need it.</p>,
     doc: 'guides/beast-mode/',
   },
+  // ---- Events
+  events: {
+    title: 'Events',
+    body: (
+      <p>
+        Things that happened, one line each: an operator changed a setpoint, a pump started, somebody signed in.
+        Connectors push them. KairoX keeps them and never makes any itself.
+      </p>
+    ),
+    example: (
+      <p>
+        08:30:00, <code>Area1.TIC101</code>, “Setpoint changed”, by asha at station OS1.
+      </p>
+    ),
+    doc: 'guides/events/',
+  },
+  eventSeverity: {
+    title: 'Severity',
+    body: <p>How serious an event is, from 1 to 1000, as the sender said. This shows events at or above your number.</p>,
+    example: <p>Type 500 to hide routine messages and see only the more serious ones.</p>,
+    doc: 'guides/events/#find-events',
+  },
+  eventStreams: {
+    title: 'Streams and how long they are kept',
+    body: (
+      <p>
+        A stream is a named group of events, usually one per plant or control system. It appears with its first event.
+        Events are kept for ever unless you set a number of days. Older ones are then deleted, a whole day at a time.
+      </p>
+    ),
+    example: <p>Keep “dcs1” for 1,825 days (5 years), and “logins” for 90.</p>,
+    doc: 'guides/events/#how-long-events-are-kept',
+  },
+  eventsAddon: {
+    title: 'The KairoX Events add-on',
+    body: (
+      <p>
+        Saving events is optional. It runs as a second container beside KairoX and uses the same database. Removing it
+        does not delete any event: install it again and they are all there.
+      </p>
+    ),
+    doc: 'guides/events/#install-the-add-on',
+  },
+  eventsVersion: {
+    title: 'Version',
+    body: (
+      <p>
+        <code>latest</code> takes the newest release. If a new version does not start, the one before it runs again.
+      </p>
+    ),
+    example: (
+      <p>
+        A server without internet: load the image file with <code>docker load</code>, then type its version here.
+      </p>
+    ),
+    doc: 'guides/events/#a-server-without-internet',
+  },
+  eventsBuffer: {
+    title: 'Disk space for new events',
+    body: (
+      <p>
+        New events are first written to this server’s disk, and wait there while the database is down. When this space is
+        full, senders are told to try again later.
+      </p>
+    ),
+    example: <p>2,048 MB holds several million small events.</p>,
+    doc: 'guides/events/#when-something-fails',
+  },
 } satisfies Record<string, HelpText>
 
 export type HelpTopic = keyof typeof topics

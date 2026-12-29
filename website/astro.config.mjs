@@ -105,6 +105,7 @@ export default defineConfig({
             { label: 'Roll-ups', slug: 'guides/rollups' },
             { label: 'Assets and bound series', slug: 'guides/assets' },
             { label: 'Historian features', slug: 'guides/historian' },
+            { label: 'Events', slug: 'guides/events' },
           ],
         },
         {
