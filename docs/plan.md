@@ -170,7 +170,6 @@ Built in three independent tracks:
 - [ ] Calculated tags and manual entry ([#96](https://github.com/KairoX-DB/KairoX/issues/96))
 - [ ] Retention per data set, for example audit events for years and fast data for months ([#97](https://github.com/KairoX-DB/KairoX/issues/97))
 - [ ] API changes for a SQL Server connector ([#87](https://github.com/KairoX-DB/KairoX/issues/87))
-- [ ] Events from vendor systems such as FactoryTalk, Experion and Exaquantum, once we can test against them ([#98](https://github.com/KairoX-DB/KairoX/issues/98))
 
 **Platform.** Moved out of phase 4 on 2026-12-13, except the Cassandra storage page,
 added on 2026-12-22, and the extension SDK and keystore items, added on
