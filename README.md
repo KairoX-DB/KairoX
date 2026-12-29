@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/assets/kairox-banner.png" alt="KairoX: the time series historian built for plants" width="100%">
+  <img src="docs/assets/kairox-banner.png" alt="KairoX Historian, the new-generation historian built for plants" width="100%">
 </p>
 
 <p align="center">
@@ -14,18 +14,17 @@
 <p align="center">
   <b><a href="https://kairox-db.github.io/KairoX/">Website and docs</a></b> ·
   <b><a href="https://kairox-db.github.io/KairoX/install/one-step/">Install in 5 minutes</a></b> ·
-  <b><a href="https://kairox-db.github.io/KairoX/benchmarks/kairosdb/">Benchmarks</a></b> ·
+  <b><a href="https://kairox-db.github.io/KairoX/#benchmarks">Benchmarks</a></b> ·
   <b><a href="https://github.com/KairoX-DB/KairoX/releases/latest">Download</a></b>
 </p>
 
-# KairoX
+# KairoX Historian
 
-**An open source time series historian, written in Rust, for sensor, meter and process data.**
+**The new-generation historian for sensor, meter and process data. Open source, written in Rust.**
 
-KairoX stores years of plant data on Apache Cassandra, scales out as a cluster
-for free, and keeps accepting data even when the database is down. It is a
-drop-in replacement for [KairosDB](https://kairosdb.github.io/) 1.3 (same REST
-API and query JSON), with a web UI, security and clustering built in.
+KairoX Historian (KairoX for short) stores years of plant data on Apache
+Cassandra, scales out as a cluster for free, and keeps accepting data even when
+the database is down. The web UI, security and clustering are built in.
 
 ## Why KairoX
 
@@ -36,7 +35,7 @@ API and query JSON), with a web UI, security and clustering built in.
 | **Free scale-out cluster** | Gossip discovery, shards and replication on Cassandra 5. No paid enterprise tier, every feature is Apache-2.0 |
 | **Built for plants** | Backfill and imports of old history are normal, not a special case. CSV and KairosDB import included |
 | **Batteries included** | Web UI, accounts, API keys, per-metric access rules, login lockout, rollups |
-| **Faster than KairosDB** | On an 8-core server: up to 4.7x faster reads and 2.5x faster writes. On a 4-core server: 1.4x to 2.4x faster reads with one meter, about level on most reads with ten, and 1.6x faster writes ([benchmarks and steps to repeat them](https://kairox-db.github.io/KairoX/benchmarks/kairosdb/)) |
+| **Long charts in seconds** | A four-year chart over 79 million readings in 1.4 s on a 4-core server ([test report and steps to repeat it](https://kairox-db.github.io/KairoX/benchmarks/long-range/)) |
 
 ## How it compares
 
@@ -69,7 +68,7 @@ sudo ./install.sh
 ```
 
 The installer prints the web address, admin password and an API key. Then
-write and query data with the KairosDB API:
+write and query data:
 
 ```sh
 curl -X POST localhost:8080/api/v1/datapoints \
@@ -84,7 +83,7 @@ Clusters, Docker Compose, Kubernetes (Helm) and systemd installs are in the
 
 ## Features
 
-- **KairosDB-compatible REST API**: datapoints, queries, tags, metric names, deletes
+- **REST API**: datapoints, queries, tags, metric names, deletes. Works with KairosDB 1.3 clients ([guide](https://kairox-db.github.io/KairoX/docs/kairosdb-compatibility/))
 - **Aggregators**: avg, min, max, sum, count, percentiles (exact), rate, diff, and more
 - **Per series and across series**: aggregate each series along time, then combine the series per time slot, such as the total of all meters per hour ([guide](https://kairox-db.github.io/KairoX/guides/across-series/))
 - **Rollups** for long-term downsampled history, and **data quality** per value (OPC UA style)
@@ -154,4 +153,4 @@ its creator Brian Hawkins. Its API design has held up so well that KairoX keeps 
 
 ## License
 
-[Apache-2.0](LICENSE), same as KairosDB. Every feature is open source.
+[Apache-2.0](LICENSE). Every feature is open source.

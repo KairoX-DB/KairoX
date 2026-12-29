@@ -67,6 +67,9 @@ All notable changes to KairoX are recorded here. The format follows
 
 ### Changed
 
+- The product is now called KairoX Historian. The name on the sign-in page, the
+  browser tab, the installer and the website changes; commands, the Docker image,
+  settings, the API and metric names stay `kairox`.
 - **New installations compress stored history once a day** (Cassandra backend).
   Values stay the same; the data takes less disk and charts over long ranges
   load faster. The Overview shows whether it is on, and a switch under Jobs >

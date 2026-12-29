@@ -41,7 +41,7 @@ function AuthScreen({ children }: { children: ReactNode }) {
           <div className="d-flex align-items-center gap-3">
             <Logo size={44} />
             <span className="kx-display fw-bold" style={{ fontSize: 26, letterSpacing: '-.5px' }}>
-              KairoX
+              KairoX Historian
             </span>
           </div>
           <h1 className="kx-auth-h1">
@@ -51,10 +51,10 @@ function AuthScreen({ children }: { children: ReactNode }) {
             <br />
             <span className="kx-gradient-text">Always ready.</span>
           </h1>
-          <p className="kx-auth-lead">The industrial time series historian for plant and IT data. Fast to store, simple to run.</p>
+          <p className="kx-auth-lead">The new-generation historian for plant and IT data. Fast to store, simple to run.</p>
           <div className="d-flex gap-2 flex-wrap">
             <span className="kx-auth-chip">Built in Rust</span>
-            <span className="kx-auth-chip">KairosDB API compatible</span>
+            <span className="kx-auth-chip">Open source</span>
             <span className="kx-auth-chip">Cassandra storage</span>
           </div>
         </div>
@@ -163,7 +163,7 @@ export function LoginScreen() {
           <h2 className="m-0 kx-display" style={{ fontSize: 28, fontWeight: 600, letterSpacing: '-.4px' }}>
             Welcome back
           </h2>
-          <p className="m-0 text-secondary">Sign in to your KairoX server</p>
+          <p className="m-0 text-secondary">Sign in to your KairoX Historian server</p>
         </div>
         <ClusterLine />
         {banner && (

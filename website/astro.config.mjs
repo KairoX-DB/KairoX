@@ -7,7 +7,7 @@ import starlight from '@astrojs/starlight';
 const site = process.env.SITE_URL ?? 'https://kairox-db.github.io';
 const base = process.env.BASE_PATH ?? '/KairoX';
 const ogImage = `${site}${base}/og-image.jpg`;
-const ogImageAlt = 'KairoX, the open-source time-series historian built for plants';
+const ogImageAlt = 'KairoX Historian, the new-generation historian built for plants';
 
 export default defineConfig({
   site,
@@ -21,9 +21,9 @@ export default defineConfig({
   },
   integrations: [
     starlight({
-      title: 'KairoX',
+      title: 'KairoX Historian',
       description:
-        'KairoX is an industrial-grade time-series historian written in Rust, compatible with the KairosDB 1.3 APIs.',
+        'KairoX Historian is a new-generation, open-source data historian for industrial sites, written in Rust.',
       logo: { src: './src/assets/logo.svg', replacesTitle: false },
       favicon: '/favicon.svg',
       head: [

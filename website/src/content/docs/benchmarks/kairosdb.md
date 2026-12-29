@@ -1,8 +1,14 @@
 ---
-title: KairoX vs KairosDB benchmark
-description: "KairoX vs KairosDB 1.3 on the same server, Cassandra node and 4.3 million points: every query faster, up to 4.7 times. With a repeat on a smaller server and the steps to run it yourself."
+title: "Archive: KairoX and KairosDB speed comparison"
+description: "Archived report, no longer updated. KairoX vs KairosDB 1.3 on the same server, Cassandra node and 4.3 million points: every query faster, up to 4.7 times. With a repeat on a smaller server and the steps to run it yourself."
 template: splash
 ---
+
+:::note[Archived report]
+Kept so that the numbers we published in December 2026 can still be checked. It
+is not updated for newer versions. Current results are in the
+[79 million readings](../long-range/) and [cluster](../cluster-test-report/) reports.
+:::
 
 **Result: KairoX answered every query faster than KairosDB 1.3, up to 4.7
 times faster, loaded the data 2.5 times faster, and returned the same

@@ -3,9 +3,10 @@ title: Security model
 description: Access modes, the admin account, credentials and where security data lives.
 ---
 
-KairosDB has no authentication. Industrial sites working to IEC 62443,
+Industrial sites working to IEC 62443,
 FDA 21 CFR Part 11 or NERC CIP need identification, access control and audit
-trails. KairoX adds them without breaking KairosDB clients by default.
+trails. KairoX has all three. By default data access starts open, so existing
+clients keep working while you set it up.
 
 ## Access modes
 
@@ -13,7 +14,7 @@ Set with `[security] access_mode` or `KAIROX_ACCESS_MODE`.
 
 | Mode | Data reads and writes | Use when |
 |---|---|---|
-| `passwordless` (default) | Open to anyone who can reach the port, like KairosDB | Migrating existing clients; trusted networks |
+| `passwordless` (default) | Open to anyone who can reach the port | Migrating existing clients; trusted networks |
 | `mixed` | Open, except metrics named by an [access rule](../../security/acl/) | Protecting sensitive metrics while legacy clients keep working |
 | `authenticated` | Every request needs a user, an API key or a UI session; [rules](../../security/acl/) say which metrics | Production on shared or untrusted networks |
 

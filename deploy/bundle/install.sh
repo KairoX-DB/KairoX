@@ -47,7 +47,7 @@ usage() {
 Options:
   --port N        port for the web UI and API (default 8080, or the one already installed)
   --secure        require a login or API key for every data request
-  --open          anyone who can reach the port can read and write (KairosDB behaviour; default)
+  --open          anyone who can reach the port can read and write (default)
   --beast-mode    turn on Beast mode: long queries use every CPU core, one after the
                   other (default off; change it later in Settings > Performance)
   --cassandra-image IMAGE   Cassandra image to use (default $CASSANDRA_IMAGE_DEFAULT, 5.0.7 or newer)
@@ -89,7 +89,7 @@ case "$ARCH" in x86_64|amd64) ARCH=amd64 ;; aarch64|arm64) ARCH=arm64 ;; esac
 BUNDLE_ARCH="$(cat "$HERE/ARCH" 2>/dev/null || echo "$ARCH")"
 [ "$BUNDLE_ARCH" = "$ARCH" ] || die "this release is built for $BUNDLE_ARCH, but this server is $ARCH. Download the $ARCH zip."
 
-printf '%sKairoX %s installer%s\n' "$B" "$VERSION" "$N"
+printf '%sKairoX Historian %s installer%s\n' "$B" "$VERSION" "$N"
 
 # A previous install keeps its port, access mode and Cassandra image.
 ENV_FILE="$APP_DIR/.env"
@@ -128,7 +128,7 @@ if [ "$UPGRADE" = no ] && [ "$ASSUME_YES" = no ] && [ -t 0 ] && [ -r /dev/tty ];
     case "$answer" in [yY]*) BEAST_MODE=yes ;; *) BEAST_MODE=no ;; esac
   fi
   printf '\n    Data folder: %s\n    Port:        %s\n    Access:      %s\n    Beast mode:  %s\n' "$DATA_DIR" "$PORT" \
-    "$([ "$ACCESS_MODE" = authenticated ] && echo 'login or API key required' || echo 'open (like KairosDB)')" \
+    "$([ "$ACCESS_MODE" = authenticated ] && echo 'login or API key required' || echo 'open')" \
     "$([ "$BEAST_MODE" = yes ] && echo on || echo off)"
   ask answer "Install with these settings? (Y/n)" y
   case "$answer" in [nN]*) die "nothing was installed. Run it again, or pass the settings as options (see --help)." ;; esac
@@ -399,12 +399,12 @@ running=$(curl -fsS "$API/api/v1/version" 2>/dev/null | grep -o '"version":"[^"]
 case "$ACCESS_MODE" in
   authenticated) mode_text="secure: every data request needs a login or the API key" ;;
   mixed) mode_text="mixed: open, except metrics named by an access rule" ;;
-  *) mode_text="open: anyone who can reach the port can read and write data (KairosDB behaviour)" ;;
+  *) mode_text="open: anyone who can reach the port can read and write data" ;;
 esac
 
 cat <<EOF
 
-${G}${B}KairoX ${running:-$VERSION} is running.${N}
+${G}${B}KairoX Historian ${running:-$VERSION} is running.${N}
 
   Web UI and API   ${B}$urls${N}
   Admin user       ${B}admin${N}

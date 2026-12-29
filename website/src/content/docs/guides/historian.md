@@ -1,13 +1,13 @@
 ---
 title: Industrial data historian features
-description: What KairoX adds for plant and process data on top of KairosDB, how to turn each feature on, and how to use it.
+description: What KairoX Historian offers for plant and process data, how to turn each feature on, and how to use it.
 ---
 
-KairoX stores time series like KairosDB, and adds what a plant historian
+KairoX has what a plant historian
 needs: data quality, source and server timestamps, booleans and states,
 audited corrections, historian aggregates, an ISA-95 asset model and
-deadband / swinging-door compression. All of it works with existing
-KairosDB clients: a client that never uses a feature sees no difference.
+deadband / swinging-door compression. A client
+that never uses a feature sees no difference, KairosDB clients included.
 
 | Feature | On by default? | Where |
 |---|---|---|

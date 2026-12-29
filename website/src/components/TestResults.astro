@@ -1,0 +1,97 @@
+---
+// Our own published results, above the report cards on the home page.
+// Numbers come from benchmarks/cluster-test-report and benchmarks/long-range.
+const before = 19.4;
+const now = 1.4;
+---
+
+<div class="results">
+  <div class="panel">
+    <p class="label">Writing · three servers, one killed after 10 minutes</p>
+    <strong class="big">280,000<span> points/s</span></strong>
+    <p class="muted">For 30 minutes. 504,000,000 points accepted, none refused, all 504,000,000 stored.</p>
+  </div>
+  <div class="panel">
+    <p class="label">Reading · one 4-core server</p>
+    <strong class="big">1.4<span> s</span></strong>
+    <p class="muted">For a four-year chart over 79 million readings, with Beast mode on.</p>
+    <div class="bar"><span>KairoX 1.0.4</span><span class="track"><i class="old" style="width:100%"></i></span><b>{before} s</b></div>
+    <div class="bar"><span>KairoX 1.1.0</span><span class="track"><i style={`width:${((now / before) * 100).toFixed(1)}%`}></i></span><b>{now} s</b></div>
+  </div>
+</div>
+
+<style>
+  .results {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 1.25rem;
+  }
+  .panel {
+    padding: 2rem 2.25rem;
+    border-radius: 28px;
+    background: var(--glass);
+    border: 1px solid var(--line);
+    backdrop-filter: var(--blur);
+    -webkit-backdrop-filter: var(--blur);
+    box-shadow: var(--shadow);
+  }
+  .label {
+    font-weight: 600;
+    font-size: 0.9rem;
+    color: var(--link);
+    margin-bottom: 1rem;
+  }
+  .big {
+    display: block;
+    font-family: var(--display);
+    font-size: clamp(2.6rem, 5vw, 4rem);
+    line-height: 1.05;
+    letter-spacing: -0.03em;
+    margin-bottom: 0.75rem;
+    background: var(--grad);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+  .big span {
+    font-size: 0.45em;
+    letter-spacing: 0;
+  }
+  .bar {
+    display: grid;
+    grid-template-columns: 6.5rem 1fr 3.5rem;
+    gap: 0.8rem;
+    align-items: center;
+    margin-top: 0.9rem;
+    font-size: 0.9rem;
+    color: var(--muted);
+  }
+  .bar b {
+    text-align: right;
+    color: var(--text);
+    font-variant-numeric: tabular-nums;
+  }
+  .track {
+    height: 12px;
+    border-radius: 999px;
+    background: var(--line-soft);
+    overflow: hidden;
+  }
+  .track i {
+    display: block;
+    height: 100%;
+    border-radius: 999px;
+    background: var(--grad);
+  }
+  .track .old {
+    background: var(--s3);
+  }
+  @media (max-width: 900px) {
+    .results {
+      grid-template-columns: 1fr;
+    }
+    .panel {
+      padding: 1.5rem 1.25rem;
+    }
+  }
+</style>

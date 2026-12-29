@@ -215,7 +215,7 @@ fn versions() -> Vec<&'static str> {
 }
 
 fn server_info() -> J {
-    json!({"name": "kairox", "title": "KairoX", "version": VERSION.trim_start_matches("KairoX ")})
+    json!({"name": "kairox", "title": "KairoX Historian", "version": VERSION.trim_start_matches("KairoX ")})
 }
 
 async fn call(rest: &Rest, method: &str, params: &J, modern: bool) -> Result<J, RpcError> {

@@ -1,5 +1,5 @@
-KairoX for Linux
-================
+KairoX Historian for Linux
+==========================
 
 Install (Ubuntu, Debian, RHEL, Rocky, Fedora and other Docker-capable Linux):
 
@@ -30,7 +30,7 @@ The admin password and API key are saved in /etc/kairox/credentials.txt
 Options:
   sudo ./install.sh --port 8081    use another port (default 8080)
   sudo ./install.sh --secure       every data request needs a login or API key
-                                   (default: open, like KairosDB)
+                                   (default: open)
   sudo ./install.sh --beast-mode   turn on Beast mode (default off; change it later
                                    in the web UI, Settings > Performance)
   sudo ./install.sh --data PATH    data folder (default /var/lib/kairox)

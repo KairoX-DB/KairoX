@@ -3,7 +3,7 @@ title: Harden a KairoX server
 description: Checklist to secure a KairoX server before go-live (IEC 62443 SL2 readiness).
 ---
 
-KairoX starts in a KairosDB-compatible way: open data API, plain HTTP. That
+KairoX starts with an open data API and plain HTTP. That
 is right for a migration on a trusted network and wrong for production on a
 shared plant or office network. Work through this list before go-live. Each
 item names the setting (all on the **Settings** page unless marked
