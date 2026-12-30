@@ -5,13 +5,14 @@ use async_trait::async_trait;
 use axum::{Router, body::Body, http::Request};
 use http_body_util::BodyExt;
 use kairox_api::{Api, ApiOptions, Limits, router_with};
+use kairox_auth::security::random_token;
 use kairox_auth::{AccessMode, Security};
 use kairox_core::{Result, Tags, Timestamp, WriteBatch};
 use kairox_integration_tests::{delete, get, post_json};
 use kairox_storage::memory::MemoryStore;
 use kairox_storage::{MetaStore, PointStore, SeriesData, SeriesIndex, ServiceKeyStore, Storage, TagFilter};
 use serde_json::json;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tower::ServiceExt;
 
@@ -175,9 +176,12 @@ async fn metadata_and_features() {
 }
 
 /// A JSON request as the admin (basic auth).
+// Made anew for every run, so that no password is written in the code.
+static ADMIN_PW: LazyLock<String> = LazyLock::new(|| random_token(16));
+
 fn admin_req(method: &str, path: &str, body: Option<serde_json::Value>) -> Request<Body> {
     use base64::Engine;
-    let auth = base64::engine::general_purpose::STANDARD.encode("admin:rollup-test-pass");
+    let auth = base64::engine::general_purpose::STANDARD.encode(format!("admin:{}", *ADMIN_PW));
     let b = Request::builder().method(method).uri(path).header("authorization", format!("Basic {auth}"));
     match body {
         Some(v) => b.header("content-type", "application/json").body(Body::from(v.to_string())),
@@ -190,7 +194,7 @@ fn admin_req(method: &str, path: &str, body: Option<serde_json::Value>) -> Reque
 async fn rollups_api() {
     use kairox_integration_tests::send_full;
     let security = Arc::new(Security::in_memory(AccessMode::Passwordless));
-    security.setup(&security.setup_token().unwrap(), "rollup-test-pass").await.unwrap();
+    security.setup(&security.setup_token().unwrap(), &ADMIN_PW).await.unwrap();
     let store: Arc<dyn Storage> = Arc::new(MemoryStore::new());
     let opts = ApiOptions { security, secure_cookie: false, ui_dir: None, admin: true, jobs: None };
     let app = router_with(Api::new(store, Limits::default()), opts);
@@ -248,7 +252,7 @@ async fn rollups_recalculate_late_values() {
     use kairox_integration_tests::send_full;
     use kairox_storage::late::{LateNotes, Watches};
     let security = Arc::new(Security::in_memory(AccessMode::Passwordless));
-    security.setup(&security.setup_token().unwrap(), "rollup-test-pass").await.unwrap();
+    security.setup(&security.setup_token().unwrap(), &ADMIN_PW).await.unwrap();
     let watches = Arc::new(Watches::default());
     watches.set(Default::default());
     let store = Arc::new(LateNotes::new(Arc::new(MemoryStore::new()), watches.clone(), "n".into()));
@@ -328,7 +332,7 @@ async fn rollups_recalculate_late_values() {
 async fn rollups_survive_restart() {
     let dir = tempfile::tempdir().unwrap();
     let security = Arc::new(Security::in_memory(AccessMode::Passwordless));
-    security.setup(&security.setup_token().unwrap(), "rollup-test-pass").await.unwrap();
+    security.setup(&security.setup_token().unwrap(), &ADMIN_PW).await.unwrap();
     let start = || {
         let store = Arc::new(MemoryStore::open(dir.path()).unwrap());
         let opts =
@@ -399,7 +403,7 @@ async fn query_cache_follows_cache_time() {
 async fn running_queries_can_be_listed_and_killed() {
     use kairox_integration_tests::send_full;
     let security = Arc::new(Security::in_memory(AccessMode::Passwordless));
-    security.setup(&security.setup_token().unwrap(), "rollup-test-pass").await.unwrap();
+    security.setup(&security.setup_token().unwrap(), &ADMIN_PW).await.unwrap();
     let opts = ApiOptions { security, secure_cookie: false, ui_dir: None, admin: true, jobs: None };
     let app = router_with(Api::new(Arc::new(Slow(MemoryStore::new())), Limits::default()), opts);
     // The first admin call checks the password (slow in debug builds); later ones are cached.
