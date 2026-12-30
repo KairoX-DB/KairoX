@@ -61,8 +61,9 @@ queries fail with 503 as before.
 
 Cassandra answers "saved" a moment before a point is safe on its own disk. If
 it crashes in that moment, the point is gone from Cassandra. So KairoX keeps
-every point in the WAL for another 20 seconds (`confirm_hold_secs`) after
-Cassandra confirmed it.
+every point in the WAL for one more second (`confirm_hold_secs`) after
+Cassandra confirmed it. The sender does not wait for this: it got its answer
+as soon as the point was in the WAL.
 
 For example, with one copy of the data:
 
@@ -72,6 +73,15 @@ For example, with one copy of the data:
 | 10:00:00.01 | Cassandra says it is saved. KairoX keeps it in the WAL. |
 | 10:00:00.05 | Cassandra crashes and forgets the reading. |
 | 10:00:40 | Cassandra is back. KairoX sees that it restarted and writes the reading again. |
+
+**Power cuts.** Cassandra puts its own log on the disk only every 10 seconds.
+With one copy of the data, a power cut can therefore lose up to about 9 seconds
+of points with the default of 1 second. Set `confirm_hold_secs = 10` to cover
+that too; it costs a little disk space and no speed. The
+[crash test report](../../benchmarks/crash-test/) has the measurements.
+
+In a cluster, servers share incoming points, so every KairoX server needs a
+version that does this.
 
 While a Cassandra server is away, nothing is dropped from the WAL, up to
 512 MiB or a quarter of `max_bytes`. This does not replace a second copy: if a

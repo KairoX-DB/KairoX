@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Kill Cassandra while readings are pushed to a running KairoX, then count what is missing.
-cassandra-crash-test.py <kairox host:port> <cassandra container> <kills> <label>"""
+cassandra_crash.py <kairox host:port> <cassandra container> <kills> <label>"""
 import http.client, json, subprocess, sys, threading, time
 ADDR, BOX, KILLS, LABEL = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4]
 

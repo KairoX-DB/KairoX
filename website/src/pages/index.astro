@@ -80,6 +80,13 @@ const reports: { title: string; body: string; href: string; when: string; icon: 
     icon: 'M6 6h4v4H6zM14 6h4v4h-4zM6 14h4v4H6zM14 14h4v4h-4z',
   },
   {
+    title: 'Crashing Cassandra',
+    when: 'Dec 2026',
+    body: 'Cassandra crashed 12 times while readings arrived on two servers: none of 24,614 lost. Also what a power cut does, and the scripts to repeat it.',
+    href: '/benchmarks/crash-test/',
+    icon: 'M12 3L2 20h20zM12 9v5M12 17v.5',
+  },
+  {
     title: 'Engine baselines',
     when: 'Dec 2026',
     body: 'Micro-benchmarks for JSON ingest, auth, the write-ahead log, Cassandra writes and aggregation, used to catch slowdowns in every change.',

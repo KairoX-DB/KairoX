@@ -179,15 +179,14 @@ pub struct BufferConfig {
     /// Default 8; 1 writes one chunk at a time.
     pub flush_concurrency: usize,
     /// How long records stay in the log after the backend confirmed them,
-    /// to be written again if a storage node restarts in that time. It must
-    /// be longer than the backend takes to put confirmed writes on its disk
-    /// (Cassandra: up to 1.5 x `commitlog_sync_period`, so 15 s). Default
-    /// 20 s; 0 drops them at once.
+    /// to be written again if a storage node restarts in that time. A killed
+    /// Cassandra loses about the last 0.1 s it confirmed; a power cut up to
+    /// its `commitlog_sync_period` (10 s). Default 1 s; 0 drops them at once.
     pub confirm_hold: Duration,
 }
 
 /// Default for [`BufferConfig::confirm_hold`].
-pub const DEFAULT_CONFIRM_HOLD: Duration = Duration::from_secs(20);
+pub const DEFAULT_CONFIRM_HOLD: Duration = Duration::from_secs(1);
 
 /// Most bytes of confirmed records kept in the log (also never more than a
 /// quarter of its disk budget), so a storage node that stays away for days
