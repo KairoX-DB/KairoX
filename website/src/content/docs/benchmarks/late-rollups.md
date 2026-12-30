@@ -26,6 +26,22 @@ go.
 The complete output is in
 [`tests/bench/results/2026-12-29-late-rollups.txt`](https://github.com/KairoX-DB/KairoX/blob/main/tests/bench/results/2026-12-29-late-rollups.txt).*
 
+## With Cassandra killed too
+
+On 30 December 2026 we ran the test twice more, after KairoX learned to
+[write readings again when Cassandra crashes](../crash-test/). In the second run
+Cassandra was killed instead of KairoX, three times, each time right after it had
+confirmed an upload. All 1,858 values were right.
+
+| Run | Finished values checked | Wrong or missing | Right after |
+|---|--:|--:|--:|
+| KairoX killed 3 times | 913 | 0 | 66 to 73 s |
+| Cassandra killed 3 times (`--seed 2`) | 945 | 0 | 64 to 70 s |
+
+Both ran at the same time on one machine, each with its own Cassandra (1.5 GB
+heap). The complete output is in
+[`tests/bench/results/2026-12-30-late-rollups.txt`](https://github.com/KairoX-DB/KairoX/blob/main/tests/bench/results/2026-12-30-late-rollups.txt).
+
 ## Setup
 
 | | |
@@ -54,6 +70,9 @@ curl -LO https://raw.githubusercontent.com/KairoX-DB/KairoX/main/tests/bench/lat
 sudo python3 late_rollups.py --password 'your admin password' \
   --kill "docker kill kairox-kairox-1" --start "docker start kairox-kairox-1"
 ```
+
+To kill Cassandra instead, name its container in `--kill` and `--start`. The
+output still says "KairoX is killed" then.
 
 Another `--seed` makes other random changes. Leave out `--kill` and `--start` to
 skip the crashes.
