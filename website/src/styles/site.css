@@ -529,6 +529,17 @@ pre .p {
   transform: translateY(-3px);
   background: var(--active);
 }
+.shot {
+  display: block;
+  margin-bottom: 1.25rem;
+}
+.shot img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 18px;
+  border: 1px solid rgb(128 128 128 / 0.3);
+}
 .card-icon {
   width: 42px;
   height: 42px;

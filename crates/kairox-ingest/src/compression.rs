@@ -39,6 +39,10 @@ use std::hash::BuildHasher;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, RwLock};
 
+/// The metric with one point per event. Never compressed: its value is
+/// always 1, so a rule for `*` would drop nearly every event.
+pub const EVENTS_METRIC: &str = "events";
+
 /// How a rule compresses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -383,6 +387,9 @@ impl Compressor {
         let mut per_metric: HashMap<String, Counts> = HashMap::new();
         let mut touched = false;
         for b in batches.iter_mut() {
+            if b.name == EVENTS_METRIC {
+                continue;
+            }
             let Some(rule) = rules.find(&b.name) else { continue };
             touched = true;
             let received = b.points.len() as u64;
@@ -631,6 +638,19 @@ mod tests {
         let c = Compressor::new(1000);
         assert!(c.set_rules(&[r]).is_empty());
         c
+    }
+
+    #[test]
+    fn events_are_never_compressed() {
+        let c = Compressor::new(1000);
+        let all = Rule { metric: "*".into(), ..rule(Mode::Deadband, 5.0, 0) };
+        assert!(c.set_rules(&[all]).is_empty());
+        for (name, kept) in [("m", 1), (EVENTS_METRIC, 3)] {
+            let mut b = batch(&[(1, 1.0), (2, 1.0), (3, 1.0)]);
+            b[0].name = name.into();
+            c.apply(&mut b, 0);
+            assert_eq!(b[0].points.len(), kept, "{name}");
+        }
     }
 
     #[test]

@@ -17,171 +17,16 @@
 mod config;
 
 use config::{Backend, Config, TlsFiles};
-use kairox_auth::{AuditEvent, AuditQuery, AuditStore, FileAuditStore, FileStore, Outcome, SecretStore, Security};
+use kairox_auth::{AuditEvent, AuditStore, FileAuditStore, FileStore, Outcome, SecretStore, Security};
 use kairox_storage::buffered::{BufferConfig, BufferedStore};
 use kairox_storage::memory::MemoryStore;
 use kairox_storage_cassandra::CassandraStore;
+use kairox_storage_cassandra::records::{CassandraAudit, CassandraJobs, CassandraSecrets};
 use kairox_wal::WalConfig;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
-
-/// Security records in `kairos_security.kv`, shared by all nodes.
-struct CassandraSecrets(Arc<CassandraStore>);
-
-#[async_trait::async_trait]
-impl SecretStore for CassandraSecrets {
-    async fn list(&self) -> kairox_core::Result<Vec<(String, String)>> {
-        self.0.kv_list().await
-    }
-    async fn get(&self, key: &str) -> kairox_core::Result<Option<String>> {
-        self.0.kv_get(key).await
-    }
-    async fn put(&self, key: &str, value: &str) -> kairox_core::Result<()> {
-        self.0.kv_put(key, value).await
-    }
-    async fn delete(&self, key: &str) -> kairox_core::Result<()> {
-        self.0.kv_delete(key).await
-    }
-}
-
-/// Audit events in `kairos_security.audit_log`, one partition per day.
-struct CassandraAudit {
-    db: Arc<CassandraStore>,
-    ttl_secs: i32,
-    seq: std::sync::atomic::AtomicU64,
-}
-
-/// Days a query may scan, newest first.
-const AUDIT_MAX_DAYS: i64 = 800;
-
-#[async_trait::async_trait]
-impl AuditStore for CassandraAudit {
-    async fn append(&self, e: &AuditEvent) -> kairox_core::Result<()> {
-        let n = self.seq.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let row = kairox_storage_cassandra::AuditRow {
-            time: e.time,
-            // An event written twice (pending, then its result) keeps its
-            // id, so the result replaces the pending row.
-            id: if e.id.is_empty() { format!("{}-{n}", std::process::id()) } else { e.id.clone() },
-            actor: e.actor.clone(),
-            action: e.action.clone(),
-            target: e.target.clone(),
-            outcome: e.outcome.as_str().into(),
-            detail: e.detail.clone(),
-            source: e.source.clone(),
-            signature: e.signature.as_ref().and_then(|s| serde_json::to_string(s).ok()).unwrap_or_default(),
-        };
-        self.db.audit_append(&row, self.ttl_secs).await
-    }
-
-    async fn query(&self, q: &AuditQuery) -> kairox_core::Result<Vec<AuditEvent>> {
-        use kairox_storage_cassandra::audit_day;
-        let mut out = Vec::new();
-        let (first, last) = (audit_day(q.from), audit_day(q.to));
-        let mut day = last;
-        while day >= first && last - day < AUDIT_MAX_DAYS && out.len() < q.limit {
-            for r in self.db.audit_rows(day, q.from, q.to).await? {
-                let e = AuditEvent {
-                    id: String::new(),
-                    time: r.time,
-                    actor: r.actor,
-                    action: r.action,
-                    target: r.target,
-                    outcome: Outcome::parse(&r.outcome).unwrap_or(Outcome::Failed),
-                    detail: r.detail,
-                    source: r.source,
-                    signature: (!r.signature.is_empty()).then(|| serde_json::from_str(&r.signature).ok()).flatten(),
-                };
-                if q.matches(&e) {
-                    out.push(e);
-                    if out.len() >= q.limit {
-                        break;
-                    }
-                }
-            }
-            day -= 1;
-        }
-        Ok(out)
-    }
-}
-
-/// Job records in `<keyspace>.jobs`.
-/// Reads KairosDB keyspaces for `import_kairosdb` jobs.
-struct KairosDbOnCassandra(kairox_storage_cassandra::CassandraConfig);
-
-struct KairosDbReader(kairox_storage_cassandra::kairosdb::KairosDbSource);
-
-#[async_trait::async_trait]
-impl kairox_jobs::kairosdb::KairosDbConnect for KairosDbOnCassandra {
-    async fn connect(
-        &self,
-        contact_points: &[String],
-        keyspace: &str,
-    ) -> kairox_core::Result<Box<dyn kairox_jobs::kairosdb::KairosDbSource>> {
-        let s = kairox_storage_cassandra::kairosdb::KairosDbSource::connect(&self.0, contact_points, keyspace).await?;
-        Ok(Box::new(KairosDbReader(s)))
-    }
-}
-
-#[async_trait::async_trait]
-impl kairox_jobs::kairosdb::KairosDbSource for KairosDbReader {
-    async fn metric_names(&self) -> kairox_core::Result<Vec<String>> {
-        self.0.metric_names().await
-    }
-    async fn series(
-        &self,
-        metric: &str,
-        start: i64,
-        end: i64,
-    ) -> kairox_core::Result<Vec<kairox_jobs::kairosdb::SourceSeries>> {
-        Ok(self
-            .0
-            .series_rows(metric, start, end)
-            .await?
-            .into_iter()
-            .map(|r| kairox_jobs::kairosdb::SourceSeries {
-                metric: r.metric,
-                row_time: r.row_time,
-                data_type: r.data_type,
-                tags: r.tags,
-            })
-            .collect())
-    }
-    fn supported(&self, data_type: &str) -> bool {
-        kairox_storage_cassandra::kairosdb::supported(data_type)
-    }
-    async fn read(
-        &self,
-        s: &kairox_jobs::kairosdb::SourceSeries,
-        start: i64,
-        end: i64,
-    ) -> kairox_core::Result<(kairox_core::WriteBatch, u64)> {
-        let row = kairox_storage_cassandra::kairosdb::SourceRow {
-            metric: s.metric.clone(),
-            row_time: s.row_time,
-            data_type: s.data_type.clone(),
-            tags: s.tags.clone(),
-        };
-        self.0.read(&row, start, end).await
-    }
-}
-
-struct CassandraJobs(Arc<CassandraStore>);
-
-#[async_trait::async_trait]
-impl SecretStore for CassandraJobs {
-    async fn list(&self) -> kairox_core::Result<Vec<(String, String)>> {
-        self.0.jobs_list().await
-    }
-    async fn put(&self, key: &str, value: &str) -> kairox_core::Result<()> {
-        self.0.jobs_put(key, value).await
-    }
-    async fn delete(&self, key: &str) -> kairox_core::Result<()> {
-        self.0.jobs_delete(key).await
-    }
-}
 
 /// The HTTPS config: the certificate files, and the CA client certificates
 /// must chain to when client-certificate login is on (Security page).
@@ -368,8 +213,7 @@ async fn main() -> ExitCode {
             cassandra_store = Some(cassandra.clone());
             secrets = Arc::new(CassandraSecrets(cassandra.clone()));
             job_records = Arc::new(CassandraJobs(cassandra.clone()));
-            let ttl = cfg.security.audit_retention_days.saturating_mul(86_400).min(i32::MAX as u64) as i32;
-            audit = Arc::new(CassandraAudit { db: cassandra.clone(), ttl_secs: ttl, seq: Default::default() });
+            audit = Arc::new(CassandraAudit::new(cassandra.clone(), cfg.security.audit_retention_days));
             // Connect now to report problems early; if Cassandra is down the
             // node still starts and buffers writes in the WAL.
             if let Err(e) = kairox_storage::MetaStore::health(cassandra.as_ref()).await {
@@ -424,10 +268,8 @@ async fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    if let (Backend::Cassandra, Some(c)) = (cfg.storage.backend, cfg.storage.cassandra.clone()) {
-        jobs.set_kairosdb(Arc::new(KairosDbOnCassandra(c)));
-    }
     if let Some(c) = &cassandra_store {
+        jobs.set_kairosdb(Arc::new(kairox_kairosdb::KairosDb(c.config().clone())));
         jobs.set_packer(c.clone());
         jobs.set_snapshots(c.clone());
     }
@@ -465,6 +307,10 @@ async fn main() -> ExitCode {
     let lease_store = store.clone();
     let api = kairox_api::Api::new(store, limits);
     api.set_mcp_enabled(cfg.http.mcp);
+    match events_addon(&cfg) {
+        Ok(e) => api.set_events(e),
+        Err(e) => tracing::error!("events add-on: {e}"),
+    }
 
     // In a cluster: join, serve the node-to-node API, and run roll-ups and
     // schedules only on the node holding the coordinator lease.
@@ -714,10 +560,9 @@ async fn unlock_cli(cfg: &Config, user: &str) -> ExitCode {
                 return ExitCode::FAILURE;
             };
             let db = Arc::new(CassandraStore::new(ccfg));
-            let ttl = cfg.security.audit_retention_days.saturating_mul(86_400).min(i32::MAX as u64) as i32;
             (
                 Arc::new(CassandraSecrets(db.clone())),
-                Arc::new(CassandraAudit { db, ttl_secs: ttl, seq: Default::default() }),
+                Arc::new(CassandraAudit::new(db, cfg.security.audit_retention_days)),
             )
         }
     };
@@ -1202,6 +1047,54 @@ async fn shutdown_signal() {
         _ = term => {},
     }
     tracing::info!("shutting down");
+}
+
+/// How to reach the events add-on (ADR 0025). KairoX makes the shared token
+/// itself; where the add-on is installed by hand, `KAIROX_EVENTS_URL` and
+/// `KAIROX_EVENTS_TOKEN_FILE` say where it is and what its token is.
+fn events_addon(cfg: &Config) -> Result<kairox_api::events::Events, String> {
+    use kairox_api::events::{DEFAULT_URL, Database, Events};
+    let given = std::env::var_os("KAIROX_EVENTS_TOKEN_FILE").map(PathBuf::from);
+    let file = given.clone().unwrap_or_else(|| cfg.node.data_dir.join("events.token"));
+    let token = match std::fs::read_to_string(&file) {
+        Ok(t) => t.trim().to_string(),
+        Err(e) if given.is_none() && e.kind() == std::io::ErrorKind::NotFound => {
+            let t = kairox_auth::security::random_token(32);
+            write_secret(&file, &t).map_err(|e| format!("{}: {e}", file.display()))?;
+            t
+        }
+        Err(e) => return Err(format!("{}: {e}", file.display())),
+    };
+    let database = match &cfg.storage.cassandra {
+        _ if given.is_some() => Err("the add-on's token is set by hand, so install it by hand too".to_string()),
+        Some(c) if cfg.storage.backend == Backend::Cassandra => {
+            if c.tls.is_some() {
+                Err("the add-on can't use an encrypted connection to Cassandra yet".into())
+            } else {
+                Ok(Database {
+                    cassandra: c.contact_points.clone(),
+                    keyspace: c.keyspace.clone(),
+                    datacenter: Some(c.write_datacenter.clone()),
+                    username: c.username.clone(),
+                    password: c.password.clone(),
+                })
+            }
+        }
+        _ => Err("the add-on needs KairoX to store its data in Cassandra".into()),
+    };
+    Ok(Events::new(std::env::var("KAIROX_EVENTS_URL").unwrap_or_else(|_| DEFAULT_URL.into()), token, database))
+}
+
+/// Write a file only this user can read.
+fn write_secret(path: &std::path::Path, text: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+    let mut f = o.open(path)?;
+    f.write_all(text.as_bytes())?;
+    f.sync_all()
 }
 
 /// `kairox helper`: the storage helper (Docker backend), configured by

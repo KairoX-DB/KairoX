@@ -12,57 +12,16 @@
 //! Only people sign: an API key cannot, and neither can an anonymous
 //! caller. The audit log has no way to change or delete an event.
 
+use crate::AuthError;
 use crate::security::{ADMIN_USER, Principal, Security, hex, now_ms, sha};
-use crate::{AuthError, audit::AuditEvent};
-use serde::{Deserialize, Serialize};
+pub use kairox_storage::records::{Signature, SignedAction};
+use serde::Deserialize;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
 /// What a signature may mean. The UI offers these.
 pub const MEANINGS: [&str; 4] = ["Approved", "Reviewed", "Performed", "Verified"];
 /// Longest reason, in characters.
 pub const MAX_REASON: usize = 500;
-
-/// Kinds of action that can require a signature.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum SignedAction {
-    /// Corrected values (`POST /api/v1/datapoints/corrections`).
-    Corrections,
-    /// Deleted data points, metrics, annotations, assets and roll-ups, and
-    /// stored data compressed with a rule.
-    Deletes,
-    /// Server settings, alert rules and compression rules.
-    Settings,
-    /// Users, groups, metric access rules, API keys, limits and client
-    /// certificate sign-in.
-    Accounts,
-    /// Applying a configuration backup or a database snapshot.
-    Restores,
-}
-
-impl SignedAction {
-    pub const ALL: [SignedAction; 5] = [
-        SignedAction::Corrections,
-        SignedAction::Deletes,
-        SignedAction::Settings,
-        SignedAction::Accounts,
-        SignedAction::Restores,
-    ];
-
-    pub fn as_str(self) -> &'static str {
-        match self {
-            SignedAction::Corrections => "corrections",
-            SignedAction::Deletes => "deletes",
-            SignedAction::Settings => "settings",
-            SignedAction::Accounts => "accounts",
-            SignedAction::Restores => "restores",
-        }
-    }
-
-    pub fn parse(s: &str) -> Option<SignedAction> {
-        SignedAction::ALL.into_iter().find(|a| a.as_str() == s)
-    }
-}
 
 /// Which actions need a signature. All off by default.
 #[derive(Default)]
@@ -93,55 +52,6 @@ pub struct SignatureRequest {
     /// One of [`MEANINGS`].
     pub meaning: String,
     pub reason: String,
-}
-
-/// A signature as recorded with the action's audit event. Never changed
-/// after it is stored.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Signature {
-    /// `admin` or `user:<name>`, as the event's actor.
-    pub signer: String,
-    /// Sign-in name.
-    pub user: String,
-    /// The signer's full name as recorded on their account at signing.
-    pub full_name: String,
-    /// Milliseconds since the epoch.
-    pub time: i64,
-    pub meaning: String,
-    pub reason: String,
-    /// What was signed: `corrections`, `deletes`, ...
-    pub action: SignedAction,
-    /// SHA-256 (hex) of the change: method, path and request body.
-    pub change_sha256: String,
-    /// SHA-256 (hex) of every field above: shows whether the record was altered.
-    pub seal: String,
-}
-
-impl Signature {
-    fn seal_of(&self) -> String {
-        let text = format!(
-            "{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
-            self.signer,
-            self.user,
-            self.full_name,
-            self.time,
-            self.meaning,
-            self.reason,
-            self.action.as_str(),
-            self.change_sha256
-        );
-        hex(&sha(text.as_bytes()))
-    }
-
-    /// The seal still matches the fields.
-    pub fn intact(&self) -> bool {
-        self.seal == self.seal_of()
-    }
-
-    /// One line for logs and CSV exports.
-    pub fn summary(&self) -> String {
-        format!("{} ({}) {}: {}", self.full_name, self.user, self.meaning, self.reason)
-    }
 }
 
 /// SHA-256 (hex) of a change: method, path with query, and body.
@@ -220,14 +130,6 @@ impl Security {
         };
         s.seal = s.seal_of();
         Ok(s)
-    }
-}
-
-impl AuditEvent {
-    /// The event with a signature attached.
-    pub fn signed(mut self, s: Option<Signature>) -> Self {
-        self.signature = s;
-        self
     }
 }
 
