@@ -26,8 +26,25 @@ pub(crate) fn check_len(what: &str, s: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Parse a number only if nothing is lost by it: "0042" has zeros a number
+/// would drop, and a number holds at most 17 digits (19 for a whole one).
+pub fn lossless_number(s: &str) -> Option<kairox_core::Value> {
+    let n = parse_number(s)?;
+    let digits = s.trim_start_matches(['+', '-']);
+    let mut c = digits.chars();
+    if c.next() == Some('0') && c.next().is_some_and(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    let mantissa = digits.split(['e', 'E']).next().unwrap_or("");
+    let significant = mantissa.trim_start_matches(['0', '.']).chars().filter(char::is_ascii_digit).count();
+    if matches!(n, kairox_core::Value::Double(_)) && significant > 17 {
+        return None;
+    }
+    Some(n)
+}
+
 /// Parse a number; NaN and infinities are rejected like in KairosDB.
-pub(crate) fn parse_number(s: &str) -> Option<kairox_core::Value> {
+pub fn parse_number(s: &str) -> Option<kairox_core::Value> {
     use kairox_core::Value;
     s.parse::<i64>()
         .map(Value::Long)

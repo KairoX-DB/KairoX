@@ -28,7 +28,31 @@
 use kairox_core::{Point, Quality, Tags, Value, WriteBatch};
 use serde_json::Value as J;
 
+/// [`parse_lenient`] for callers that take all or nothing.
 pub fn parse(body: &J) -> Result<Vec<WriteBatch>, Vec<String>> {
+    let p = parse_lenient(body);
+    if p.errors.is_empty() { Ok(p.batches) } else { Err(p.errors) }
+}
+
+/// What a body holds: everything that can be saved, whatever its type.
+#[derive(Default)]
+pub struct Parsed {
+    pub batches: Vec<WriteBatch>,
+    /// Not saved: no name, no tags, no valid timestamp, too long.
+    pub errors: Vec<String>,
+    /// Saved in another form than sent, or nothing there to save (`null`).
+    pub warnings: Vec<String>,
+}
+
+pub fn parse_lenient(body: &J) -> Parsed {
+    let mut warnings = Vec::new();
+    match parse_items(body, &mut warnings) {
+        Ok((batches, errors)) => Parsed { batches, errors, warnings },
+        Err(errors) => Parsed { errors, warnings, ..Default::default() },
+    }
+}
+
+fn parse_items(body: &J, warnings: &mut Vec<String>) -> Result<(Vec<WriteBatch>, Vec<String>), Vec<String>> {
     let items: Vec<&J> = match body {
         J::Array(a) => a.iter().collect(),
         J::Object(_) => vec![body],
@@ -117,7 +141,11 @@ pub fn parse(body: &J) -> Result<Vec<WriteBatch>, Vec<String>> {
                                         }
                                     },
                                 };
-                                match (ts.as_i64(), value(v, ty), q) {
+                                if v.is_null() {
+                                    warnings.push(format!("{ctx}.datapoints[{j}] has no value (null): nothing to save."));
+                                    continue;
+                                }
+                                match (ts.as_i64(), value(v, ty, &mut |w| warnings.push(format!("{ctx}.datapoints[{j}].value {w}"))), q) {
                                     (Some(ts), Ok(v), Some(q)) => {
                                         points.push(Point::with_quality(ts, v, q).at_server(st))
                                     }
@@ -149,7 +177,15 @@ pub fn parse(body: &J) -> Result<Vec<WriteBatch>, Vec<String>> {
                     }
                 },
             };
-            match (ts.as_i64(), value(obj.get("value").unwrap_or(&J::Null), ty), q) {
+            let v = obj.get("value").unwrap_or(&J::Null);
+            if v.is_null() {
+                warnings.push(format!("{ctx} has no value (null): nothing to save."));
+                if !points.is_empty() {
+                    out.push(WriteBatch { name: name.to_string(), tags, points });
+                }
+                continue;
+            }
+            match (ts.as_i64(), value(v, ty, &mut |w| warnings.push(format!("{ctx}.value {w}"))), q) {
                 (Some(ts), Ok(v), Some(q)) => points.push(Point::with_quality(ts, v, q).at_server(st)),
                 (None, _, _) => errors.push(format!("{ctx}.timestamp must be a long.")),
                 (_, Err(e), _) => errors.push(format!("{ctx}.value {e}")),
@@ -162,7 +198,7 @@ pub fn parse(body: &J) -> Result<Vec<WriteBatch>, Vec<String>> {
             out.push(WriteBatch { name: name.to_string(), tags, points });
         }
     }
-    if errors.is_empty() { Ok(out) } else { Err(errors) }
+    Ok((out, errors))
 }
 
 const QUALITY_ERR: &str = "quality must be good, uncertain, bad or an OPC UA status code.";
@@ -198,38 +234,92 @@ enum Ty {
     Bool,
 }
 
-fn value(v: &J, ty: Ty) -> Result<Value, &'static str> {
-    const NUMBER: &str = "must be a number.";
+/// The value to save. It is never refused for its type: one that does not
+/// fit the request's `"type"` is saved as it came, with a warning.
+fn value(v: &J, ty: Ty, warn: &mut dyn FnMut(String)) -> Result<Value, &'static str> {
     let text = |s: &str| {
         if s.len() > crate::MAX_TEXT_BYTES { Err("is longer than 65536 bytes.") } else { Ok(Value::text(s)) }
     };
-    match (ty, v) {
-        (Ty::Text, J::String(s)) => text(s),
-        (Ty::Text, J::Number(n)) => text(&n.to_string()),
-        (Ty::Text, J::Bool(b)) => Ok(Value::text(if *b { "true" } else { "false" })),
-        (Ty::Bool, J::Bool(b)) => Ok(Value::Bool(*b)),
-        (Ty::Bool, J::Number(n)) => n
-            .as_f64()
-            .filter(|x| *x == 0.0 || *x == 1.0)
-            .map(|x| Value::Bool(x == 1.0))
-            .ok_or("must be true, false, 0 or 1."),
-        (Ty::Bool, J::String(s)) => match s.to_ascii_lowercase().as_str() {
-            "true" | "1" => Ok(Value::Bool(true)),
-            "false" | "0" => Ok(Value::Bool(false)),
-            _ => Err("must be true, false, 0 or 1."),
+    let plain = match v {
+        J::Bool(b) => Value::Bool(*b),
+        J::Number(n) => match (n.as_i64(), n.as_f64()) {
+            (Some(i), _) => Value::Long(i),
+            (_, Some(f)) => {
+                if n.as_u64().is_some_and(|u| f as u128 != u as u128) {
+                    warn(format!("{n} has more digits than a number holds: saved as {f}."));
+                }
+                Value::Double(f)
+            }
+            _ => return Err("must be a number."),
         },
-        (_, J::Number(n)) => n.as_i64().map(Value::Long).or_else(|| n.as_f64().map(Value::Double)).ok_or(NUMBER),
-        (Ty::Auto, J::Bool(b)) => Ok(Value::Bool(*b)),
-        (Ty::Auto | Ty::Number, J::String(s)) => match crate::parse_number(s) {
-            Some(n) => Ok(n),
-            // "NaN" or "Infinity": a number KairosDB refuses, not text.
-            None if s.trim().parse::<f64>().is_ok() => Err("must be a finite number."),
-            None if ty == Ty::Auto => text(s),
-            None => Err(NUMBER),
+        J::String(s) if ty == Ty::Text => return text(s),
+        J::String(s) => match crate::lossless_number(s) {
+            Some(n) => n,
+            None => text(s)?,
         },
-        (Ty::Auto, _) => Err("must be a number, a boolean or a string."),
-        _ => Err(NUMBER),
+        J::Array(_) => {
+            let t = v.to_string();
+            if t.len() > crate::MAX_TEXT_BYTES {
+                return Err("is longer than 65536 bytes.");
+            }
+            Value::List(t.into())
+        }
+        J::Null | J::Object(_) => return Err("must be a number, a boolean, a string or a list."),
+    };
+    Ok(match (ty, plain) {
+        (Ty::Text, Value::Long(i)) => Value::text(&i.to_string()),
+        (Ty::Text, Value::Double(_)) => Value::text(&v.to_string()),
+        (Ty::Text, Value::Bool(b)) => Value::text(if b { "true" } else { "false" }),
+        (Ty::Bool, p) => match (&p, v) {
+            (Value::Long(0), _) => Value::Bool(false),
+            (Value::Long(1), _) => Value::Bool(true),
+            (Value::Double(x), _) if *x == 0.0 || *x == 1.0 => Value::Bool(*x == 1.0),
+            (_, J::String(s)) if s.eq_ignore_ascii_case("true") => Value::Bool(true),
+            (_, J::String(s)) if s.eq_ignore_ascii_case("false") => Value::Bool(false),
+            (Value::Bool(_), _) => p,
+            _ => {
+                warn("does not fit the type boolean: saved as sent.".into());
+                p
+            }
+        },
+        (Ty::Number, p @ (Value::Text(_) | Value::Bool(_) | Value::List(_))) => {
+            warn("does not fit the type number: saved as sent.".into());
+            p
+        }
+        (_, p) => p,
+    })
+}
+
+/// Python writes a missing reading as a bare `NaN`, which is not JSON. Quote
+/// the bare words so the other readings of the request are not lost.
+pub fn quote_bare_words(body: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(body.len() + 16);
+    let (mut i, mut inside) = (0, false);
+    while i < body.len() {
+        let c = body[i];
+        if inside {
+            out.push(c);
+            if c == b'\\' && i + 1 < body.len() {
+                i += 1;
+                out.push(body[i]);
+            } else if c == b'"' {
+                inside = false;
+            }
+            i += 1;
+            continue;
+        }
+        if let Some(w) = [&b"-Infinity"[..], b"Infinity", b"NaN"].into_iter().find(|w| body[i..].starts_with(w)) {
+            out.push(b'"');
+            out.extend_from_slice(w);
+            out.push(b'"');
+            i += w.len();
+            continue;
+        }
+        inside = c == b'"';
+        out.push(c);
+        i += 1;
     }
+    out
 }
 
 #[cfg(test)]

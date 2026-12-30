@@ -106,7 +106,7 @@ impl Sample {
                 Value::Long(v) => proto::point::Value::LongValue(*v),
                 Value::Double(v) => proto::point::Value::DoubleValue(*v),
                 Value::Bool(v) => proto::point::Value::BoolValue(*v),
-                Value::Text(v) => proto::point::Value::StringValue(v.to_string()),
+                Value::Text(v) | Value::List(v) => proto::point::Value::StringValue(v.to_string()),
             }),
             quality: match self.quality {
                 Quality::Good => proto::Quality::Good,

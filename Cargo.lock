@@ -1925,6 +1925,7 @@ dependencies = [
  "futures",
  "jiff",
  "kairox-core",
+ "kairox-ingest",
  "kairox-storage",
  "serde",
  "serde_json",

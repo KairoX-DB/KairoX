@@ -272,6 +272,7 @@ fn encode_value(p: &Point) -> Vec<u8> {
         Value::Double(_) => 1,
         Value::Bool(_) => 2,
         Value::Text(_) => 3,
+        Value::List(_) => 4,
     };
     let st = if p.server_ts.is_some() { SERVER_TS } else { 0 };
     let mut b = Vec::with_capacity(17);
@@ -283,7 +284,7 @@ fn encode_value(p: &Point) -> Vec<u8> {
         Value::Long(l) => b.extend_from_slice(&l.to_be_bytes()),
         Value::Double(d) => b.extend_from_slice(&d.to_be_bytes()),
         Value::Bool(x) => b.push(u8::from(*x)),
-        Value::Text(t) => b.extend_from_slice(t.as_bytes()),
+        Value::Text(t) | Value::List(t) => b.extend_from_slice(t.as_bytes()),
     }
     b
 }
@@ -310,6 +311,7 @@ fn decode_value(ts: i64, b: &[u8]) -> Option<Point> {
         1 => Value::Double(f64::from_be_bytes(rest.try_into().ok()?)),
         2 if rest.len() == 1 => Value::Bool(rest[0] != 0),
         3 => Value::text(std::str::from_utf8(rest).ok()?),
+        4 => Value::List(std::str::from_utf8(rest).ok()?.into()),
         _ => return None,
     };
     Some(Point { ts, value, quality, server_ts })

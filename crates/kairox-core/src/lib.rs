@@ -22,13 +22,31 @@ pub type Timestamp = i64;
 /// KairosDB's numeric types plus, for historian data, booleans and text
 /// (strings and named states). Text is shared (`Arc<str>`), so cloning a
 /// value never copies the string.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(untagged)]
 pub enum Value {
     Long(i64),
     Double(f64),
     Bool(bool),
     Text(std::sync::Arc<str>),
+    /// A list, kept as its JSON text. Never read by an aggregator.
+    #[serde(skip_deserializing)]
+    List(std::sync::Arc<str>),
+}
+
+impl Serialize for Value {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Value::Long(v) => s.serialize_i64(*v),
+            Value::Double(v) => s.serialize_f64(*v),
+            Value::Bool(v) => s.serialize_bool(*v),
+            Value::Text(t) => s.serialize_str(t),
+            Value::List(t) => match serde_json::from_str::<serde_json::Value>(t) {
+                Ok(j) => j.serialize(s),
+                Err(_) => s.serialize_str(t),
+            },
+        }
+    }
 }
 
 impl Value {
@@ -38,13 +56,13 @@ impl Value {
             Value::Long(v) => *v as f64,
             Value::Double(v) => *v,
             Value::Bool(b) => f64::from(u8::from(*b)),
-            Value::Text(_) => f64::NAN,
+            Value::Text(_) | Value::List(_) => f64::NAN,
         }
     }
 
     /// Long, double or boolean: usable by numeric aggregators.
     pub fn is_numeric(&self) -> bool {
-        !matches!(self, Value::Text(_))
+        !matches!(self, Value::Text(_) | Value::List(_))
     }
 
     pub fn text(s: &str) -> Value {

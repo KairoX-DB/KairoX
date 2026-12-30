@@ -228,7 +228,7 @@ pub fn partition_of(metric: &str, tags: &Tags, partitions: u32) -> i32 {
 /// timestamp, value); text values add their length.
 fn point_size(p: &kairox_core::Point) -> usize {
     25 + match &p.value {
-        kairox_core::Value::Text(t) => t.len() + 4,
+        kairox_core::Value::Text(t) | kairox_core::Value::List(t) => t.len() + 4,
         _ => 0,
     }
 }

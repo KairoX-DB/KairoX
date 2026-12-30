@@ -39,6 +39,7 @@ pub mod auth;
 pub mod certauth;
 pub mod cluster;
 pub mod compression;
+pub mod types;
 pub mod connect;
 pub mod connector;
 pub mod corrections;
@@ -484,6 +485,8 @@ fn data_routes(api: Ctx) -> Router {
         .route("/api/v1/assets/{id}", get(assets::get_one).put(assets::update).delete(assets::remove))
         .route("/api/v1/assets/{id}/values", get(assets::values))
         .route("/api/v1/compression", get(compression::list))
+        .route("/api/v1/types", get(types::list).post(types::put))
+        .route("/api/v1/types/{metric}", get(types::seen).delete(types::remove))
         .route("/api/v1/compression/rules", post(compression::put))
         .route("/api/v1/compression/rules/{metric}", delete(compression::remove))
         .route("/api/v1/compression/stats", get(compression::stats))
@@ -574,10 +577,11 @@ pub(crate) type AccessExt = Option<axum::Extension<auth::Access>>;
 async fn write(State(api): State<Ctx>, access: AccessExt, body: Bytes) -> Response {
     let m = &api.metrics;
     m.write_requests.fetch_add(1, Relaxed);
-    let batches = match parse_json(&body)
-        .and_then(|b| kairox_ingest::json::parse(&b).map_err(|e| errors(StatusCode::BAD_REQUEST, e)))
-    {
-        Ok(b) => b,
+    let json = parse_json(&body).or_else(|e| {
+        serde_json::from_slice(&kairox_ingest::json::quote_bare_words(&body)).map_err(|_| e)
+    });
+    let kairox_ingest::json::Parsed { batches, errors: unsaved, warnings } = match json {
+        Ok(b) => kairox_ingest::json::parse_lenient(&b),
         Err(r) => {
             m.write_rejected.fetch_add(1, Relaxed);
             return r;
@@ -596,7 +600,17 @@ async fn write(State(api): State<Ctx>, access: AccessExt, body: Bytes) -> Respon
     if let Err(r) = api.check_ingest_rate(&access, &batches) {
         return r;
     }
+    let saved: usize = batches.iter().map(|b| b.points.len()).sum();
     match api.ingest(batches).await {
+        // As KairosDB: the good readings are saved, the answer names the others.
+        Ok(_) if !unsaved.is_empty() => {
+            m.write_rejected.fetch_add(1, Relaxed);
+            let body = serde_json::json!({"errors": unsaved, "warnings": warnings, "saved": saved});
+            (StatusCode::BAD_REQUEST, axum::Json(body)).into_response()
+        }
+        Ok(_) if !warnings.is_empty() => {
+            axum::Json(serde_json::json!({"saved": saved, "warnings": warnings})).into_response()
+        }
         Ok(_) => StatusCode::NO_CONTENT.into_response(),
         Err(e) => storage_error(e),
     }

@@ -149,7 +149,7 @@ pub fn at_time(points: &[(i64, Value)], breaks: &[i64], b: &Buckets, query_end: 
 fn same_state(v: &Value, state: &Value) -> bool {
     match (v, state) {
         (Value::Text(a), Value::Text(b)) => a == b,
-        (Value::Text(_), _) | (_, Value::Text(_)) => false,
+        (Value::Text(_) | Value::List(_), _) | (_, Value::Text(_) | Value::List(_)) => false,
         _ => v.as_f64() == state.as_f64(),
     }
 }

@@ -25,6 +25,7 @@ pub mod group;
 pub mod historian;
 pub mod rollup;
 pub mod time;
+pub mod types;
 
 use across::{Across, Combined};
 use agg::{Aggregator, AggregatorSpec, is_gap};
@@ -85,6 +86,9 @@ pub struct MetricQuery {
     pub tags: BTreeMap<String, TagValues>,
     #[serde(default)]
     pub group_by: Vec<GroupBy>,
+    /// Answer every value as it was sent: no declared type, one result.
+    #[serde(default)]
+    pub as_sent: bool,
     #[serde(default)]
     pub aggregators: Vec<AggregatorSpec>,
     /// KairoX extension: run the aggregators per series, then combine the
@@ -435,7 +439,17 @@ async fn fold_metric<S: Storage + ?Sized>(
             let Some(mut f) = Fold::new(first, start) else { return Ok(None) };
             while let Some(chunks) = s.chunks.next().await {
                 let had = f.read;
-                chunks?.into_iter().for_each(|c| f.push(c));
+                let chunks = chunks?;
+                let other = |c: &kairox_storage::stream::Chunk| match c {
+                    kairox_storage::stream::Chunk::Points(p) => {
+                        p.iter().any(|p| types::Kind::of(&p.value) != types::Kind::Number)
+                    }
+                    _ => false,
+                };
+                if !m.as_sent && chunks.iter().any(other) {
+                    return Ok(None); // several kinds: read it all, then split
+                }
+                chunks.into_iter().for_each(|c| f.push(c));
                 counted.fetch_add(f.read - had, std::sync::atomic::Ordering::Relaxed);
                 read.count_streamed(f.read - had)?;
             }
@@ -460,6 +474,11 @@ async fn fold_metric<S: Storage + ?Sized>(
         }
         Err(e) => return Err(e),
     };
+    if folded.iter().any(Option::is_none) {
+        let n = counted.load(std::sync::atomic::Ordering::Relaxed);
+        read.read_points.fetch_sub(n, std::sync::atomic::Ordering::Relaxed);
+        return Ok(None);
+    }
     if let Some((c, range, _)) = &read.cache {
         c.remove(&cache::CacheKey { metric: m.name.clone(), range: range.clone(), filter: filter.clone() });
     }
@@ -500,17 +519,25 @@ async fn run_metric<S: Storage + ?Sized>(
     read: &Read<'_>,
 ) -> Result<J, QueryError> {
     let MetricPlan { query: m, filter, aggs, groupers, across } = plan;
+    let want = match types::declared(store, &m.name).await {
+        _ if m.as_sent => None,
+        // Storage is down: answer what this server holds, without the types.
+        Err(kairox_core::Error::Unavailable(_)) => None,
+        r => r?,
+    };
     let group_tags: Vec<String> =
         m.group_by.iter().filter(|g| g.name == "tag").flat_map(|g| g.tags.iter().cloned()).collect();
 
     let mut answers = Answers::new(plan);
     let desc = answers.desc;
     let mut sample_size = 0usize;
-    if let Some(groups) = fold_metric(store, plan, &group_tags, start, end, read).await? {
+    // The fold reads numbers only; it gives up on anything else.
+    if matches!(want, None | Some(types::Kind::Number))
+        && let Some(groups) = fold_metric(store, plan, &group_tags, start, end, read).await? {
         for g in groups.into_values() {
             sample_size += g.points as usize;
             let tags = tags_json(&g.tags);
-            let group_by = group_by_tail(&group_tags, &g.key);
+            let group_by = group_by_tail(&group_tags, &g.key, types::Kind::Number);
             if across.is_empty() {
                 // One series per group; its first aggregator has run.
                 for values in g.series {
@@ -524,7 +551,8 @@ async fn run_metric<S: Storage + ?Sized>(
         return answers.finish(store, sample_size).await;
     }
 
-    let mut groups: BTreeMap<Vec<Option<String>>, Group> = BTreeMap::new();
+    let mut tally = types::Tally::default();
+    let mut groups: BTreeMap<(Vec<Option<String>>, types::Kind), Group> = BTreeMap::new();
     let data: Arc<Vec<SeriesData>> = match &read.cache {
         Some((c, range, max_age)) => {
             let key = cache::CacheKey { metric: m.name.clone(), range: range.clone(), filter: filter.clone() };
@@ -548,21 +576,41 @@ async fn run_metric<S: Storage + ?Sized>(
     for sd in data.iter() {
         let tags = &sd.tags;
         let key: Vec<Option<String>> = group_tags.iter().map(|g| tags.get(g).cloned()).collect();
-        let g = groups.entry(key).or_insert_with(|| Group {
-            key: group_tags.iter().filter_map(|k| tags.get(k).map(|v| (k.clone(), v.clone()))).collect(),
-            tags: BTreeMap::new(),
-            points: Vec::new(),
-            series: 0,
-        });
-        for (k, v) in tags {
-            g.tags.entry(k.clone()).or_default().insert(v.clone());
+        // One group per kind of value: a number line stays a number line.
+        let mut by_kind: BTreeMap<types::Kind, Vec<(i64, Value, Quality, Option<i64>)>> = BTreeMap::new();
+        for p in &sd.points {
+            let v = types::fit(want, p.value.clone());
+            let kind = if m.as_sent { types::Kind::Number } else { tally.add(&v) };
+            by_kind.entry(kind).or_default().push((p.ts, v, p.quality, p.server_ts));
         }
-        let rank = g.series;
-        g.series += 1;
-        g.points.extend(sd.points.iter().map(|p| (p.ts, rank, p.value.clone(), p.quality, p.server_ts)));
+        for (kind, points) in by_kind {
+            let g = groups.entry((key.clone(), kind)).or_insert_with(|| Group {
+                key: group_tags.iter().filter_map(|k| tags.get(k).map(|v| (k.clone(), v.clone()))).collect(),
+                tags: BTreeMap::new(),
+                points: Vec::new(),
+                series: 0,
+            });
+            for (k, v) in tags {
+                g.tags.entry(k.clone()).or_default().insert(v.clone());
+            }
+            let rank = g.series;
+            g.series += 1;
+            g.points.extend(points.into_iter().map(|(t, v, q, st)| (t, rank, v, q, st)));
+        }
     }
+    answers.warning = tally.warning(&m.name, want);
 
-    for (_, mut g) in groups {
+    // What several kinds are asked for but only one can answer.
+    let number_only = tally.mixed() && (!across.is_empty() || aggs.first().is_some_and(|a| !a.takes_text()));
+    for ((_, kind), mut g) in groups {
+        if number_only && matches!(kind, types::Kind::Text | types::Kind::Array) {
+            continue;
+        }
+        // Saved results of the other kinds must not overwrite the numbers'.
+        let mut save_key = g.key.clone();
+        if tally.mixed() && kind != types::Kind::Number {
+            save_key.insert("value_type".into(), kind.name().into());
+        }
         g.points.sort_unstable_by_key(|p| (p.0, p.1));
         let mut points = std::mem::take(&mut g.points);
         // With across_series the limit counts combined values, not points read.
@@ -582,12 +630,12 @@ async fn run_metric<S: Storage + ?Sized>(
         let tags = tags_json(&g.tags);
         for (sub_key, points) in group::split(groupers, points) {
             let mut group_by: Vec<J> = groupers.iter().zip(&sub_key).map(|(gr, k)| gr.describe(*k)).collect();
-            group_by.extend(group_by_tail(&group_tags, &g.key));
+            group_by.extend(group_by_tail(&group_tags, &g.key, kind));
             if !across.is_empty() {
-                answers.combined(&g.key, &tags, group_by, Combined::new(aggs, points, start, end));
+                answers.combined(&save_key, &tags, group_by, Combined::new(aggs, points, start, end));
                 continue;
             }
-            let values = render(m, aggs, &g.key, points, start, end, desc, &mut answers.saves);
+            let values = render(m, aggs, &save_key, points, start, end, desc, &mut answers.saves);
             answers.values(&tags, group_by, values);
         }
     }
@@ -600,12 +648,13 @@ struct Answers<'a> {
     desc: bool,
     results: Vec<J>,
     saves: Vec<WriteBatch>,
+    warning: Option<String>,
 }
 
 impl<'a> Answers<'a> {
     fn new(plan: &'a MetricPlan<'a>) -> Self {
         let desc = plan.query.order.as_deref() == Some("desc");
-        Answers { plan, desc, results: Vec::new(), saves: Vec::new() }
+        Answers { plan, desc, results: Vec::new(), saves: Vec::new(), warning: None }
     }
 
     /// One result per `across_series` aggregator.
@@ -656,17 +705,21 @@ impl<'a> Answers<'a> {
         if !self.saves.is_empty() {
             store.write(self.saves).await?;
         }
-        Ok(object([("sample_size", J::from(sample_size)), ("results", J::Array(self.results))]))
+        let mut out = object([("sample_size", J::from(sample_size)), ("results", J::Array(self.results))]);
+        if let Some(w) = self.warning {
+            out["warnings"] = json!([w]);
+        }
+        Ok(out)
     }
 }
 
 /// The `group_by` entries every answer ends with: the group's tags, the type.
-fn group_by_tail(group_tags: &[String], key: &BTreeMap<String, String>) -> Vec<J> {
+fn group_by_tail(group_tags: &[String], key: &BTreeMap<String, String>, kind: types::Kind) -> Vec<J> {
     let mut out = Vec::new();
     if !group_tags.is_empty() {
         out.push(json!({"name": "tag", "tags": group_tags, "group": key}));
     }
-    out.push(json!({"name": "type", "type": "number"}));
+    out.push(json!({"name": "type", "type": kind.name()}));
     out
 }
 

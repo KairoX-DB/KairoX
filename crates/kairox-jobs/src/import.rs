@@ -154,8 +154,14 @@ struct Acc<'a> {
 impl Acc<'_> {
     /// Parse one KairosDB metric object (or array) and queue its points.
     async fn add(&mut self, where_: &str, obj: &J) -> Result<()> {
-        match kairox_ingest::json::parse(obj) {
-            Ok(batches) => {
+        let parsed = kairox_ingest::json::parse_lenient(obj);
+        for w in parsed.warnings {
+            if self.errors.len() < MAX_ERRORS {
+                self.errors.push(format!("{where_}: {w}"));
+            }
+        }
+        match (parsed.batches, parsed.errors) {
+            (batches, errs) => {
                 for b in batches {
                     self.pending_points += b.points.len();
                     if self.metrics.len() < 100_000 {
@@ -166,9 +172,7 @@ impl Acc<'_> {
                 if self.pending_points >= CHUNK_POINTS {
                     self.flush().await?;
                 }
-            }
-            Err(errs) => {
-                self.rejected += 1;
+                self.rejected += u64::from(!errs.is_empty());
                 for e in errs {
                     if self.errors.len() < MAX_ERRORS {
                         self.errors.push(format!("{where_}: {e}"));
@@ -386,15 +390,10 @@ fn csv_split(line: &str) -> Option<Vec<String>> {
 /// a double, `true` and `false` are booleans, other text is text. NaN and
 /// infinities are refused, as on write.
 fn csv_value(s: &str) -> Option<J> {
-    if let Ok(i) = s.trim().parse::<i64>() {
-        return Some(json!(i));
-    }
-    if let Ok(d) = s.trim().parse::<f64>() {
-        return serde_json::Number::from_f64(d).filter(|_| d.is_finite()).map(J::Number);
-    }
-    match s {
-        "true" => Some(json!(true)),
-        "false" => Some(json!(false)),
+    match (kairox_ingest::lossless_number(s.trim()), s) {
+        (Some(n), _) => Some(json!(n)),
+        (_, "true") => Some(json!(true)),
+        (_, "false") => Some(json!(false)),
         _ => Some(json!(s)),
     }
 }

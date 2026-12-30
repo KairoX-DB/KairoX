@@ -46,6 +46,7 @@ pub fn encode(batches: &[WriteBatch]) -> Vec<u8> {
                 Value::Double(_) => 1,
                 Value::Bool(_) => 2,
                 Value::Text(_) => 3,
+                Value::List(_) => 4,
             };
             let st = if p.server_ts.is_some() { SERVER_TS } else { 0 };
             out.push(kind | p.quality.code() << 4 | st);
@@ -56,7 +57,7 @@ pub fn encode(batches: &[WriteBatch]) -> Vec<u8> {
                 Value::Long(l) => out.extend_from_slice(&l.to_le_bytes()),
                 Value::Double(d) => out.extend_from_slice(&d.to_le_bytes()),
                 Value::Bool(b) => out.push(u8::from(*b)),
-                Value::Text(t) => put_str(&mut out, t),
+                Value::Text(t) | Value::List(t) => put_str(&mut out, t),
             }
         }
     }
@@ -97,6 +98,7 @@ pub fn decode(buf: &[u8]) -> io::Result<Vec<WriteBatch>> {
                 1 => Value::Double(f64::from_le_bytes(r.take(8)?.try_into().expect("8 bytes"))),
                 2 => Value::Bool(r.u8()? != 0),
                 3 => Value::Text(r.str()?.into()),
+                4 => Value::List(r.str()?.into()),
                 _ => return Err(bad("unknown value kind")),
             };
             points.push(Point { ts, value, quality, server_ts });

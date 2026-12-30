@@ -293,6 +293,7 @@ fn value_json(v: Value) -> serde_json::Value {
         Value::Double(d) => json!(d),
         Value::Bool(b) => json!(b),
         Value::Text(t) => json!(&*t),
+        v @ Value::List(_) => json!(v),
     }
 }
 
@@ -307,7 +308,7 @@ pub(crate) fn value_text(v: Value) -> String {
         // Debug keeps a `.0` on whole doubles, so the type survives a round trip.
         Value::Double(d) => format!("{d:?}"),
         Value::Bool(b) => b.to_string(),
-        Value::Text(t) => t.to_string(),
+        Value::Text(t) | Value::List(t) => t.to_string(),
     }
 }
 
@@ -449,7 +450,7 @@ pub(crate) mod parquet_out {
                         self.c.bool.push(*v);
                         (0, 1, 0)
                     }
-                    Value::Text(s) => {
+                    Value::Text(s) | Value::List(s) => {
                         self.c.text.push(ByteArray::from(&**s));
                         (0, 0, 1)
                     }
