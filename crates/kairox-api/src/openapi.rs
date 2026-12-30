@@ -28,7 +28,8 @@ use utoipa::{OpenApi, ToSchema};
         job_file, test_job_storage, list_schedules, create_schedule, update_schedule, delete_schedule, run_schedule, config_restore,
         list_rollups, create_rollup, get_rollup, update_rollup, delete_rollup, rollup_status, run_rollup,
         list_queries, kill_query, correct, correction_history, create_annotation, query_annotations,
-        delete_annotation, list_users, create_user, get_user, update_user, delete_user, list_groups,
+        delete_annotation, save_events, query_events, count_events, event_streams, set_event_stream,
+        crate::events::addon_get, crate::events::addon_install, crate::events::addon_remove, list_users, create_user, get_user, update_user, delete_user, list_groups,
         create_group, update_group, delete_group, list_rules, create_rule, delete_rule, check_access, audit_log,
         get_certauth, update_certauth, create_cert_mapping, delete_cert_mapping, inspect_certificate,
         list_limits, set_limits,
@@ -45,7 +46,9 @@ use utoipa::{OpenApi, ToSchema};
         ExportCompression, ImportFormat, RestoreMode, JobStatus, JobProgress, JobFile, Job, JobList, StorageTest, RestoreRequest, RestoreReport,
         ScheduledJob, NewSchedule, Schedule, ScheduleList, RollupTask, Rollup, RollupCreated, RollupStatus,
         RollupRunStatus, RollupRecalculated, Correction, Corrected, CorrectionQuery, CorrectionHistory, NewAnnotation, Annotation,
-        AnnotationQuery, AnnotationList, User, NewUser, UserUpdate, UserList, Group, NewGroup, GroupUpdate, GroupList, Subject,
+        AnnotationQuery, AnnotationList, Event, SavedEvent, SaveEvents, EventsSaved, EventFilter, EventOrder, EventQuery, EventPage,
+        EventGroup, EventCountQuery, EventBucket, EventCount, EventStream, EventStreams, EventRetention,
+        crate::events::Addon, crate::events::AddonStatus, crate::events::AddonContainer, crate::events::AddonInstall, crate::events::AddonChange, User, NewUser, UserUpdate, UserList, Group, NewGroup, GroupUpdate, GroupList, Subject,
         AclRule, NewRule, RuleList, CheckSubject, AccessCheck, AccessCheckResult, AuditOutcome, AuditEvent, AuditList,
         CertMode, CertField, CertTarget, CertInfo, CertMapping, NewCertMapping, CertAuthView, CertAuthUpdate,
         CertInspect, CertInspectResult, LimitTargetKind, LimitTarget, LimitValues, LimitRecord, LimitList,
@@ -62,6 +65,7 @@ use utoipa::{OpenApi, ToSchema};
     modifiers(&Security),
     tags(
         (name = "data", description = "Writing, querying and deleting data points"),
+        (name = "events", description = "Events, saved by the optional KairoX Events add-on"),
         (name = "metadata", description = "Metric and tag names, version, health"),
         (name = "security", description = "Sign-in, passwords, API keys, users, groups, metric access rules and the audit log"),
         (name = "connectors", description = "Connectors that find this server and ask for an API key"),
@@ -1485,6 +1489,214 @@ fn query_annotations() {}
     responses((status = 204, description = "Deleted"), (status = 404, body = Errors), (status = 403, body = Errors)),
     security((), ("bearer" = []), ("basic" = [])))]
 fn delete_annotation() {}
+
+/// An event as it is sent. `stream`, `time` and `id` together identify it:
+/// it is stored once, and the first version stays.
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct Event {
+    /// A named group of events. May be left out when the request names one.
+    pub stream: Option<String>,
+    /// ISO 8601 with a time zone, or a number of **microseconds** since 1970.
+    #[schema(value_type = String, example = "2026-12-29T08:30:00.125001Z")]
+    pub time: String,
+    /// The source's event id. Without one, an id is made from the content.
+    pub id: Option<String>,
+    pub category: Option<String>,
+    #[serde(rename = "type")]
+    pub kind: Option<String>,
+    /// What the event is about, such as a tag or a machine.
+    pub source: Option<String>,
+    #[schema(minimum = 1, maximum = 1000)]
+    pub severity: Option<u16>,
+    pub message: Option<String>,
+    /// A number, a text or true/false.
+    pub value: Option<J>,
+    pub user: Option<String>,
+    pub station: Option<String>,
+    /// Any other names and values.
+    #[schema(value_type = Option<Object>)]
+    pub attributes: Option<J>,
+}
+
+/// An event as it is returned.
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct SavedEvent {
+    pub stream: String,
+    /// ISO 8601 in UTC, to the microsecond.
+    pub time: String,
+    /// The same time in microseconds since 1970.
+    pub time_us: i64,
+    pub id: String,
+    pub category: Option<String>,
+    #[serde(rename = "type")]
+    pub kind: Option<String>,
+    pub source: Option<String>,
+    pub severity: Option<u16>,
+    pub message: Option<String>,
+    pub value: Option<J>,
+    pub user: Option<String>,
+    pub station: Option<String>,
+    #[schema(value_type = Option<Object>)]
+    pub attributes: Option<J>,
+    /// When KairoX received it.
+    pub received: String,
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct SaveEvents {
+    /// Stream of the events that name none.
+    pub stream: Option<String>,
+    /// At most 10,000.
+    pub events: Vec<Event>,
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct EventsSaved {
+    pub saved: u64,
+    /// The events are on this server's disk until Cassandra is back.
+    pub waiting: Option<bool>,
+}
+
+/// Which events. A list means "any of these"; different fields must all match.
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct EventFilter {
+    /// Left out: every stream the caller may read.
+    pub streams: Option<Vec<String>>,
+    /// Default: 24 hours before `to`.
+    pub from: Option<String>,
+    /// Default: an hour from now.
+    pub to: Option<String>,
+    pub sources: Option<Vec<String>>,
+    pub categories: Option<Vec<String>>,
+    pub types: Option<Vec<String>>,
+    pub users: Option<Vec<String>>,
+    pub stations: Option<Vec<String>>,
+    pub severity_min: Option<u16>,
+    pub severity_max: Option<u16>,
+    /// Words anywhere in the message, ignoring case.
+    pub text: Option<String>,
+    /// Attributes that must have exactly these values.
+    #[schema(value_type = Option<Object>)]
+    pub attributes: Option<J>,
+    /// Most events to read in this request. Default 200,000, at most 1,000,000.
+    pub max_read: Option<u64>,
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum EventOrder {
+    NewestFirst,
+    OldestFirst,
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct EventQuery {
+    pub filter: Option<EventFilter>,
+    pub order: Option<EventOrder>,
+    /// 1 to 10,000. Default 100.
+    pub limit: Option<u64>,
+    /// `next` of the answer before.
+    pub after: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct EventPage {
+    pub events: Vec<SavedEvent>,
+    /// Not null: there may be more. Ask again with it as `after`.
+    pub next: Option<String>,
+    /// Events read, matching or not.
+    pub read: u64,
+    /// Events on this server's disk that can't be found yet.
+    pub waiting: u64,
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum EventGroup {
+    Stream,
+    Source,
+    Category,
+    Type,
+    Severity,
+    User,
+    Station,
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct EventCountQuery {
+    pub filter: Option<EventFilter>,
+    /// Count per time step.
+    pub every_seconds: Option<u64>,
+    pub group_by: Option<EventGroup>,
+    pub after: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct EventBucket {
+    pub time: Option<String>,
+    pub group: Option<String>,
+    pub count: u64,
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct EventCount {
+    pub total: u64,
+    pub buckets: Vec<EventBucket>,
+    /// Not null: this covers only a part. Ask again with it as `after` and add up.
+    pub next: Option<String>,
+    pub read: u64,
+    pub waiting: u64,
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct EventStream {
+    pub name: String,
+    /// Null: kept for ever.
+    pub retention_days: Option<u32>,
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct EventStreams {
+    pub streams: Vec<EventStream>,
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct EventRetention {
+    /// 1 to 36,500, or null to keep events for ever.
+    pub retention_days: Option<u32>,
+}
+
+/// Save events: all of them, or none when one is wrong. Safe to repeat.
+#[utoipa::path(post, path = "/api/v1/events", tag = "events", request_body = SaveEvents,
+    responses((status = 200, body = EventsSaved), (status = 202, description = "On this server's disk until Cassandra is back", body = EventsSaved),
+        (status = 400, body = Errors), (status = 403, body = Errors), (status = 503, description = "Not installed, or can't save now: try again", body = Errors)),
+    security((), ("bearer" = []), ("basic" = [])))]
+fn save_events() {}
+
+/// Search events, a page at a time.
+#[utoipa::path(post, path = "/api/v1/events/query", tag = "events", request_body = EventQuery,
+    responses((status = 200, body = EventPage), (status = 400, body = Errors), (status = 403, body = Errors), (status = 503, body = Errors)),
+    security((), ("bearer" = []), ("basic" = [])))]
+fn query_events() {}
+
+/// Count events, in total or per time step and group.
+#[utoipa::path(post, path = "/api/v1/events/count", tag = "events", request_body = EventCountQuery,
+    responses((status = 200, body = EventCount), (status = 400, body = Errors), (status = 403, body = Errors), (status = 503, body = Errors)),
+    security((), ("bearer" = []), ("basic" = [])))]
+fn count_events() {}
+
+/// The event streams the caller may read.
+#[utoipa::path(get, path = "/api/v1/events/streams", tag = "events",
+    responses((status = 200, body = EventStreams), (status = 503, body = Errors)),
+    security((), ("bearer" = []), ("basic" = [])))]
+fn event_streams() {}
+
+/// Set how long a stream's events are kept. Administrators only.
+#[utoipa::path(put, path = "/api/v1/events/streams/{stream}", tag = "events", params(("stream" = String, Path)),
+    request_body = EventRetention,
+    responses((status = 200, body = EventStream), (status = 400, body = Errors), (status = 403, body = Errors), (status = 503, body = Errors)),
+    security((), ("bearer" = []), ("basic" = [])))]
+fn set_event_stream() {}
 
 /// Delete the points a query matches (aggregators, group_by and limit are ignored).
 #[utoipa::path(post, path = "/api/v1/datapoints/delete", tag = "data", request_body = QueryRequest,

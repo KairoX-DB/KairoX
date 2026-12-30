@@ -11,6 +11,7 @@ import {
   IconShieldLock,
   IconStack2,
   IconSun,
+  IconTimelineEvent,
 } from '@tabler/icons-react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, Navigate, NavLink, Outlet, useLocation, useNavigate } from 'react-router'
@@ -24,6 +25,7 @@ import SignatureDialog from './SignatureDialog.tsx'
 const NAV = [
   { to: '/', label: 'Overview', icon: IconLayoutDashboard, end: true },
   { to: '/query', label: 'Query', icon: IconChartLine },
+  { to: '/events', label: 'Events', icon: IconTimelineEvent },
   { to: '/assets', label: 'Assets', icon: IconBuildingFactory2 },
   { to: '/rollups', label: 'Rollups', icon: IconStack2 },
   { to: '/jobs', label: 'Jobs', icon: IconListCheck },

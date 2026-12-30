@@ -1,4 +1,4 @@
-# 0025. Roll-ups that follow late values
+# 0028. Roll-ups that follow late values
 
 - Status: Accepted
 - Date: 2026-12-29
@@ -18,8 +18,9 @@ reached its value.
   backend below the write-ahead log, so the API, Kafka, imports and replayed logs
   all pass it. After storing a batch it notes each closed period the batch
   touched: part of the task, start, end, time, unique id. The log marks the batch
-  done only after that, so a crash repeats both. Deletes are not in the log and
-  are noted before and after.
+  done only after that, so a crash repeats both. When the log writes readings
+  again because Cassandra restarted (ADR 0027), their notes are written
+  again too. Deletes are not in the log and are noted before and after.
 - **Notes live in the `metadata` table**, service `_late`, one service key per
   reader (today the task id). Several readers can watch one metric without
   depending on each other.

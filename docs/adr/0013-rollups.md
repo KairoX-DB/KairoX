@@ -35,7 +35,7 @@ for KairosDB post the same task JSON to `/api/v1/rollups`.
 ## Consequences
 
 - Points that arrive for a bucket that already closed are not rolled up
-  again, unless the task asks for it (ADR 0025); re-run by editing the task,
+  again, unless the task asks for it (ADR 0028); re-run by editing the task,
   which starts it from its query's start.
 - Unlike KairosDB 1.3, `PUT` keeps the task id (KairosDB answers with the
   old id but stores the task under a new one).

@@ -30,6 +30,8 @@ import {
   IconStack2,
   IconTransferIn,
   IconRefresh,
+  IconPuzzle,
+  IconTimelineEvent,
 } from '@tabler/icons-react'
 import Layout from './components/Layout.tsx'
 import { AssetTreePage, BindingsPage, CompressionPage, LevelsPage, PreviewPage } from './pages/Assets.tsx'
@@ -37,6 +39,7 @@ import SectionLayout, { type SectionItem } from './components/SectionLayout.tsx'
 import { AddServerPage, JoinClusterPage } from './pages/ClusterJoin.tsx'
 import { ClusterNodes, ClusterOverview, ClusterSettings, ClusterShards, ClusterStorage, ClusterSync } from './pages/Cluster.tsx'
 import { BackupPage, ExportPage, ImportPage, JobsPage, KairosDbPage, PackPage, SchedulesPage, SnapshotsPage } from './pages/Jobs.tsx'
+import { EventsAddonPage, EventsPage, EventStreamsPage } from './pages/Events.tsx'
 import Monitor from './pages/Monitor.tsx'
 import NotFound from './pages/NotFound.tsx'
 import Overview from './pages/Overview.tsx'
@@ -78,6 +81,12 @@ const ASSETS: SectionItem[] = [
   { to: 'compression', label: 'Compression', icon: IconAdjustmentsHorizontal },
   { to: 'preview', label: 'Try a rule', icon: IconFlask },
   { to: 'levels', label: 'ISA-95 levels', icon: IconStairs },
+]
+
+const EVENTS: SectionItem[] = [
+  { to: '', label: 'Events', icon: IconTimelineEvent },
+  { to: 'streams', label: 'Streams', icon: IconStack2 },
+  { to: 'addon', label: 'Add-on', icon: IconPuzzle, adminOnly: true },
 ]
 
 const SECURITY: SectionItem[] = [
@@ -142,6 +151,11 @@ export default function App() {
           <Route path="join" element={<JoinClusterPage />} />
         </Route>
         <Route path="monitor" element={<Scroll><Monitor /></Scroll>} />
+        <Route path="events" element={<SectionLayout title="Events" base="/events" items={EVENTS} />}>
+          <Route index element={<EventsPage />} />
+          <Route path="streams" element={<EventStreamsPage />} />
+          <Route path="addon" element={<EventsAddonPage />} />
+        </Route>
         <Route path="security" element={<SectionLayout title="Security" base="/security" items={SECURITY} />}>
           <Route index element={<SecurityOverview />} />
           <Route path="users" element={<UsersPage />} />

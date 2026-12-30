@@ -46,6 +46,8 @@ export function palette(t: Theme) {
         grid: 'rgba(255,255,255,.10)',
         ok: '#3DDC97',
         warn: '#FFC266',
+        event: '#5CC8FF',
+        plate: 'rgba(40,29,98,.86)',
       }
     : {
         series: ['#D6336C', '#C2410C', '#5B4BC4', '#0F7B4F', '#1971C2', '#A61E4D', '#8F6A00', '#6741D9'],
@@ -53,6 +55,8 @@ export function palette(t: Theme) {
         grid: 'rgba(28,21,70,.12)',
         ok: '#0F7B4F',
         warn: '#9A5B00',
+        event: '#1971C2',
+        plate: 'rgba(255,255,255,.86)',
       }
 }
 

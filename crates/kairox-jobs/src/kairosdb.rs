@@ -7,8 +7,7 @@
 //! picked up, so cut over writers first or run the import again for the
 //! last hours (`start`).
 //!
-//! The reader itself lives in the Cassandra backend
-//! (`kairox_storage_cassandra::kairosdb`); the server connects the two
+//! The reader itself lives in `kairox-kairosdb`; the server connects the two
 //! through [`KairosDbConnect`].
 
 use crate::{Ctx, Outcome, Progress};

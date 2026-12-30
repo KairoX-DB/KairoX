@@ -9,6 +9,12 @@
 //! backend returns, the backlog is replayed oldest first, optionally capped
 //! to `replay_points_per_sec`.
 //!
+//! A backend may confirm a write a moment before it is safe on its own disk
+//! (Cassandra does), so confirmed records stay in the log for
+//! [`BufferConfig::confirm_hold`] (ADR 0027). They leave it once every storage
+//! node has been up without a restart for that long after the confirmation;
+//! when one restarted ([`MetaStore::boots`]), they are written again.
+//!
 //! A batch the backend keeps rejecting while its health check passes (bad
 //! data, not an outage) is moved to `<wal dir>/dead-letter/` after
 //! [`POISON_ATTEMPTS`] tries, so one bad record cannot stall ingestion.
@@ -68,7 +74,9 @@ impl Tail {
             return;
         }
         self.points += batches.iter().map(|b| b.points.len()).sum::<usize>();
-        self.records.insert(lsn, batches);
+        if let Some(old) = self.records.insert(lsn, batches) {
+            self.points -= old.iter().map(|b| b.points.len()).sum::<usize>();
+        }
         while self.points > max {
             let Some((l, b)) = self.records.pop_first() else { break };
             self.points -= b.iter().map(|b| b.points.len()).sum::<usize>();
@@ -170,7 +178,20 @@ pub struct BufferConfig {
     /// log order, so a crash replays from the oldest unwritten chunk.
     /// Default 8; 1 writes one chunk at a time.
     pub flush_concurrency: usize,
+    /// How long records stay in the log after the backend confirmed them,
+    /// to be written again if a storage node restarts in that time. A killed
+    /// Cassandra loses about the last 0.1 s it confirmed; a power cut up to
+    /// its `commitlog_sync_period` (10 s). Default 1 s; 0 drops them at once.
+    pub confirm_hold: Duration,
 }
+
+/// Default for [`BufferConfig::confirm_hold`].
+pub const DEFAULT_CONFIRM_HOLD: Duration = Duration::from_secs(1);
+
+/// Most bytes of confirmed records kept in the log (also never more than a
+/// quarter of its disk budget), so a storage node that stays away for days
+/// does not fill the disk.
+const KEPT_MAX_BYTES: u64 = 512 << 20;
 
 /// Default for [`BufferConfig::flush_concurrency`].
 pub const DEFAULT_FLUSH_CONCURRENCY: usize = 8;
@@ -184,16 +205,61 @@ impl BufferConfig {
             drain_timeout: Duration::from_secs(30),
             tail_max_points: DEFAULT_TAIL_POINTS,
             flush_concurrency: DEFAULT_FLUSH_CONCURRENCY,
+            confirm_hold: DEFAULT_CONFIRM_HOLD,
         }
     }
 }
 
+/// A chunk of records the backend confirmed and the log still holds.
+struct Kept {
+    /// Its last LSN.
+    last: u64,
+    confirmed: Instant,
+    bytes: u64,
+    /// Time range of its points.
+    from: Timestamp,
+    to: Timestamp,
+}
+
+/// Confirmed records still in the log, oldest first.
+#[derive(Default)]
+struct Window {
+    chunks: std::collections::VecDeque<Kept>,
+    bytes: u64,
+}
+
+impl Window {
+    /// Forget the chunks up to `lsn`.
+    fn drop_until(&mut self, lsn: u64) {
+        while self.chunks.front().is_some_and(|c| c.last <= lsn) {
+            self.bytes -= self.chunks.pop_front().map_or(0, |c| c.bytes);
+        }
+    }
+}
+
+/// What [`watch_boots`] knows about the storage nodes.
+#[derive(Clone, Copy, Default)]
+struct Boots {
+    /// The first look is done.
+    known: bool,
+    /// The backend has no gap between confirming a write and keeping it.
+    no_gap: bool,
+    /// Goes up when a node turns out to have been restarted.
+    restarts: u64,
+    /// Start of the last look at which every node answered.
+    all_up: Option<Instant>,
+}
+
 struct State {
+    window: Mutex<Window>,
+    /// Records written again after a storage node restarted.
+    rewritten_records: AtomicU64,
     backend_ok: AtomicBool,
     last_error: Mutex<Option<String>>,
     flushed_points: AtomicU64,
     dead_letter_records: AtomicU64,
-    /// LSN written to the backend; mirrors `Wal::acked`, published for waiters.
+    /// Last LSN the backend confirmed, published for waiters. `Wal::acked` is
+    /// at or behind it. Goes back when records have to be written again.
     flushed: watch::Sender<u64>,
 }
 
@@ -207,6 +273,10 @@ pub struct BufferStats {
     pub flushed_points: u64,
     /// Records moved to the dead-letter directory since start.
     pub dead_letter_records: u64,
+    /// Bytes of records the backend confirmed that the log still holds.
+    pub kept_bytes: u64,
+    /// Records written again after a storage node restarted, since start.
+    pub rewritten_records: u64,
     pub last_error: Option<String>,
 }
 
@@ -332,6 +402,7 @@ pub struct BufferedStore<S: Storage + 'static> {
     tail: Arc<Mutex<Tail>>,
     cfg: BufferConfig,
     task: JoinHandle<()>,
+    watcher: JoinHandle<()>,
     replication: OnceLock<Arc<Replication>>,
 }
 
@@ -346,6 +417,8 @@ impl<S: Storage + 'static> BufferedStore<S> {
         }
         let (flushed, _) = watch::channel(wal.acked());
         let state = Arc::new(State {
+            window: Mutex::default(),
+            rewritten_records: AtomicU64::new(0),
             backend_ok: AtomicBool::new(true),
             last_error: Mutex::new(None),
             flushed_points: AtomicU64::new(0),
@@ -353,8 +426,10 @@ impl<S: Storage + 'static> BufferedStore<S> {
             flushed,
         });
         let tail = Arc::new(Mutex::new(load_tail(&wal, cfg.tail_max_points)));
-        let task = tokio::spawn(flusher(inner.clone(), wal.clone(), state.clone(), tail.clone(), cfg.clone()));
-        Ok(BufferedStore { inner, wal, state, tail, cfg, task, replication: OnceLock::new() })
+        let (boots_tx, boots) = watch::channel(Boots::default());
+        let watcher = tokio::spawn(watch_boots(inner.clone(), boots_tx, cfg.confirm_hold));
+        let task = tokio::spawn(flusher(inner.clone(), wal.clone(), state.clone(), tail.clone(), cfg.clone(), boots));
+        Ok(BufferedStore { inner, wal, state, tail, cfg, task, watcher, replication: OnceLock::new() })
     }
 
     /// Copy every log record to the peer `sink` names (ADR 0018). Records
@@ -409,12 +484,35 @@ impl<S: Storage + 'static> BufferedStore<S> {
             backend_ok: self.state.backend_ok.load(Ordering::Relaxed),
             flushed_points: self.state.flushed_points.load(Ordering::Relaxed),
             dead_letter_records: self.state.dead_letter_records.load(Ordering::Relaxed),
+            kept_bytes: self.state.window.lock().unwrap_or_else(|e| e.into_inner()).bytes,
+            rewritten_records: self.state.rewritten_records.load(Ordering::Relaxed),
             last_error: self.state.last_error.lock().unwrap_or_else(|e| e.into_inner()).clone(),
         }
     }
 
     pub fn inner(&self) -> &Arc<S> {
         &self.inner
+    }
+
+    /// Before a delete: wait until everything written so far is in the
+    /// backend, and let go of the records with points in `[start, end]`. A
+    /// record the log still held could be written again after a storage
+    /// restart, and bring the deleted points back.
+    async fn settle(&self, start: Timestamp, end: Timestamp) -> Result<()> {
+        let target = self.wal.head();
+        loop {
+            self.flush(self.cfg.drain_timeout).await?;
+            let mut w = self.state.window.lock().unwrap_or_else(|e| e.into_inner());
+            // Records may have gone back to "not written" since.
+            if *self.state.flushed.borrow() < target {
+                continue;
+            }
+            if let Some(last) = w.chunks.iter().rev().find(|c| c.from <= end && c.to >= start).map(|c| c.last) {
+                self.wal.ack(last).map_err(wal_error)?;
+                w.drop_until(last);
+            }
+            return Ok(());
+        }
     }
 
     /// Wait until everything written so far is in the backend.
@@ -436,6 +534,7 @@ impl<S: Storage + 'static> BufferedStore<S> {
 impl<S: Storage + 'static> Drop for BufferedStore<S> {
     fn drop(&mut self) {
         self.task.abort();
+        self.watcher.abort();
         if let Some(r) = self.replication.get()
             && let Some(t) = r.task.lock().unwrap_or_else(|e| e.into_inner()).take()
         {
@@ -592,6 +691,7 @@ async fn flusher<S: Storage + 'static>(
     state: Arc<State>,
     tail: Arc<Mutex<Tail>>,
     cfg: BufferConfig,
+    mut boots: watch::Receiver<Boots>,
 ) {
     use futures::StreamExt;
     use futures::stream::FuturesOrdered;
@@ -605,7 +705,21 @@ async fn flusher<S: Storage + 'static>(
     // Chunks being written, oldest first. Each yields (last lsn, points);
     // they complete in log order, so acks never skip an unwritten chunk.
     let mut inflight = FuturesOrdered::new();
+    // Know when the storage nodes started before the first write, so a
+    // restart during it is noticed.
+    let _ = tokio::time::timeout(Duration::from_secs(5), boots.wait_for(|b| b.known)).await;
+    let mut restarts = boots.borrow_and_update().restarts;
+    let mut kept_full = false;
     loop {
+        let now = *boots.borrow_and_update();
+        if now.restarts != restarts {
+            restarts = now.restarts;
+            // Give up the writes under way; they are read again too.
+            inflight = FuturesOrdered::new();
+            rewind(inner.as_ref(), &wal, &state, &tail, &cfg).await;
+            reader = Some(wal.reader(wal.acked() + 1));
+        }
+        kept_full = release(&wal, &state, &cfg, &now, kept_full);
         // Fill the pipeline while the log has records. The speed limit, when
         // set, keeps one chunk in flight so it stays exact.
         let limit = if cfg.replay_points_per_sec > 0 { 1 } else { depth };
@@ -641,20 +755,26 @@ async fn flusher<S: Storage + 'static>(
             let last = recs.last().map(|r| r.0).expect("non-empty");
             let (inner, state, dir) = (inner.clone(), state.clone(), cfg.wal.dir.clone());
             inflight.push_back(async move {
-                let points = write_with_retry(inner.as_ref(), &recs, &state, &dir).await;
-                (last, points)
+                let bytes = recs.iter().map(|r| r.1.len() as u64).sum::<u64>();
+                let (points, from, to) = write_with_retry(inner.as_ref(), &recs, &state, &dir).await;
+                (points, Kept { last, confirmed: Instant::now(), bytes, from, to })
             });
         }
         if inflight.is_empty() {
             if caught_up {
-                // Caught up: wait for new records.
-                if head.changed().await.is_err() {
-                    return;
+                // Caught up: wait for new records, or news from the storage nodes.
+                tokio::select! {
+                    r = head.changed() => if r.is_err() { return },
+                    () = changed(&mut boots) => {}
                 }
             }
             continue;
         }
-        let Some((last, points)) = inflight.next().await else { continue };
+        let (points, chunk) = tokio::select! {
+            Some(done) = inflight.next() => done,
+            () = changed(&mut boots) => continue,
+        };
+        let last = chunk.last;
 
         if cfg.replay_points_per_sec > 0 {
             budget_points += points;
@@ -664,10 +784,17 @@ async fn flusher<S: Storage + 'static>(
                 tokio::time::sleep(due - elapsed).await;
             }
         }
-        if let Err(e) = wal.ack(last) {
-            tracing::error!(error = %e, "wal: ack failed");
-        }
         state.flushed_points.fetch_add(points, Ordering::Relaxed);
+        {
+            let mut w = state.window.lock().unwrap_or_else(|e| e.into_inner());
+            w.bytes += chunk.bytes;
+            // Confirmed when the answer is seen, not earlier: later is safe.
+            w.chunks.push_back(Kept { confirmed: Instant::now(), ..chunk });
+        }
+        let now = *boots.borrow();
+        if now.no_gap {
+            release(&wal, &state, &cfg, &now, false);
+        }
         {
             // Under the tail lock, so a write never adds a record to the
             // tail after it was flushed.
@@ -678,14 +805,142 @@ async fn flusher<S: Storage + 'static>(
     }
 }
 
+/// Wait for news; forever once the watcher has ended.
+async fn changed(boots: &mut watch::Receiver<Boots>) {
+    if boots.changed().await.is_err() {
+        std::future::pending::<()>().await;
+    }
+}
+
+/// Look at the storage nodes again and again: which are up, and did one
+/// restart since the last look?
+async fn watch_boots<S: Storage + 'static>(inner: Arc<S>, tx: watch::Sender<Boots>, hold: Duration) {
+    if hold.is_zero() {
+        tx.send_replace(Boots { known: true, no_gap: true, ..Default::default() });
+        return;
+    }
+    let every = (hold / 10).clamp(Duration::from_millis(20), Duration::from_secs(2));
+    let mut seen: std::collections::BTreeMap<String, i64> = Default::default();
+    loop {
+        let start = Instant::now();
+        match inner.boots().await {
+            Ok(None) => {
+                tx.send_replace(Boots { known: true, no_gap: true, ..Default::default() });
+                return;
+            }
+            Ok(Some(nodes)) => {
+                // A node seen for the first time counts as restarted: it may
+                // have been away at every look so far.
+                let restarted = nodes.iter().any(|(id, b)| b.is_some_and(|b| seen.get(id) != Some(&b)));
+                seen.retain(|id, _| nodes.contains_key(id));
+                seen.extend(nodes.iter().filter_map(|(id, b)| Some((id.clone(), (*b)?))));
+                let all_up = !nodes.is_empty() && nodes.values().all(Option::is_some);
+                tx.send_modify(|b| {
+                    b.known = true;
+                    b.restarts += u64::from(restarted);
+                    if all_up {
+                        b.all_up = Some(start);
+                    }
+                });
+            }
+            Err(e) => tracing::debug!(error = %e, "wal: the storage nodes did not answer"),
+        }
+        tokio::time::sleep(every).await;
+    }
+}
+
+/// Drop confirmed records from the log that are safe by now: every storage
+/// node was up, and none had restarted, `confirm_hold` after they were
+/// confirmed. Returns whether records had to go early for lack of room.
+fn release(wal: &Wal, state: &State, cfg: &BufferConfig, boots: &Boots, was_full: bool) -> bool {
+    let mut w = state.window.lock().unwrap_or_else(|e| e.into_inner());
+    let max = KEPT_MAX_BYTES.min(cfg.wal.max_bytes / 4);
+    let (mut upto, mut bytes, mut full) = (None, w.bytes, false);
+    for c in &w.chunks {
+        let safe = boots.no_gap || boots.all_up.is_some_and(|t| t >= c.confirmed + cfg.confirm_hold);
+        if !safe && bytes <= max {
+            break;
+        }
+        full |= !safe;
+        bytes -= c.bytes;
+        upto = Some(c.last);
+    }
+    if let Some(lsn) = upto {
+        if let Err(e) = wal.ack(lsn) {
+            tracing::error!(error = %e, "wal: ack failed");
+        }
+        w.drop_until(lsn);
+    }
+    if full && !was_full {
+        tracing::warn!(
+            max_bytes = max,
+            "wal: a storage node is away or writes are very fast; dropping confirmed records from the log early"
+        );
+    }
+    // Quiet until the window has room again.
+    full || (was_full && w.bytes > max / 2)
+}
+
+/// A storage node restarted: what the backend confirmed and the log still
+/// holds counts as not written again, so the flusher writes it once more.
+async fn rewind<S: Storage>(inner: &S, wal: &Arc<Wal>, state: &State, tail: &Mutex<Tail>, cfg: &BufferConfig) {
+    inner.forget_written();
+    let (from, to, bytes) = {
+        let w = state.window.lock().unwrap_or_else(|e| e.into_inner());
+        (wal.acked() + 1, *state.flushed.borrow(), w.bytes)
+    };
+    // Queries see these records from memory until they are written again.
+    let mut records = Vec::new();
+    let mut complete = cfg.tail_max_points > 0 && bytes <= TAIL_LOAD_MAX_BYTES;
+    if to >= from && complete {
+        let mut r = wal.reader(from);
+        let read = tokio::task::spawn_blocking(move || {
+            let mut out = Vec::new();
+            while r.position() <= to {
+                let recs = r.read(16 << 20)?;
+                if recs.is_empty() {
+                    break;
+                }
+                out.extend(
+                    recs.into_iter().filter(|r| r.0 <= to).filter_map(|(l, rec)| Some((l, codec::decode(&rec).ok()?))),
+                );
+            }
+            Ok::<_, std::io::Error>(out)
+        })
+        .await;
+        match read {
+            Ok(Ok(v)) => records = v,
+            _ => complete = false,
+        }
+    }
+    let mut w = state.window.lock().unwrap_or_else(|e| e.into_inner());
+    *w = Window::default();
+    // A delete may have let go of some meanwhile.
+    let acked = wal.acked();
+    if to <= acked {
+        return;
+    }
+    let mut t = tail.lock().unwrap_or_else(|e| e.into_inner());
+    state.flushed.send_replace(acked);
+    if !complete {
+        t.missing_until = t.missing_until.max(to);
+    }
+    for (lsn, b) in records.into_iter().filter(|r| r.0 > acked) {
+        t.insert(lsn, Arc::new(b), cfg.tail_max_points);
+    }
+    state.rewritten_records.fetch_add(to - acked, Ordering::Relaxed);
+    tracing::warn!(records = to - acked, "a storage node restarted; writing the latest confirmed records again");
+}
+
 /// Decode records and write them, retrying with backoff until it works or
-/// the batch is found to be poison. Returns the number of points written.
+/// the batch is found to be poison. Returns the number of points written and
+/// their time range.
 async fn write_with_retry<S: Storage>(
     inner: &S,
     recs: &[(u64, Vec<u8>)],
     state: &State,
     wal_dir: &std::path::Path,
-) -> u64 {
+) -> (u64, Timestamp, Timestamp) {
     let mut delay = Duration::from_millis(100);
     let mut failures_while_healthy = 0u32;
     loop {
@@ -697,12 +952,17 @@ async fn write_with_retry<S: Storage>(
             }
         }
         let points = batches.iter().map(|b| b.points.len() as u64).sum();
+        let (mut from, mut to) = (Timestamp::MAX, Timestamp::MIN);
+        for p in batches.iter().flat_map(|b| &b.points) {
+            from = from.min(p.ts);
+            to = to.max(p.ts);
+        }
         match inner.write(batches).await {
             Ok(()) => {
                 if !state.backend_ok.swap(true, Ordering::Relaxed) {
                     tracing::info!("backend is back; circuit closed");
                 }
-                return points;
+                return (points, from, to);
             }
             Err(e) => {
                 if state.backend_ok.swap(false, Ordering::Relaxed) {
@@ -725,7 +985,7 @@ async fn write_with_retry<S: Storage>(
                                 );
                                 state.dead_letter_records.fetch_add(recs.len() as u64, Ordering::Relaxed);
                                 state.backend_ok.store(true, Ordering::Relaxed);
-                                return 0;
+                                return (0, from, to);
                             }
                             Err(io) => tracing::error!(error = %io, "dead-letter write failed; retrying the batch"),
                         }
@@ -892,17 +1152,19 @@ impl<S: Storage + 'static> PointStore for BufferedStore<S> {
     }
 
     async fn delete_range(&self, metric: &str, start: Timestamp, end: Timestamp, filter: &TagFilter) -> Result<()> {
-        self.flush(self.cfg.drain_timeout).await?;
+        self.settle(start, end).await?;
         self.inner.delete_range(metric, start, end, filter).await
     }
 
     async fn delete_metric(&self, metric: &str) -> Result<()> {
-        self.flush(self.cfg.drain_timeout).await?;
+        self.settle(Timestamp::MIN, Timestamp::MAX).await?;
         self.inner.delete_metric(metric).await
     }
 
     async fn delete_series_ranges(&self, metric: &str, tags: &Tags, ranges: &[(Timestamp, Timestamp)]) -> Result<()> {
-        self.flush(self.cfg.drain_timeout).await?;
+        let from = ranges.iter().map(|r| r.0).min().unwrap_or(Timestamp::MAX);
+        let to = ranges.iter().map(|r| r.1).max().unwrap_or(Timestamp::MIN);
+        self.settle(from, to).await?;
         self.inner.delete_series_ranges(metric, tags, ranges).await
     }
 }
@@ -923,6 +1185,14 @@ impl<S: Storage + 'static> MetaStore for BufferedStore<S> {
 
     async fn set_copies(&self, copies: u32) -> Result<Vec<String>> {
         self.inner.set_copies(copies).await
+    }
+
+    async fn boots(&self) -> Result<Option<std::collections::BTreeMap<String, Option<i64>>>> {
+        self.inner.boots().await
+    }
+
+    fn forget_written(&self) {
+        self.inner.forget_written();
     }
 
     async fn status(&self) -> Vec<String> {
@@ -964,6 +1234,18 @@ impl<S: Storage + 'static> MetaStore for BufferedStore<S> {
                 s.head_lsn.saturating_sub(s.flushed_lsn),
             ),
             m("kairox_wal_bytes", "WAL size on disk", false, s.wal_bytes),
+            m(
+                "kairox_wal_kept_bytes",
+                "WAL bytes kept for a while after the backend confirmed them",
+                false,
+                s.kept_bytes,
+            ),
+            m(
+                "kairox_wal_rewritten_records_total",
+                "WAL records written again because a storage node restarted",
+                true,
+                s.rewritten_records,
+            ),
             m("kairox_backend_up", "1 when the backend accepts writes", false, u64::from(s.backend_ok)),
             m("kairox_flushed_points_total", "Points written from the WAL to the backend", true, s.flushed_points),
             m(
@@ -1673,5 +1955,228 @@ mod tests {
         store.delete_metric("m").await.unwrap();
         tokio::time::sleep(Duration::from_millis(100)).await;
         assert_eq!(count(&store).await, 0, "no buffered write resurrected the metric");
+    }
+
+    /// Loses what was written since `safe` when it crashes, like Cassandra
+    /// before its commit log is on disk.
+    struct Forgetful {
+        inner: Mutex<Arc<MemoryStore>>,
+        safe: Mutex<Vec<Vec<WriteBatch>>>,
+        recent: Mutex<Vec<Vec<WriteBatch>>>,
+        boot: AtomicU64,
+        up: AtomicBool,
+        forgot: AtomicU64,
+    }
+
+    impl Forgetful {
+        fn new() -> Arc<Self> {
+            Arc::new(Forgetful {
+                inner: Mutex::new(Arc::new(MemoryStore::new())),
+                safe: Mutex::default(),
+                recent: Mutex::default(),
+                boot: AtomicU64::new(1),
+                up: AtomicBool::new(true),
+                forgot: AtomicU64::new(0),
+            })
+        }
+        fn db(&self) -> Arc<MemoryStore> {
+            self.inner.lock().unwrap().clone()
+        }
+        /// Everything written so far is on disk.
+        fn sync(&self) {
+            self.safe.lock().unwrap().append(&mut self.recent.lock().unwrap());
+        }
+        /// Lose what is not on disk, and start again.
+        async fn crash(&self) {
+            let db = Arc::new(MemoryStore::new());
+            self.recent.lock().unwrap().clear();
+            let safe = self.safe.lock().unwrap().clone();
+            for b in safe {
+                db.write(b).await.unwrap();
+            }
+            *self.inner.lock().unwrap() = db;
+            self.boot.fetch_add(1, Ordering::SeqCst);
+        }
+        async fn count(&self) -> usize {
+            let got = self.db().scan("m", 0, i64::MAX, &TagFilter::default()).await.unwrap();
+            got.iter().map(|s| s.points.len()).sum()
+        }
+    }
+
+    #[async_trait]
+    impl SeriesIndex for Forgetful {
+        async fn metric_names(&self) -> Result<Vec<String>> {
+            self.db().metric_names().await
+        }
+        async fn tag_names(&self) -> Result<Vec<String>> {
+            self.db().tag_names().await
+        }
+        async fn tag_values(&self) -> Result<Vec<String>> {
+            self.db().tag_values().await
+        }
+        async fn series(&self, m: &str, f: &TagFilter, s: Timestamp, e: Timestamp) -> Result<Vec<Tags>> {
+            self.db().series(m, f, s, e).await
+        }
+    }
+
+    #[async_trait]
+    impl PointStore for Forgetful {
+        async fn write(&self, b: Vec<WriteBatch>) -> Result<()> {
+            if !self.up.load(Ordering::SeqCst) {
+                return Err(Error::Unavailable("down".into()));
+            }
+            self.recent.lock().unwrap().push(b.clone());
+            self.db().write(b).await
+        }
+        async fn scan(&self, m: &str, s: Timestamp, e: Timestamp, f: &TagFilter) -> Result<Vec<SeriesData>> {
+            self.db().scan(m, s, e, f).await
+        }
+        async fn delete_range(&self, m: &str, s: Timestamp, e: Timestamp, f: &TagFilter) -> Result<()> {
+            self.db().delete_range(m, s, e, f).await
+        }
+        async fn delete_metric(&self, m: &str) -> Result<()> {
+            self.db().delete_metric(m).await
+        }
+    }
+
+    #[async_trait]
+    impl MetaStore for Forgetful {
+        async fn health(&self) -> Result<()> {
+            Ok(())
+        }
+        async fn boots(&self) -> Result<Option<std::collections::BTreeMap<String, Option<i64>>>> {
+            let boot = self.up.load(Ordering::SeqCst).then(|| self.boot.load(Ordering::SeqCst) as i64);
+            Ok(Some([("node".to_string(), boot)].into()))
+        }
+        fn forget_written(&self) {
+            self.forgot.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    impl ServiceKeyStore for Forgetful {}
+
+    fn hold(dir: &std::path::Path, ms: u64) -> BufferConfig {
+        BufferConfig { confirm_hold: Duration::from_millis(ms), ..BufferConfig::new(WalConfig::new(dir)) }
+    }
+
+    async fn until(what: &str, mut ok: impl AsyncFnMut() -> bool) {
+        for _ in 0..500 {
+            if ok().await {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("timed out: {what}");
+    }
+
+    fn one(ts: i64) -> Vec<WriteBatch> {
+        vec![WriteBatch {
+            name: "m".into(),
+            tags: Tags::from([("a".to_string(), "b".to_string())]),
+            points: vec![kairox_core::Point::new(ts, Value::Long(ts))],
+        }]
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn confirmed_points_lost_in_a_crash_are_written_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Forgetful::new();
+        let s = BufferedStore::open(db.clone(), hold(dir.path(), 60_000)).unwrap();
+        for i in 1..=50 {
+            s.write(one(i)).await.unwrap();
+        }
+        s.flush(Duration::from_secs(5)).await.unwrap();
+        assert_eq!((db.count().await, s.wal().acked()), (50, 0), "confirmed, and still in the log");
+        let forgot = db.forgot.load(Ordering::SeqCst);
+        db.crash().await;
+        assert_eq!(db.count().await, 0);
+        until("written again", async || db.count().await == 50).await;
+        assert!(db.forgot.load(Ordering::SeqCst) > forgot, "index entries are written again too");
+        s.flush(Duration::from_secs(5)).await.unwrap();
+        assert_eq!(s.stats().rewritten_records, 50);
+        assert_eq!(s.tail_stats(), (0, true));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn queries_see_the_points_while_they_are_written_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Forgetful::new();
+        let s = BufferedStore::open(db.clone(), hold(dir.path(), 60_000)).unwrap();
+        for i in 1..=20 {
+            s.write(one(i)).await.unwrap();
+        }
+        s.flush(Duration::from_secs(5)).await.unwrap();
+        // Restarted, but not taking writes yet: only the log has the points.
+        db.up.store(false, Ordering::SeqCst);
+        db.crash().await;
+        s.write(one(21)).await.unwrap();
+        db.up.store(true, Ordering::SeqCst);
+        until("all points back in queries", async || {
+            let got = s.scan("m", 0, i64::MAX, &TagFilter::default()).await.unwrap();
+            got.iter().map(|s| s.points.len()).sum::<usize>() == 21
+        })
+        .await;
+        until("written again", async || db.count().await == 21).await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn confirmed_records_leave_the_log_after_the_hold() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Forgetful::new();
+        let s = BufferedStore::open(db.clone(), hold(dir.path(), 300)).unwrap();
+        s.write(one(1)).await.unwrap();
+        s.flush(Duration::from_secs(5)).await.unwrap();
+        assert!(s.stats().kept_bytes > 0);
+        // Not while the node is away: it may have lost them.
+        db.up.store(false, Ordering::SeqCst);
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        assert_eq!(s.wal().acked(), 0);
+        db.up.store(true, Ordering::SeqCst);
+        until("dropped", async || s.wal().acked() == 1).await;
+        assert_eq!(s.stats().kept_bytes, 0);
+        db.sync();
+        db.crash().await;
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert_eq!((db.count().await, s.stats().rewritten_records), (1, 0));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_restart_does_not_bring_deleted_points_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Forgetful::new();
+        let s = BufferedStore::open(db.clone(), hold(dir.path(), 60_000)).unwrap();
+        for i in 1..=10 {
+            s.write(one(i)).await.unwrap();
+            s.flush(Duration::from_secs(5)).await.unwrap();
+        }
+        s.delete_range("m", 100, 200, &TagFilter::default()).await.unwrap();
+        assert_eq!(s.wal().acked(), 0, "a delete elsewhere leaves the log alone");
+        s.delete_range("m", 1, 5, &TagFilter::default()).await.unwrap();
+        assert_eq!((s.wal().acked(), db.count().await), (5, 5));
+        // Restarted without losing anything: 6 to 10 are written again only.
+        db.boot.fetch_add(1, Ordering::SeqCst);
+        until("written again", async || s.stats().rewritten_records == 5).await;
+        s.flush(Duration::from_secs(5)).await.unwrap();
+        assert_eq!(db.count().await, 5);
+        s.delete_metric("m").await.unwrap();
+        assert_eq!(s.wal().acked(), 10);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_node_away_for_long_does_not_fill_the_log() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Forgetful::new();
+        let mut cfg = hold(dir.path(), 60_000);
+        cfg.wal.max_bytes = 4000;
+        cfg.wal.segment_bytes = 200;
+        let s = BufferedStore::open(db.clone(), cfg).unwrap();
+        for i in 1..=500 {
+            s.write(one(i)).await.unwrap();
+            if i % 10 == 0 {
+                s.flush(Duration::from_secs(5)).await.unwrap();
+            }
+        }
+        assert_eq!(db.count().await, 500);
+        until("room", async || s.stats().kept_bytes <= 1000).await;
     }
 }

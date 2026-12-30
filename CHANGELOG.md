@@ -48,6 +48,12 @@ All notable changes to KairoX are recorded here. The format follows
   off for two days), the time in between is calculated too.
 - Roll-ups: a run while the database cannot be reached fails and is repeated
   instead of storing values from only a part of the readings.
+- Readings are no longer lost when Cassandra crashes just after it confirmed
+  them. KairoX keeps them in its write-ahead log for 1 more second
+  (`wal.confirm_hold_secs`) and writes them again if a Cassandra server
+  restarted. Before, a crash could lose about the last 0.1 second when only
+  one copy was kept. Set it to 10 to cover a power cut too. In a cluster every
+  KairoX server needs this version.
 - Clusters: a schedule made or deleted on one server now counts on the others
   within 30 seconds. Before, the server that runs schedules noticed only after
   a restart.
@@ -95,6 +101,14 @@ All notable changes to KairoX are recorded here. The format follows
 
 ### Added
 
+- **Events** (optional): save and search operator actions, system messages and
+  other events. An administrator installs the KairoX Events add-on on the new
+  **Events** page, where it is also updated and configured. Connectors push
+  events to `/api/v1/events`. Metric access rules cover them under
+  `event:<stream>`; note that a rule for `*` covers events too.
+  Each event is also a point of the new metric `events`, for charts (setting
+  `events.metric`, on by default).
+  The **Events** switch on the Query page draws each event on the chart.
 - **Connectors can ask for access.** A connector, such as the new
   [OPC UA connector](https://github.com/KairoX-DB/OPCUA-Connector), finds KairoX
   on the network and asks to connect. An administrator compares a code and

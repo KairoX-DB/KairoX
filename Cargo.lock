@@ -1831,6 +1831,7 @@ dependencies = [
  "kairox-ingest",
  "kairox-jobs",
  "kairox-kafka",
+ "kairox-kairosdb",
  "kairox-storage",
  "kairox-storage-cassandra",
  "kairox-wal",
@@ -1896,6 +1897,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "kairox-kairosdb"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "futures",
+ "kairox-core",
+ "kairox-jobs",
+ "kairox-storage-cassandra",
+ "scylla",
+]
+
+[[package]]
 name = "kairox-loadgen"
 version = "0.1.0"
 dependencies = [
@@ -1922,7 +1935,6 @@ dependencies = [
 name = "kairox-server"
 version = "0.1.0"
 dependencies = [
- "async-trait",
  "axum",
  "axum-server",
  "kairox-api",
@@ -1932,6 +1944,7 @@ dependencies = [
  "kairox-helper",
  "kairox-jobs",
  "kairox-kafka",
+ "kairox-kairosdb",
  "kairox-storage",
  "kairox-storage-cassandra",
  "kairox-wal",
@@ -1953,6 +1966,7 @@ dependencies = [
  "kairox-core",
  "kairox-wal",
  "serde",
+ "sha2 0.11.3",
  "tempfile",
  "tokio",
  "tracing",
@@ -1971,6 +1985,7 @@ dependencies = [
  "rustls",
  "scylla",
  "serde",
+ "serde_json",
  "tokio",
  "tracing",
  "twox-hash",

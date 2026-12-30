@@ -91,9 +91,18 @@ kairox`) after renewing the files. See [TLS](../../security/tls/).
 | `sync` | `"fsync"` | `fsync`: acknowledge after fsync. `os`: acknowledge after the OS write (faster, may lose the last moments on power loss). |
 | `replay_points_per_sec` | `0` | Cap on catch-up rate into Cassandra after an outage (0 = no cap) |
 | `flush_concurrency` | `8` | WAL chunks written to Cassandra at once. Higher catches up faster if Cassandra has room; acks stay in log order. With `replay_points_per_sec` set, one at a time. |
+| `confirm_hold_secs` | `1` | Seconds points stay in the WAL after Cassandra confirmed them, to be written again if it restarts. 1 covers a crash of Cassandra; 10 also [covers a power cut](../../architecture/wal/#when-cassandra-crashes). Senders never wait for it. `0` turns this off. |
 | `tail_max_points` | `1000000` | Unflushed points kept in memory so queries include them (0 = off) |
 
 See [Write-ahead log](../../architecture/wal/).
+
+## `[events]`
+
+For the optional [KairoX Events add-on](../../guides/events/).
+
+| Key | Default | Meaning |
+|---|---|---|
+| `metric` | `true` | Also write each saved event as a point of the metric `events` |
 
 ## `[jobs]`
 

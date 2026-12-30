@@ -45,6 +45,7 @@ pub struct Config {
     pub security: SecurityConfig,
     pub jobs: JobsSettings,
     pub connectors: ConnectorSettings,
+    pub events: EventSettings,
     /// Several nodes as one (ADR 0016). Off by default.
     pub cluster: kairox_cluster::ClusterConfig,
     pub compression: CompressionSettings,
@@ -128,6 +129,20 @@ impl Default for ConnectorSettings {
             max_batch_points: kairox_api::connector::DEFAULT_MAX_BATCH_POINTS,
             requests: true,
         }
+    }
+}
+
+/// The optional KairoX Events add-on (ADR 0025).
+#[derive(Debug, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct EventSettings {
+    /// Also write each event as a point of the metric `events`. Default true.
+    pub metric: bool,
+}
+
+impl Default for EventSettings {
+    fn default() -> Self {
+        EventSettings { metric: true }
     }
 }
 
@@ -256,6 +271,9 @@ pub struct WalSettings {
     pub tail_max_points: u64,
     /// Chunks of the WAL written to Cassandra at once. Default 8.
     pub flush_concurrency: u32,
+    /// Seconds readings stay in the log after Cassandra confirmed them, to
+    /// be written again if it restarts. Default 1; 0 drops them at once.
+    pub confirm_hold_secs: u64,
 }
 
 impl Default for WalSettings {
@@ -268,6 +286,7 @@ impl Default for WalSettings {
             replay_points_per_sec: 0,
             tail_max_points: kairox_storage::buffered::DEFAULT_TAIL_POINTS as u64,
             flush_concurrency: kairox_storage::buffered::DEFAULT_FLUSH_CONCURRENCY as u32,
+            confirm_hold_secs: kairox_storage::buffered::DEFAULT_CONFIRM_HOLD.as_secs(),
         }
     }
 }
@@ -898,6 +917,13 @@ pub fn registry() -> Registry {
                 .help("Batches of saved data sent to Cassandra at once. More batches catch up faster after a burst or an outage, if Cassandra has room."),
         )
         .add(
+            Setting::int("wal.confirm_hold_secs", "Keep after saving", 0, 3600)
+                .default(kairox_storage::buffered::DEFAULT_CONFIRM_HOLD.as_secs() as i64)
+                .advanced()
+                .unit("seconds")
+                .help("Cassandra says \"saved\" a moment before a reading is safe on its disk. KairoX keeps its own copy this long and saves it again if Cassandra restarts. 1 second covers a crash of Cassandra, 10 seconds also a power cut. Senders never wait for it. 0 turns this off."),
+        )
+        .add(
             Setting::int("wal.tail_max_points", "Unsaved points in queries", 0, 100_000_000)
                 .default(kairox_storage::buffered::DEFAULT_TAIL_POINTS as i64)
                 .advanced()
@@ -1038,6 +1064,13 @@ pub fn registry() -> Registry {
             .optional()
             .placeholder("/etc/kairox/tls/server.key")
             .help("PEM private key for the certificate above."),
+    );
+
+    r.section("events", "Events", "Used with the optional KairoX Events add-on, which you install on the Events page.").add(
+        Setting::bool("events.metric", "Events as a time series")
+            .default(true)
+            .live()
+            .help("Also write each saved event as a point with the value 1 to the metric events, with the tags stream, type, category, source and severity. Use it to chart events beside readings. The full record is on the Events page either way."),
     );
 
     r.section(
@@ -1653,6 +1686,7 @@ mod tests {
         let num = |k: &str| reg.get(k).unwrap().default.as_u64().unwrap();
         assert_eq!(num("http.query_queue_timeout_secs"), d.http.query_queue_timeout_secs);
         assert_eq!(reg.get("http.mcp").unwrap().default, json!(d.http.mcp));
+        assert_eq!(reg.get("events.metric").unwrap().default, json!(d.events.metric));
         assert_eq!(num("performance.long_query_wait_secs"), d.performance.long_query_wait_secs);
         assert_eq!(reg.get("performance.beast_mode").unwrap().default, json!(d.performance.beast_mode));
         assert_eq!(num("http.max_clock_drift_secs"), d.http.max_clock_drift_secs);

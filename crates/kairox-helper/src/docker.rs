@@ -1,7 +1,7 @@
 //! The Docker backend: Cassandra is the `cassandra` service of the KairoX
 //! docker compose project. Only Docker's own API is used (no docker CLI),
 //! and only for that one container: find it, stop, start, restart, and run
-//! `nodetool` in it.
+//! `nodetool` in it. [`crate::events`] uses it for the events add-on.
 
 use crate::unix_http::call;
 use hyper::{Method, StatusCode};
@@ -17,7 +17,13 @@ pub struct Docker {
 }
 
 impl Docker {
-    async fn api(&self, method: Method, path: &str, body: Option<Value>, timeout: Duration) -> Result<Value, String> {
+    pub(crate) async fn api(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<Value>,
+        timeout: Duration,
+    ) -> Result<Value, String> {
         let body = body.map(|b| b.to_string().into_bytes());
         let (status, bytes) = call(&self.socket, method, path, &[], body, timeout).await?;
         if !status.is_success() && status != StatusCode::NOT_MODIFIED {
@@ -28,6 +34,23 @@ impl Docker {
             return Err(format!("docker: {status}: {msg}"));
         }
         Ok(serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+    }
+
+    /// `GET`, with `None` for something that does not exist.
+    pub(crate) async fn find(&self, path: &str) -> Result<Option<Value>, String> {
+        let (status, bytes) = call(&self.socket, Method::GET, path, &[], None, Duration::from_secs(10)).await?;
+        match status {
+            StatusCode::NOT_FOUND => Ok(None),
+            s if s.is_success() => serde_json::from_slice(&bytes).map(Some).map_err(|e| format!("docker: {e}")),
+            s => Err(format!("docker: {s}: {}", String::from_utf8_lossy(&bytes).trim())),
+        }
+    }
+
+    /// A request whose answer is not one JSON value.
+    pub(crate) async fn text(&self, method: Method, path: &str, timeout: Duration) -> Result<String, String> {
+        let (status, bytes) = call(&self.socket, method, path, &[], None, timeout).await?;
+        let text = String::from_utf8_lossy(&bytes).into_owned();
+        if status.is_success() { Ok(text) } else { Err(format!("docker: {status}: {}", text.trim())) }
     }
 
     /// The Cassandra container: its id and whether it runs.
@@ -97,7 +120,7 @@ impl Docker {
 }
 
 /// Percent-encode a query value.
-fn encode(s: &str) -> String {
+pub(crate) fn encode(s: &str) -> String {
     s.bytes()
         .map(|b| match b {
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (b as char).to_string(),

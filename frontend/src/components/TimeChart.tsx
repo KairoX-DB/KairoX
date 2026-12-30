@@ -33,6 +33,8 @@ export interface TimeChartProps {
   onHidden?: (hidden: ReadonlySet<string>) => void
   /** Annotations: a line at `start` or a band to `end` (seconds), labelled. */
   marks?: Mark[]
+  /** A click on an event of `marks`: its place in the list. */
+  onMark?: (i: number) => void
   /** Fit the y axis to the data instead of starting at 0. */
   fitY?: boolean
 }
@@ -43,13 +45,24 @@ export interface Mark {
   start: number
   end?: number
   label: string
+  /** Something that happened, by itself: drawn in colour, with `detail` under the cursor. */
+  event?: { detail: string }
 }
 
+/** Cursor and event this close belong together, in pixels. */
+const NEAR = 7
+const EVENT_ROWS = 3
+
 /** Draw annotation lines and bands over the plot area. */
-function drawMarks(u: uPlot, marks: Mark[], color: string) {
+function drawMarks(u: uPlot, all: Mark[], color: string, eventColor: string, back: string) {
+  const marks = all.filter((m) => !m.event)
+
   const ctx = u.ctx
   const { left, top, width, height } = u.bbox
   ctx.save()
+  // uPlot leaves it as its last axis needed it.
+  ctx.textAlign = 'left'
+  ctx.textBaseline = 'alphabetic'
   ctx.beginPath()
   ctx.rect(left, top, width, height)
   ctx.clip()
@@ -71,7 +84,97 @@ function drawMarks(u: uPlot, marks: Mark[], color: string) {
     ctx.fillStyle = color
     ctx.fillText(m.label.length > 40 ? `${m.label.slice(0, 39)}…` : m.label, x0 + 4 * devicePixelRatio, top + 12 * devicePixelRatio)
   }
+  drawEvents(u, all.filter((m) => m.event), eventColor, back, marks.length ? 1 : 0)
   ctx.restore()
+}
+
+/** A line and a flag per event. Its words go in the first free row; without one, the cursor shows them. */
+function drawEvents(u: uPlot, events: Mark[], color: string, back: string, skipRows: number) {
+  const ctx = u.ctx
+  const px = devicePixelRatio
+  const { left, top, width, height } = u.bbox
+  const free = Array<number>(EVENT_ROWS).fill(-Infinity)
+  ctx.lineWidth = px
+  ctx.setLineDash([])
+  ctx.strokeStyle = color
+  ctx.fillStyle = color
+  const words: [string, number, number][] = []
+  for (const m of [...events].sort((a, b) => a.start - b.start)) {
+    const x = Math.round(u.valToPos(m.start, 'x', true))
+    if (x < left || x > left + width) continue
+    ctx.globalAlpha = events.length > 60 ? 0.25 : 0.55
+    ctx.beginPath()
+    ctx.moveTo(x, top)
+    ctx.lineTo(x, top + height)
+    ctx.stroke()
+    ctx.globalAlpha = 1
+    ctx.beginPath()
+    ctx.moveTo(x - 4 * px, top)
+    ctx.lineTo(x + 4 * px, top)
+    ctx.lineTo(x, top + 6 * px)
+    ctx.fill()
+    const text = m.label.length > 32 ? `${m.label.slice(0, 31)}…` : m.label
+    const end = x + ctx.measureText(text).width + 12 * px
+    const row = free.findIndex((x0) => x0 <= x)
+    if (row < 0 || end > left + width) continue
+    free[row] = end
+    words.push([text, x + 6 * px, top + (17 + (row + skipRows) * 18) * px])
+  }
+  // Over all lines, on a plate, so that each can be read.
+  for (const [text, x, y] of words) {
+    ctx.fillStyle = back
+    ctx.beginPath()
+    ctx.roundRect(x - 3 * px, y - 12 * px, ctx.measureText(text).width + 6 * px, 16 * px, 4 * px)
+    ctx.fill()
+    ctx.fillStyle = color
+    ctx.fillText(text, x, y)
+  }
+}
+
+/** The events under the cursor, in words. */
+function eventTip(marks: Mark[], onMark?: (i: number) => void) {
+  const el = document.createElement('div')
+  el.className = 'kx-event-tip'
+  el.hidden = true
+  /** Places in `marks` near the cursor, the closest first. */
+  const near = (u: uPlot) => {
+    const at = u.cursor.left ?? -1
+    if (at < 0) return []
+    return marks
+      .map((m, i) => ({ i, far: m.event ? Math.abs(u.valToPos(m.start, 'x') - at) : Infinity }))
+      .filter((m) => m.far <= NEAR)
+      .sort((a, b) => a.far - b.far)
+      .map((m) => m.i)
+  }
+  return {
+    init: (u: uPlot) => {
+      u.over.appendChild(el)
+      let down = 0
+      u.over.addEventListener('mousedown', (e) => (down = e.clientX))
+      u.over.addEventListener('click', (e) => {
+        // The end of a zoom is a click too.
+        const [i] = Math.abs(e.clientX - down) < 4 ? near(u) : []
+        if (i !== undefined) onMark?.(i)
+      })
+    },
+    move: (u: uPlot) => {
+      const found = near(u)
+      el.hidden = !found.length
+      u.over.style.cursor = found.length && onMark ? 'pointer' : ''
+      if (!found.length) return
+      const m = marks[found[0]]
+      const line = (text: string, tag = 'div') => {
+        const d = document.createElement(tag)
+        d.textContent = text
+        return d
+      }
+      el.replaceChildren(line(m.label, 'strong'), line(m.event?.detail ?? ''))
+      if (found.length > 1) el.append(line(`and ${found.length - 1} more here`))
+      const x = u.valToPos(m.start, 'x')
+      const w = el.offsetWidth
+      el.style.left = `${x + 12 + w > u.over.clientWidth ? Math.max(0, x - 12 - w) : x + 12}px`
+    },
+  }
 }
 
 const short = (v: number) => {
@@ -114,12 +217,16 @@ function cursorTime() {
 
 /** Line chart that fills its container (width and height) and follows the theme. */
 export default function TimeChart(props: TimeChartProps) {
-  const { data, series, format, legend = true, list, hidden = NONE, onHidden, marks, fitY } = props
+  const { data, series, format, legend = true, list, hidden = NONE, onHidden, marks, onMark, fitY } = props
   const ref = useRef<HTMLDivElement>(null)
   const theme = useThemeName()
   const plotRef = useRef<uPlot | null>(null)
   const legendRef = useRef<LegendHandle>(null)
   const listed = !!list
+  const onMarkRef = useRef(onMark)
+  useEffect(() => {
+    onMarkRef.current = onMark
+  })
   const colors = useMemo(() => series.map((s, i) => s.color ?? seriesColor(theme, i)), [series, theme])
 
   useEffect(() => {
@@ -142,6 +249,7 @@ export default function TimeChart(props: TimeChartProps) {
     })
     const many = data[0].length
     const time = cursorTime()
+    const tip = marks?.some((m) => m.event) ? eventTip(marks, (i) => onMarkRef.current?.(i)) : null
     const opts: uPlot.Options = {
       width: Math.max(100, el.clientWidth),
       height: Math.max(120, el.clientHeight),
@@ -180,16 +288,16 @@ export default function TimeChart(props: TimeChartProps) {
                 const pad = (max - min) * 0.08 || Math.abs(max) * 0.05 || 1
                 return [min - pad, max + pad]
               }
-            : (_u, min, max) => [Math.min(0, min), max > 0 ? max * 1.08 : 1],
+            : (_u, min, max) => [Math.min(0, min), max > 0 ? max * (tip ? 1.2 : 1.08) : 1],
         },
       },
       cursor: { drag: { x: true, y: false }, points: { size: 7 } },
       focus: { alpha: 0.15 },
       legend: { show: legend && !listed, live: true },
       hooks: {
-        init: [time.init],
-        setCursor: [time.move],
-        ...(marks?.length ? { draw: [(u: uPlot) => drawMarks(u, marks, p.axis)] } : {}),
+        init: tip ? [time.init, tip.init] : [time.init],
+        setCursor: tip ? [time.move, tip.move] : [time.move],
+        ...(marks?.length ? { draw: [(u: uPlot) => drawMarks(u, marks, p.axis, p.event, p.plate)] } : {}),
         ...(listed ? { setLegend: [(u: uPlot) => legendRef.current?.at(u.cursor.idx ?? null)] } : {}),
       },
     }

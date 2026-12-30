@@ -10,6 +10,9 @@ series it is about with `tags`. The Explorer draws annotations on its
 chart (a dashed line, or a shaded band for a span) and has a **Note**
 button to add one.
 
+For what machines and operators report by themselves, see
+[events on a chart](../../guides/events/#events-on-a-chart).
+
 ## Add one
 
 Needs write access.

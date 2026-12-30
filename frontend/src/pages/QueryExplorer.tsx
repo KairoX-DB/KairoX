@@ -1,4 +1,5 @@
 import {
+  IconBolt,
   IconCalendar,
   IconCheck,
   IconChevronDown,
@@ -14,11 +15,13 @@ import {
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 import { Alert, Button, Form, Modal } from 'react-bootstrap'
-import { useSearchParams } from 'react-router'
-import { type AcrossName, api, type PointValue } from '../api/client.ts'
+import { Link, useSearchParams } from 'react-router'
+import { type AcrossName, api, type EventRecord, type PointValue } from '../api/client.ts'
 import { Combobox, MultiCombobox } from '../components/Combobox.tsx'
 import { Help, HelpLabel } from '../components/Help.tsx'
 import TimeChart, { type Mark, type SeriesStyle } from '../components/TimeChart.tsx'
+import { EventDetails } from '../events/EventDetails.tsx'
+import { eventTime, eventTitle } from '../events/format.ts'
 import {
   ACROSS,
   acrossOf,
@@ -593,6 +596,109 @@ function cell(raw: PointValue | undefined, y: number | null): string {
   return y == null ? '' : y.toLocaleString(undefined, { maximumFractionDigits: 3 })
 }
 
+/** Most events drawn on one chart. */
+const MAX_EVENTS = 500
+
+/** The events of a chart's period, and which of them to show. */
+function useChartEvents(span: number[] | null) {
+  const [on, setOn] = useState(() => localStorage.getItem('kairox-query-events') === '1')
+  const [streams, setStreams] = useState<string[]>([])
+  const [source, setSource] = useState('')
+  const [severity, setSeverity] = useState('')
+  useEffect(() => localStorage.setItem('kairox-query-events', on ? '1' : '0'), [on])
+  const addon = useQuery({ queryKey: ['events-addon'], queryFn: api.eventsAddon, enabled: on, staleTime: 30_000 })
+  const known = useQuery({ queryKey: ['event-streams'], queryFn: api.eventStreams, enabled: on && !!addon.data?.status })
+  const found = useQuery({
+    queryKey: ['chart-events', span?.[0], span?.[1], streams, source, severity],
+    queryFn: () =>
+      api.events(
+        {
+          streams,
+          from: new Date(span![0]).toISOString(),
+          to: new Date(span![1]).toISOString(),
+          sources: source ? [source] : undefined,
+          severity_min: severity ? Number(severity) : undefined,
+        },
+        MAX_EVENTS,
+      ),
+    enabled: on && !!span && !!addon.data?.status,
+    retry: false,
+  })
+  return { on, setOn, streams, setStreams, source, setSource, severity, setSeverity, addon, known, found }
+}
+
+/** Under the title while events are on: which ones, and how many. */
+function ChartEvents({ ev }: { ev: ReturnType<typeof useChartEvents> }) {
+  const { addon, found } = ev
+  // Applied when done typing: each change is a search.
+  const [source, setSource] = useState(ev.source)
+  const [severity, setSeverity] = useState(ev.severity)
+  const apply = () => {
+    ev.setSource(source.trim())
+    ev.setSeverity(severity)
+  }
+  if (addon.data && !addon.data.status)
+    return (
+      <div className="kx-chart-events kx-sub">
+        Events need the KairoX Events add-on, which is not installed or does not answer. <Link to="/events/addon">Open the add-on</Link>
+      </div>
+    )
+  const n = found.data?.events.length ?? 0
+  return (
+    <form
+      className="kx-chart-events"
+      aria-label="Events on the chart"
+      onSubmit={(e) => {
+        e.preventDefault()
+        apply()
+      }}
+    >
+      <div style={{ width: 200 }}>
+        <MultiCombobox
+          values={ev.streams}
+          onChange={ev.setStreams}
+          options={(ev.known.data ?? []).map((s) => s.name)}
+          placeholder="All streams"
+          ariaLabel="Event streams"
+        />
+      </div>
+      <Form.Control
+        size="sm"
+        style={{ width: 190 }}
+        value={source}
+        onChange={(e) => setSource(e.target.value)}
+        onBlur={apply}
+        placeholder="Source (full name)"
+        aria-label="Event source"
+      />
+      <Form.Control
+        size="sm"
+        type="number"
+        min={1}
+        max={1000}
+        style={{ width: 120 }}
+        value={severity}
+        onChange={(e) => setSeverity(e.target.value)}
+        onBlur={apply}
+        placeholder="Severity from"
+        aria-label="Event severity from"
+      />
+      <button type="submit" hidden />
+      <span className="kx-sub" role="status">
+        {found.isError
+          ? `Could not load events: ${found.error.message}`
+          : found.data
+            ? found.data.next
+              ? `The newest ${n.toLocaleString()} events. Choose fewer to see older ones.`
+              : `${n.toLocaleString()} ${n === 1 ? 'event' : 'events'}`
+            : found.isFetching
+              ? 'Loading events…'
+              : ''}
+      </span>
+    </form>
+  )
+}
+
 export default function QueryExplorer() {
   const [params, setParams] = useSearchParams()
   const [state, setState] = useState<ExplorerState>(() => decodeState(params.get('q')))
@@ -659,9 +765,25 @@ export default function QueryExplorer() {
     queryFn: () => api.annotations([run.data!.state.metric], span![0], span![1]),
     enabled: !!span && !!run.data,
   })
+  const ev = useChartEvents(span)
+  const events = ev.on ? ev.found.data?.events : undefined
+  const [event, setEvent] = useState<EventRecord | null>(null)
+  const shownEvent = event && events?.includes(event) ? event : null
+  // Events first: a click names an event by its place.
   const marks = useMemo<Mark[]>(
-    () => (notes.data ?? []).map((a) => ({ start: a.start / 1000, end: a.end == null ? undefined : a.end / 1000, label: a.text })),
-    [notes.data],
+    () => [
+      ...(events ?? []).map((e) => ({
+        start: Date.parse(e.time) / 1000,
+        label: eventTitle(e),
+        event: { detail: [eventTime(e.time), e.source, e.user && `by ${e.user}`].filter(Boolean).join(' · ') },
+      })),
+      ...(notes.data ?? []).map((a) => ({
+        start: a.start / 1000,
+        end: a.end == null ? undefined : a.end / 1000,
+        label: a.text,
+      })),
+    ],
+    [notes.data, events],
   )
   const points = data[0].length
   const summary = useMemo(() => {
@@ -986,8 +1108,18 @@ export default function QueryExplorer() {
               <button type="button" onClick={() => setNoteOpen(true)} title="Add an annotation to this chart">
                 <IconNote size={15} /> Note
               </button>
+              <button
+                type="button"
+                className={ev.on ? 'on' : ''}
+                aria-pressed={ev.on}
+                onClick={() => ev.setOn(!ev.on)}
+                title={ev.on ? 'Hide events' : 'Show events on this chart'}
+              >
+                <IconBolt size={15} /> Events
+              </button>
             </div>
           )}
+          {run.data && <Help topic="queryEvents" />}
           <div role="group" aria-label="Chart style" className="kx-seg big">
             {(['Line', 'Area', 'Table'] as View[]).map((v) => (
               <button key={v} type="button" className={view === v ? 'on' : ''} onClick={() => setView(v)}>
@@ -996,6 +1128,7 @@ export default function QueryExplorer() {
             ))}
           </div>
         </div>
+        {ev.on && points > 0 && view !== 'Table' && <ChartEvents ev={ev} />}
         {run.data?.response.partial && (
           <Alert variant="warning" className="mb-2">
             Storage could not be reached: these are only the points still waiting in the write-ahead log. Older
@@ -1017,7 +1150,20 @@ export default function QueryExplorer() {
           </div>
         )}
         {result && points === 0 && <div className="kx-empty">No data in this time range.</div>}
-        {result && points > 0 && view !== 'Table' && <TimeChart data={data} series={series} marks={marks} list={lines} hidden={hidden} onHidden={setHidden} />}
+        {result && points > 0 && view !== 'Table' && (
+          <div className="kx-chart-with-event">
+            <TimeChart
+              data={data}
+              series={series}
+              marks={marks}
+              onMark={(i) => setEvent(events?.[i] ?? null)}
+              list={lines}
+              hidden={hidden}
+              onHidden={setHidden}
+            />
+            {shownEvent && <EventDetails e={shownEvent} close={() => setEvent(null)} />}
+          </div>
+        )}
         {result && points > 0 && view === 'Table' && (
           <div className="kx-table-wrap">
             <table className="table table-sm mb-0">

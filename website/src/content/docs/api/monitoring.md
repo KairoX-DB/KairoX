@@ -107,6 +107,8 @@ scrape_configs:
 | `kairox_max_future_seconds` | gauge | Largest lead over the server clock seen |
 | `kairox_wal_backlog_records` | gauge | WAL records not yet written to Cassandra |
 | `kairox_wal_bytes` | gauge | WAL size on disk |
+| `kairox_wal_kept_bytes` | gauge | WAL bytes kept for a while after Cassandra confirmed them |
+| `kairox_wal_rewritten_records_total` | counter | WAL records written again because a Cassandra node restarted |
 | `kairox_backend_up` | gauge | 1 when Cassandra accepts writes |
 | `kairox_flushed_points_total` | counter | Points written from the WAL to Cassandra |
 | `kairox_dead_letter_records_total` | counter | WAL records set aside because Cassandra kept rejecting them |

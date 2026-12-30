@@ -55,6 +55,51 @@ export type Grouper =
   | { name: 'time'; range_size: RelativeTime; group_count: number }
   | { name: 'value'; range_size: number }
 
+/** An event as the KairoX Events add-on returns it. */
+export interface EventRecord {
+  stream: string
+  id: string
+  /** ISO 8601, to the microsecond. */
+  time: string
+  category?: string
+  type?: string
+  source?: string
+  severity?: number
+  message?: string
+  value?: string | number | boolean
+  user?: string
+  station?: string
+  attributes?: Record<string, unknown>
+  received?: string
+}
+
+export interface EventFilter {
+  /** Left out or empty: every stream you may read. */
+  streams?: string[]
+  from?: string
+  to?: string
+  sources?: string[]
+  severity_min?: number
+  text?: string
+}
+
+export interface EventPage {
+  events: EventRecord[]
+  /** Ask again with this as `after`; there may be more. */
+  next: string | null
+  /** Events read to find these. */
+  read: number
+  /** Events on the server's disk that a search can't find yet. */
+  waiting: number
+}
+
+export interface EventStream {
+  name: string
+  retention_days: number | null
+}
+
+export type EventsAddon = Schemas['Addon']
+
 export interface QueryRequest {
   start_absolute?: number
   start_relative?: RelativeTime
@@ -480,6 +525,18 @@ export const api = {
   putAlertRules: (rules: AlertRule[]) =>
     request<AlertRules>('/api/v1/alerts/rules', { method: 'PUT', body: JSON.stringify({ rules }) }),
   resetAlertRules: () => request<AlertRules>('/api/v1/alerts/rules/reset', post({})),
+  eventsAddon: () => request<EventsAddon>('/api/v1/events/addon'),
+  installEvents: (version: string, bufferMb: number) =>
+    request<{ message: string }>('/api/v1/events/addon', post({ version, buffer_mb: bufferMb })),
+  removeEvents: () => request<{ message: string }>('/api/v1/events/addon', { method: 'DELETE' }),
+  events: (filter: EventFilter, limit: number, after?: string) =>
+    request<EventPage>('/api/v1/events/query', post({ filter, limit, after })),
+  eventStreams: () => request<{ streams: EventStream[] }>('/api/v1/events/streams').then((r) => r.streams),
+  keepEvents: (stream: string, days: number | null) =>
+    request<void>(`/api/v1/events/streams/${encodeURIComponent(stream)}`, {
+      method: 'PUT',
+      body: JSON.stringify({ retention_days: days }),
+    }),
   compressionPreview: (p: CompressionPreview) =>
     request<CompressionPreviewResult>('/api/v1/compression/preview', post(p)),
 }

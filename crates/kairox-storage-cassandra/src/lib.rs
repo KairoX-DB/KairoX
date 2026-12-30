@@ -59,8 +59,8 @@ use std::time::{Duration, Instant};
 use tokio::sync::{OnceCell, Semaphore};
 
 pub mod blocks;
-pub mod kairosdb;
 pub mod pack;
+pub mod records;
 pub mod snapshot;
 pub mod tls;
 
@@ -315,14 +315,15 @@ fn decode_value(ts: i64, b: &[u8]) -> Option<Point> {
     Some(Point { ts, value, quality, server_ts })
 }
 
-fn err(e: impl std::fmt::Display) -> Error {
+/// A request or answer that is wrong, whatever the state of Cassandra.
+pub fn err(e: impl std::fmt::Display) -> Error {
     Error::Storage(format!("cassandra: {e}"))
 }
 
 /// A failed request to Cassandra, classified: down (cannot be reached),
 /// timed out, or busy (reachable but failed the request for a passing
 /// reason). Only "down" lets a read answer from the write-ahead log alone.
-fn unavailable<E: std::error::Error + 'static>(e: E) -> Error {
+pub fn unavailable<E: std::error::Error + 'static>(e: E) -> Error {
     let msg = format!("cassandra: {e}");
     match classify(&e) {
         Kind::Down => Error::Unavailable(msg),
@@ -412,7 +413,7 @@ fn classify(e: &(dyn std::error::Error + 'static)) -> Kind {
 
 /// A row from a paged read: a failed page fetch (Cassandra down or slow) is
 /// worth retrying, a row that does not decode is not.
-pub(crate) fn row_err(e: scylla::client::pager::NextRowError) -> Error {
+pub fn row_err(e: scylla::client::pager::NextRowError) -> Error {
     match e {
         scylla::client::pager::NextRowError::NextPageError(_) => unavailable(e),
         _ => err(e),
@@ -478,7 +479,7 @@ struct AuditStmts {
     signed: bool,
 }
 
-/// One row of `kairos_security.audit_log` (the auth crate owns the meaning).
+/// One row of `kairos_security.audit_log` (see [`records::CassandraAudit`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AuditRow {
     /// Milliseconds since the epoch.
@@ -1768,6 +1769,38 @@ impl MetaStore for CassandraStore {
             nodes,
             keyspaces,
         }))
+    }
+
+    fn forget_written(&self) {
+        self.reset_caches();
+    }
+
+    /// `gossip_generation` goes up on every start of a node. Each node is
+    /// asked about itself; only those of the datacenters KairoX uses.
+    async fn boots(&self) -> Result<Option<BTreeMap<String, Option<i64>>>> {
+        use scylla::policies::load_balancing::{NodeIdentifier, SingleTargetLoadBalancingPolicy};
+        use scylla::statement::unprepared::Statement;
+        let c = self.conn().await?;
+        let state = c.session.get_cluster_state();
+        let dcs = [self.cfg.write_datacenter.as_str(), self.cfg.read_dc()];
+        let ask =
+            state.get_nodes_info().iter().filter(|n| n.datacenter.as_deref().is_none_or(|d| dcs.contains(&d))).map(
+                |n| async move {
+                    let mut s = Statement::new("SELECT gossip_generation FROM system.local WHERE key = 'local'");
+                    s.set_load_balancing_policy(Some(SingleTargetLoadBalancingPolicy::new(
+                        NodeIdentifier::Node(n.clone()),
+                        None,
+                    )));
+                    let boot = async {
+                        let rows = c.session.query_unpaged(s, &[]).await.ok()?.into_rows_result().ok()?;
+                        let (b,) = rows.maybe_first_row::<(Option<i32>,)>().ok()??;
+                        b.map(i64::from)
+                    };
+                    let boot = tokio::time::timeout(Duration::from_secs(3), boot).await.ok().flatten();
+                    (n.host_id.to_string(), boot)
+                },
+            );
+        Ok(Some(futures::future::join_all(ask).await.into_iter().collect()))
     }
 
     async fn set_copies(&self, copies: u32) -> Result<Vec<String>> {

@@ -57,6 +57,37 @@ queries fail with 503 as before.
    once and acknowledged in log order, so a crash replays from the oldest
    unwritten chunk.
 
+## When Cassandra crashes
+
+Cassandra answers "saved" a moment before a point is safe on its own disk. If
+it crashes in that moment, the point is gone from Cassandra. So KairoX keeps
+every point in the WAL for one more second (`confirm_hold_secs`) after
+Cassandra confirmed it. The sender does not wait for this: it got its answer
+as soon as the point was in the WAL.
+
+For example, with one copy of the data:
+
+| Time | What happens |
+|---|---|
+| 10:00:00.00 | A reading arrives. KairoX puts it in the WAL and answers the sender. |
+| 10:00:00.01 | Cassandra says it is saved. KairoX keeps it in the WAL. |
+| 10:00:00.05 | Cassandra crashes and forgets the reading. |
+| 10:00:40 | Cassandra is back. KairoX sees that it restarted and writes the reading again. |
+
+**Power cuts.** Cassandra puts its own log on the disk only every 10 seconds.
+With one copy of the data, a power cut can therefore lose up to about 9 seconds
+of points with the default of 1 second. Set `confirm_hold_secs = 10` to cover
+that too; it costs a little disk space and no speed. The
+[crash test report](../../benchmarks/crash-test/) has the measurements.
+
+In a cluster, servers share incoming points, so every KairoX server needs a
+version that does this.
+
+While a Cassandra server is away, nothing is dropped from the WAL, up to
+512 MiB or a quarter of `max_bytes`. This does not replace a second copy: if a
+server's disk dies, only another copy has its data. Points that arrive through
+Kafka do not pass through the WAL, so this does not cover them.
+
 ## Dead letters
 
 A batch that the backend keeps rejecting while otherwise healthy (for example

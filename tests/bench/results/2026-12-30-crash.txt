@@ -1,0 +1,33 @@
+Output of the tests in website/src/content/docs/benchmarks/crash-test.md, 30 December 2026
+
+== cassandra_direct.py on the first server, KairoX stopped (per round: confirmed, missing)
+copies 1, no crash:                     22729 0
+copies 1, clean stop while writing:     24022 0
+copies 1, kill while writing:           20764 54 | 26577 247 | 20620 178   (oldest lost: 36, 87, 87 ms before the last confirmed row)
+copies 2, kill while writing:           21853 0 | 22725 0 | 27573 0
+copies 1, kill right after last write:  22262 38 | 25440 0 | 20373 103
+copies 1, kill 1 s after last write:    21994 0 | 21681 0 | 21069 0
+copies 1, kill 5 s after last write:    22568 0 | 24189 0 | 23767 0
+
+== cassandra_crash.py on the two servers (per crash: answered as saved, missing)
+KairoX 1.1.0 on both:        1781 6 | 1418 1 | 1567 5
+fix on the first only, 20 s: 2373 1 | 2308 4 | 1999 1 | 2080 5   (all missing readings were handled by the second server)
+fix on both, 20 s:           2142 0 | 2317 0 | 1937 0 | 2054 0 | 2051 0 | 2016 0
+fix on both, 1 s:            2039 0 | 1836 0 | 1891 0 | 2455 0 | 1980 0 | 1896 0
+
+== power_cut.py on the cloud machine (missing: how many, age in seconds at the cut)
+{"hold": "1", "cut": 1, "answered_as_saved": 9120, "missing": 1231, "missing_seconds_before_cut": [4.9, 1.1]}
+{"hold": "1", "cut": 2, "answered_as_saved": 10528, "missing": 308, "missing_seconds_before_cut": [1.9, 1.1]}
+{"hold": "1", "cut": 3, "answered_as_saved": 11574, "missing": 2512, "missing_seconds_before_cut": [8.3, 1.1]}
+{"hold": "1", "cut": 4, "answered_as_saved": 12544, "missing": 0, "missing_seconds_before_cut": []}
+{"hold": "10", "cut": 1, "answered_as_saved": 9006, "missing": 0, "missing_seconds_before_cut": []}
+{"hold": "10", "cut": 2, "answered_as_saved": 10507, "missing": 0, "missing_seconds_before_cut": []}
+{"hold": "10", "cut": 3, "answered_as_saved": 11619, "missing": 0, "missing_seconds_before_cut": []}
+{"hold": "10", "cut": 4, "answered_as_saved": 12677, "missing": 0, "missing_seconds_before_cut": []}
+-- SYNC_MS=2000
+commitlog_sync_period: 2000ms
+{"hold": "1", "cut": 1, "answered_as_saved": 9319, "missing": 0, "missing_seconds_before_cut": []}
+{"hold": "1", "cut": 2, "answered_as_saved": 10416, "missing": 0, "missing_seconds_before_cut": []}
+{"hold": "1", "cut": 3, "answered_as_saved": 11615, "missing": 0, "missing_seconds_before_cut": []}
+{"hold": "1", "cut": 4, "answered_as_saved": 12684, "missing": 0, "missing_seconds_before_cut": []}
+{"hold": "1", "cut": 5, "answered_as_saved": 13914, "missing": 0, "missing_seconds_before_cut": []}

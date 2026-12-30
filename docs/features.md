@@ -116,19 +116,14 @@ level), 🚧 in progress, ⏳ planned.
 | ISA-95 asset hierarchy with metric bindings and live values (`/api/v1/assets`, Assets > Asset tree) | 3 | ✅ |
 | Compressing stored data with a deadband or swinging-door rule (job `compress`, Assets > Compression), with a dry run | 3 | ✅ |
 | Clock drift warnings (`max_clock_drift_secs`, `kairox_future_points_total`) | 1 | ✅ |
-| Event store for alarms, operator actions and system messages ([#88](https://github.com/KairoX-DB/KairoX/issues/88)) | V2 | ⏳ |
-| Alarms and events over OPC UA ([#89](https://github.com/KairoX-DB/KairoX/issues/89)) | V2 | ⏳ |
-| Alarm life cycle and a list of active alarms ([#90](https://github.com/KairoX-DB/KairoX/issues/90)) | V2 | ⏳ |
-| Alarm reports ([#95](https://github.com/KairoX-DB/KairoX/issues/95)) | V2 | ⏳ |
-| Plant audit trail: who changed what, from what to what, and why ([#93](https://github.com/KairoX-DB/KairoX/issues/93)) | V2 | ⏳ |
-| Batches and event frames: ask for data by batch, shift or stoppage ([#94](https://github.com/KairoX-DB/KairoX/issues/94)) | V2 | ⏳ |
 | Roll-ups that recalculate after late values, a switch on each ([#91](https://github.com/KairoX-DB/KairoX/issues/91)) | V2 | ✅ |
-| Gaps after an outage filled from the plant server's history ([#92](https://github.com/KairoX-DB/KairoX/issues/92)) | V2 | ⏳ |
-| Calculated tags and manual entry ([#96](https://github.com/KairoX-DB/KairoX/issues/96)) | V2 | ⏳ |
-| Retention per data set, for example audit events for years and fast data for months ([#97](https://github.com/KairoX-DB/KairoX/issues/97)) | V2 | ⏳ |
-| The source's original quality code, kept beside good, uncertain and bad ([#86](https://github.com/KairoX-DB/KairoX/issues/86)) | V2 | ⏳ |
+| Events add-on: event store for alarms, operator actions and system messages ([Kairox-Events #2](https://github.com/KairoX-DB/Kairox-Events/issues/2)) | V2 | 🚧 |
+| Events add-on: alarm records pushed by connectors, and a list of what is still active ([Kairox-Events #3](https://github.com/KairoX-DB/Kairox-Events/issues/3)) | V2 | ⏳ |
 | API changes for a SQL Server connector ([#87](https://github.com/KairoX-DB/KairoX/issues/87)) | V2 | ⏳ |
-| Events from vendor systems such as FactoryTalk, Experion and Exaquantum, once we can test against them ([#98](https://github.com/KairoX-DB/KairoX/issues/98)) | V2 | ⏳ |
+| Retention per data set, for example audit events for years and fast data for months ([#97](https://github.com/KairoX-DB/KairoX/issues/97)) | V2 | ⏳ |
+| Calculated tags add-on: a formula over other tags, saved as its own tag | V2 | ⏳ |
+| Events add-on: plant audit trail: who changed what, from what to what, and why (last priority) ([Kairox-Events #4](https://github.com/KairoX-DB/Kairox-Events/issues/4)) | V2 | ⏳ |
+| Events add-on: batches and event frames: ask for data by batch, shift or stoppage (last priority) ([Kairox-Events #5](https://github.com/KairoX-DB/Kairox-Events/issues/5)) | V2 | ⏳ |
 
 ## Connectors (separate releases)
 

@@ -169,25 +169,29 @@ writes into Cassandra are planned for a later release.
 #### Plant historian
 
 Today KairoX Historian stores readings. V2 adds what else a plant records.
+KairoX saves what connectors push. It never raises or acknowledges plant alarms:
+that stays in the control system.
 
-| Item | Issue |
-|---|---|
-| Event store for alarms, operator actions and system messages | [#88](https://github.com/KairoX-DB/KairoX/issues/88) |
-| Alarms and events over OPC UA | [#89](https://github.com/KairoX-DB/KairoX/issues/89) |
-| Alarm life cycle and a list of active alarms | [#90](https://github.com/KairoX-DB/KairoX/issues/90) |
-| Alarm reports | [#95](https://github.com/KairoX-DB/KairoX/issues/95) |
-| Plant audit trail: who changed what, from what to what, and why | [#93](https://github.com/KairoX-DB/KairoX/issues/93) |
-| Batches and event frames: ask for data by batch, shift or stoppage | [#94](https://github.com/KairoX-DB/KairoX/issues/94) |
-| Roll-ups that stay correct after late values | [#91](https://github.com/KairoX-DB/KairoX/issues/91) |
-| Gaps after an outage filled from the plant server's history | [#92](https://github.com/KairoX-DB/KairoX/issues/92) |
-| Calculated tags and manual entry | [#96](https://github.com/KairoX-DB/KairoX/issues/96) |
-| Retention per data set, for example audit events for years and fast data for months | [#97](https://github.com/KairoX-DB/KairoX/issues/97) |
-| The source's original quality code, kept beside good, uncertain and bad | [#86](https://github.com/KairoX-DB/KairoX/issues/86) |
-| API changes for a SQL Server connector | [#87](https://github.com/KairoX-DB/KairoX/issues/87) |
-| Events from vendor systems such as FactoryTalk, Experion and Exaquantum, once we can test against them | [#98](https://github.com/KairoX-DB/KairoX/issues/98) |
+| Item | Issue | Status |
+|---|---|---|
+| Roll-ups that recalculate after late values, a switch on each ([guide](../../guides/rollups/#values-that-arrive-late)) | [#91](https://github.com/KairoX-DB/KairoX/issues/91) | <span class="kx-ok">Done</span> |
+| API changes for a SQL Server connector | [#87](https://github.com/KairoX-DB/KairoX/issues/87) | Planned |
+| Retention per data set, for example audit events for years and fast data for months | [#97](https://github.com/KairoX-DB/KairoX/issues/97) | Planned |
 
-Planned order: original quality codes and the API changes, then events and alarms, then roll-ups and gaps, then the audit trail and batches, then the rest.
-Nothing here is built yet.
+Planned order in KairoX itself: the API changes, then retention.
+
+#### Add-ons
+
+Optional parts, each in its own container and its own repository. You install them
+from the KairoX UI, and can run them on another server.
+
+| Add-on | What it does | Status |
+|---|---|---|
+| Events | Event store for alarms, operator actions and system messages ([Kairox-Events #2](https://github.com/KairoX-DB/Kairox-Events/issues/2)), stored in Cassandra | Being built |
+| Events | Alarm records pushed by connectors, and a list of what is still active ([Kairox-Events #3](https://github.com/KairoX-DB/Kairox-Events/issues/3)) | Planned |
+| Events | Plant audit trail: who changed what, from what to what, and why (last priority) ([Kairox-Events #4](https://github.com/KairoX-DB/Kairox-Events/issues/4)) | Planned |
+| Events | Batches and event frames: ask for data by batch, shift or stoppage (last priority) ([Kairox-Events #5](https://github.com/KairoX-DB/Kairox-Events/issues/5)) | Planned |
+| Calculated tags | A formula over other tags, saved as its own tag. It reads from KairoX and pushes the result back | Planned, after events |
 
 #### Platform
 
@@ -218,7 +222,8 @@ Docker containers) is still to be decided.
 
 - Grafana data source: available ([guide](../../connectors/grafana/)), not yet
   in the Grafana catalog
-- OPC UA client: built, in testing ([guide](../../connectors/opc-ua/))
+- OPC UA client: built, in testing ([guide](../../connectors/opc-ua/)). Next:
+  alarms and events ([issue](https://github.com/KairoX-DB/OPCUA-Connector/issues/5))
 - MQTT and Sparkplug B
 - OTLP metrics
 - Edge store-and-forward agent

@@ -1,6 +1,6 @@
 //! Notes about periods that are over but got readings, corrections or
 //! deletes afterwards, so that what was calculated from them can be
-//! calculated again (ADR 0025).
+//! calculated again (ADR 0028).
 //!
 //! [`LateNotes`] wraps the backend itself, below the write-ahead log: every
 //! way in (API, Kafka, imports, other nodes' logs) passes it. A note is
@@ -357,6 +357,14 @@ impl<S: Storage + ?Sized> MetaStore for LateNotes<S> {
     async fn set_copies(&self, copies: u32) -> Result<Vec<String>> {
         self.inner.set_copies(copies).await
     }
+    async fn boots(&self) -> Result<Option<std::collections::BTreeMap<String, Option<i64>>>> {
+        self.inner.boots().await
+    }
+    // The latest notes may be lost as well: note again what is written again.
+    fn forget_written(&self) {
+        self.recent.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        self.inner.forget_written();
+    }
 }
 
 #[async_trait]
@@ -409,6 +417,93 @@ mod tests {
         let mut r: Vec<_> = notes(s, reader).await.unwrap().iter().map(|n| (n.start, n.end)).collect();
         r.sort_unstable();
         r
+    }
+
+    /// Counts restarts like Cassandra; only what the test needs.
+    struct Restarting(MemoryStore, AtomicU64);
+
+    #[async_trait]
+    impl PointStore for Restarting {
+        async fn write(&self, b: Vec<WriteBatch>) -> Result<()> {
+            self.0.write(b).await
+        }
+        async fn scan(&self, m: &str, s: Timestamp, e: Timestamp, f: &TagFilter) -> Result<Vec<SeriesData>> {
+            self.0.scan(m, s, e, f).await
+        }
+        async fn delete_range(&self, m: &str, s: Timestamp, e: Timestamp, f: &TagFilter) -> Result<()> {
+            self.0.delete_range(m, s, e, f).await
+        }
+        async fn delete_metric(&self, m: &str) -> Result<()> {
+            self.0.delete_metric(m).await
+        }
+    }
+
+    #[async_trait]
+    impl SeriesIndex for Restarting {
+        async fn metric_names(&self) -> Result<Vec<String>> {
+            self.0.metric_names().await
+        }
+        async fn tag_names(&self) -> Result<Vec<String>> {
+            self.0.tag_names().await
+        }
+        async fn tag_values(&self) -> Result<Vec<String>> {
+            self.0.tag_values().await
+        }
+        async fn series(&self, m: &str, f: &TagFilter, s: Timestamp, e: Timestamp) -> Result<Vec<Tags>> {
+            self.0.series(m, f, s, e).await
+        }
+    }
+
+    #[async_trait]
+    impl MetaStore for Restarting {
+        async fn health(&self) -> Result<()> {
+            Ok(())
+        }
+        async fn boots(&self) -> Result<Option<std::collections::BTreeMap<String, Option<i64>>>> {
+            Ok(Some([("node".to_string(), Some(self.1.load(Ordering::SeqCst) as i64))].into()))
+        }
+    }
+
+    #[async_trait]
+    impl ServiceKeyStore for Restarting {
+        async fn meta_keys(&self, s: &str, k: &str) -> Result<Vec<String>> {
+            self.0.meta_keys(s, k).await
+        }
+        async fn meta_put(&self, s: &str, k: &str, key: &str, v: &str) -> Result<()> {
+            self.0.meta_put(s, k, key, v).await
+        }
+        async fn meta_delete(&self, s: &str, k: &str, key: &str) -> Result<()> {
+            self.0.meta_delete(s, k, key).await
+        }
+    }
+
+    /// A crash of the database can take the latest notes with it. The log
+    /// writes the readings again (ADR 0027), which must note them again too.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn notes_lost_in_a_database_crash_are_written_again() {
+        use crate::buffered::{BufferConfig, BufferedStore};
+        let dir = tempfile::tempdir().unwrap();
+        let db = Arc::new(Restarting(MemoryStore::new(), AtomicU64::new(1)));
+        let w = Arc::new(Watches::default());
+        w.set([("m".to_string(), vec![hourly("r")])].into());
+        let cfg = BufferConfig {
+            confirm_hold: Duration::from_secs(60),
+            ..BufferConfig::new(kairox_wal::WalConfig::new(dir.path()))
+        };
+        let s = BufferedStore::open(Arc::new(LateNotes::new(db.clone(), w, "n1".into())), cfg).unwrap();
+        s.write(batch("m", [H])).await.unwrap();
+        s.flush(Duration::from_secs(5)).await.unwrap();
+        let lost = notes(db.as_ref(), "r").await.unwrap();
+        assert_eq!(lost.len(), 1);
+        remove(db.as_ref(), "r", &lost).await.unwrap();
+        db.1.fetch_add(1, Ordering::SeqCst);
+        for _ in 0..500 {
+            if !notes(db.as_ref(), "r").await.unwrap().is_empty() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("the note was not written again");
     }
 
     #[tokio::test]
