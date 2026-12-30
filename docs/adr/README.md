@@ -29,3 +29,4 @@ ADR that supersedes it instead). Template: [0000-template.md](0000-template.md).
 | [0022](0022-sl2-sign-in-and-audit-controls.md) | IEC 62443 SL2 sign-in and audit controls (notice, key expiry, lockout, CSP, audit-safe changes) | Accepted |
 | [0023](0023-embedded-mcp-server.md) | MCP server inside KairoX, on top of the REST API | Accepted |
 | [0024](0024-connector-requests.md) | Connectors find KairoX and ask for access (extends 0004, 0006) | Accepted |
+| [0027](0027-keep-confirmed-points.md) | Keep confirmed points in the write-ahead log for a while (amends 0007, 0018) | Proposed |

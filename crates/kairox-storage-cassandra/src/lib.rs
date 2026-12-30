@@ -1770,6 +1770,38 @@ impl MetaStore for CassandraStore {
         }))
     }
 
+    fn forget_written(&self) {
+        self.reset_caches();
+    }
+
+    /// `gossip_generation` goes up on every start of a node. Each node is
+    /// asked about itself; only those of the datacenters KairoX uses.
+    async fn boots(&self) -> Result<Option<BTreeMap<String, Option<i64>>>> {
+        use scylla::policies::load_balancing::{NodeIdentifier, SingleTargetLoadBalancingPolicy};
+        use scylla::statement::unprepared::Statement;
+        let c = self.conn().await?;
+        let state = c.session.get_cluster_state();
+        let dcs = [self.cfg.write_datacenter.as_str(), self.cfg.read_dc()];
+        let ask =
+            state.get_nodes_info().iter().filter(|n| n.datacenter.as_deref().is_none_or(|d| dcs.contains(&d))).map(
+                |n| async move {
+                    let mut s = Statement::new("SELECT gossip_generation FROM system.local WHERE key = 'local'");
+                    s.set_load_balancing_policy(Some(SingleTargetLoadBalancingPolicy::new(
+                        NodeIdentifier::Node(n.clone()),
+                        None,
+                    )));
+                    let boot = async {
+                        let rows = c.session.query_unpaged(s, &[]).await.ok()?.into_rows_result().ok()?;
+                        let (b,) = rows.maybe_first_row::<(Option<i32>,)>().ok()??;
+                        b.map(i64::from)
+                    };
+                    let boot = tokio::time::timeout(Duration::from_secs(3), boot).await.ok().flatten();
+                    (n.host_id.to_string(), boot)
+                },
+            );
+        Ok(Some(futures::future::join_all(ask).await.into_iter().collect()))
+    }
+
     async fn set_copies(&self, copies: u32) -> Result<Vec<String>> {
         if !(1..=5).contains(&copies) {
             return Err(Error::Storage("copies must be 1 to 5".into()));

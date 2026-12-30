@@ -256,6 +256,9 @@ pub struct WalSettings {
     pub tail_max_points: u64,
     /// Chunks of the WAL written to Cassandra at once. Default 8.
     pub flush_concurrency: u32,
+    /// Seconds readings stay in the log after Cassandra confirmed them, to
+    /// be written again if it restarts. Default 20; 0 drops them at once.
+    pub confirm_hold_secs: u64,
 }
 
 impl Default for WalSettings {
@@ -268,6 +271,7 @@ impl Default for WalSettings {
             replay_points_per_sec: 0,
             tail_max_points: kairox_storage::buffered::DEFAULT_TAIL_POINTS as u64,
             flush_concurrency: kairox_storage::buffered::DEFAULT_FLUSH_CONCURRENCY as u32,
+            confirm_hold_secs: kairox_storage::buffered::DEFAULT_CONFIRM_HOLD.as_secs(),
         }
     }
 }
@@ -896,6 +900,13 @@ pub fn registry() -> Registry {
                 .advanced()
                 .unit("batches")
                 .help("Batches of saved data sent to Cassandra at once. More batches catch up faster after a burst or an outage, if Cassandra has room."),
+        )
+        .add(
+            Setting::int("wal.confirm_hold_secs", "Keep after saving", 0, 3600)
+                .default(kairox_storage::buffered::DEFAULT_CONFIRM_HOLD.as_secs() as i64)
+                .advanced()
+                .unit("seconds")
+                .help("Cassandra says \"saved\" a moment before a reading is safe on its disk. KairoX keeps its own copy this long and saves it again if Cassandra restarts. Keep it above 15 seconds. 0 turns this off."),
         )
         .add(
             Setting::int("wal.tail_max_points", "Unsaved points in queries", 0, 100_000_000)

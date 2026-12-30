@@ -35,6 +35,11 @@ All notable changes to KairoX are recorded here. The format follows
 
 ### Fixed
 
+- Readings are no longer lost when Cassandra crashes just after it confirmed
+  them. KairoX keeps them in its write-ahead log for 20 more seconds
+  (`wal.confirm_hold_secs`) and writes them again if a Cassandra server
+  restarted. Before, a crash could lose about the last 0.1 second when only
+  one copy was kept.
 - Clusters: a schedule made or deleted on one server now counts on the others
   within 30 seconds. Before, the server that runs schedules noticed only after
   a restart.
