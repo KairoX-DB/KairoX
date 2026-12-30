@@ -1,5 +1,6 @@
 // Events section: what connectors pushed to the optional KairoX Events add-on.
 //   /events          search and look at events
+//   /events/alarms   pages/Alarms.tsx
 //   /events/streams  the streams, and how long each is kept
 //   /events/addon    install, update, configure and remove the add-on
 
@@ -34,7 +35,7 @@ function useAddon(every?: number) {
 }
 
 /** The page, or why there is nothing to show: the add-on is not there. */
-function WithAddon({ children }: { children: ReactNode }) {
+export function WithAddon({ children }: { children: ReactNode }) {
   const addon = useAddon()
   const { isAdmin } = useAuth()
   if (addon.isPending) return null
@@ -48,7 +49,7 @@ function WithAddon({ children }: { children: ReactNode }) {
           {stopped ? 'The KairoX Events add-on does not answer' : 'KairoX Events is not installed'}
         </div>
         <div className="mt-1 mb-3" style={{ maxWidth: 460 }}>
-          Events, such as operator actions and system messages, are saved by an optional add-on.
+          Events and alarms, such as operator actions and system messages, are saved by an optional add-on.
           {!isAdmin && ' An administrator can install it.'}
         </div>
         {isAdmin && (
@@ -73,7 +74,7 @@ function WithAddon({ children }: { children: ReactNode }) {
 }
 
 /** The value, once it has not changed for a moment. */
-function useSettled<T>(value: T, ms = 400): T {
+export function useSettled<T>(value: T, ms = 400): T {
   const [settled, set] = useState(value)
   useEffect(() => {
     const t = setTimeout(() => set(value), ms)
@@ -482,7 +483,7 @@ export function EventsAddonPage() {
   return (
     <>
       <SubPageHeader title="Add-on" help="eventsAddon">
-        Saving events is optional. The add-on runs beside KairoX on this server and uses the same database.
+        Saving events and alarms is optional. The add-on runs beside KairoX on this server and uses the same database.
       </SubPageHeader>
       <Card style={{ maxWidth: 620 }}>
         <Card.Header className="d-flex align-items-center gap-2">

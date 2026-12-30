@@ -93,6 +93,26 @@ export interface EventPage {
   waiting: number
 }
 
+export type AlarmFlag =
+  | 'active'
+  | 'acknowledged'
+  | 'confirmed'
+  | 'shelved'
+  | 'suppressed'
+  | 'out_of_service'
+  | 'enabled'
+
+/** An alarm as it stands now. Null flags are unknown. */
+export type AlarmRecord = Schemas['OpenAlarm']
+export type AlarmStep = Schemas['SavedAlarmStep']
+
+export interface OpenAlarmFilter {
+  /** Left out or empty: every stream you may read. */
+  streams?: string[]
+  severity_min?: number
+  state?: Partial<Record<AlarmFlag, boolean>>
+}
+
 export interface EventStream {
   name: string
   retention_days: number | null
@@ -530,6 +550,10 @@ export const api = {
   removeEvents: () => request<{ message: string }>('/api/v1/events/addon', { method: 'DELETE' }),
   events: (filter: EventFilter, limit: number, after?: string) =>
     request<EventPage>('/api/v1/events/query', post({ filter, limit, after })),
+  openAlarms: (filter: OpenAlarmFilter, limit: number) =>
+    request<Schemas['OpenAlarms']>('/api/v1/alarms/active', post({ filter, limit })),
+  alarmHistory: (stream: string, alarm: string) =>
+    request<Schemas['AlarmHistory']>('/api/v1/alarms/history', post({ stream, alarm })),
   eventStreams: () => request<{ streams: EventStream[] }>('/api/v1/events/streams').then((r) => r.streams),
   keepEvents: (stream: string, days: number | null) =>
     request<void>(`/api/v1/events/streams/${encodeURIComponent(stream)}`, {

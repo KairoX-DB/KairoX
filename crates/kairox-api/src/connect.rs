@@ -70,6 +70,10 @@ pub struct AccessRequestBody {
     /// It will write metrics that start with this and a dot.
     #[schema(example = "acme.kolkata")]
     pub prefix: String,
+    /// It will also write events and alarms, to streams that start with the
+    /// prefix and a dot.
+    #[serde(default)]
+    pub events: bool,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -112,6 +116,8 @@ pub struct WaitingConnector {
     /// What the key will allow writing.
     #[schema(example = "acme.kolkata.*")]
     pub metrics: String,
+    /// The key will also allow writing events and alarms under that name.
+    pub events: bool,
     /// The connector shows the same code.
     pub code: String,
     /// Network address it asked from.
@@ -133,6 +139,7 @@ impl From<ConnectorRequest> for WaitingConnector {
             kind: r.from.kind,
             version: r.from.version,
             metrics: format!("{}.*", r.from.prefix),
+            events: r.from.events,
             code: r.code,
             source: r.source,
             created: r.created,
@@ -176,7 +183,8 @@ pub async fn about(State(api): Ctx) -> Response {
     about_here(&api).map_or_else(off, |a| Json(a).into_response())
 }
 
-/// Ask for an API key that may write metrics under a prefix. An administrator
+/// Ask for an API key that may write metrics, and events and alarms if asked
+/// for, under a prefix. An administrator
 /// accepts it under Security, API keys within 15 minutes.
 #[utoipa::path(post, path = "/api/v1/connectors/requests", tag = "connectors", request_body = AccessRequestBody,
     responses((status = 201, description = "Waiting for an administrator", body = AccessRequested),
@@ -194,7 +202,7 @@ pub async fn ask(
     if a.security.mode() == AccessMode::Passwordless {
         return bad(StatusCode::CONFLICT, "This server works without API keys: connect without one.");
     }
-    let asking = Asking { name: b.name, kind: b.kind, version: b.version, prefix: b.prefix };
+    let asking = Asking { name: b.name, kind: b.kind, version: b.version, prefix: b.prefix, events: b.events };
     let asking = match asking.checked() {
         Ok(a) => a,
         Err(e) => return bad(StatusCode::BAD_REQUEST, e),
@@ -202,7 +210,8 @@ pub async fn ask(
     let source = from.map(|f| f.0.0.ip().to_canonical().to_string()).unwrap_or_default();
     match a.security.ask_access(asking, &source).await {
         Ok(Ok((r, token))) => {
-            let detail = format!("{} connector, write {}.*, code {}", r.from.kind, r.from.prefix, r.code);
+            let detail =
+                format!("{} connector, write {}, code {}", r.from.kind, r.from.patterns().join(" and "), r.code);
             let body = AccessRequested { id: r.id, token, code: r.code, expires: r.expires };
             noted((StatusCode::CREATED, Json(body)).into_response(), Some(r.from.name), detail)
         }
@@ -292,7 +301,8 @@ async fn answer(caller: Caller, id: &str, yes: bool) -> Response {
     match a.security.answer_access(id, yes, &a.principal.label()).await {
         Ok(Some(r)) => {
             debug_assert_ne!(r.state, RequestState::Waiting);
-            let detail = format!("{} connector from {}, write {}.*", r.from.kind, r.source, r.from.prefix);
+            let detail =
+                format!("{} connector from {}, write {}", r.from.kind, r.source, r.from.patterns().join(" and "));
             noted(StatusCode::NO_CONTENT.into_response(), Some(r.from.name), detail)
         }
         Ok(None) => bad(StatusCode::NOT_FOUND, "This request has expired or was answered already."),

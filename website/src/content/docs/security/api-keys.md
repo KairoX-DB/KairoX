@@ -46,8 +46,9 @@ this server on the network and ask for its key, so nobody has to copy one:
    such as `K7M-2QX`.
 2. In KairoX, open **Security → API keys**. The connector is at the top, with
    the same code and the metrics it will write, for example `acme.kolkata.*`.
-3. Press **Accept**. The connector gets a key that may only write those
-   metrics. You can revoke it like any other key.
+   It also says when the connector wants to write events and alarms.
+3. Press **Accept**. The connector gets a key that may only write that.
+   You can revoke it like any other key.
 
 Accept only when both codes are the same. A request ends after 15 minutes, and
 every request and answer is in the audit log.

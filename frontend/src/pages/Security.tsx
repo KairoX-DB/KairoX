@@ -1297,7 +1297,10 @@ function ConnectorRequests() {
                 </div>
               </td>
               <td className="font-monospace fw-semibold">{r.code}</td>
-              <td className="font-monospace">{r.metrics}</td>
+              <td>
+                <span className="font-monospace">{r.metrics}</span>
+                {r.events && <div className="text-secondary small">and events and alarms under that name</div>}
+              </td>
               <td className="font-monospace text-secondary">{r.source}</td>
               <td className="text-end text-nowrap">
                 <Button size="sm" className="me-2" disabled={answer.isPending} onClick={() => answer.mutate({ id: r.id, yes: true })}>
@@ -1317,7 +1320,7 @@ function ConnectorRequests() {
         </tbody>
       </Table>
       <Card.Footer className="small text-secondary">
-        Accept only when the connector shows the same code. It then gets an API key that may only write these metrics.
+        Accept only when the connector shows the same code. It then gets an API key that may only write what is listed here.
       </Card.Footer>
       {answer.isError && (
         <Alert variant="danger" className="m-2">

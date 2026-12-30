@@ -19,9 +19,12 @@ Many sites only need readings, and KairoX should stay simple to install.
 2. **KairoX is the only door.** The add-on listens on `127.0.0.1` and accepts
    only a token it shares with KairoX, kept in `<data_dir>/events.token`.
    Senders and people use KairoX's address, sign-in and API keys at
-   `/api/v1/events`. Alarms and batches get addresses of their own later.
+   `/api/v1/events` and `/api/v1/alarms`. Batches get an address of their own
+   later.
 3. **Access uses the metric rules.** The stream `dcs1` is checked under the
-   name `event:dcs1`. A rule for `*` covers events too.
+   name `event:dcs1`. A rule for `*` covers events too. The steps of an alarm
+   are events of its stream, so they follow the same rules. A connector that
+   asks for access (ADR 0024) can ask for these rights under its prefix.
 4. **The storage helper installs it**, from the web UI. The caller
    chooses a version and the disk space. Image, container name, volume and
    network are fixed, so the endpoint can't start anything else. A version
@@ -29,7 +32,8 @@ Many sites only need readings, and KairoX should stay simple to install.
 5. **Not there means 503,** never 404, so that a sender keeps its events and
    tries again.
 6. **Each event is also a point of the metric `events`,** with the value 1 and
-   the tags stream, type, category, source and severity, so events can be
+   the tags stream, type, category, source and severity (and action, for an
+   alarm), so events can be
    charted beside readings. KairoX writes it after the add-on saved the
    event. Fields with many values, such as the id and message, are only in the
    full record. `events.metric` turns it off live.

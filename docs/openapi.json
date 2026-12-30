@@ -159,6 +159,281 @@
         ]
       }
     },
+    "/api/v1/alarms": {
+      "post": {
+        "tags": [
+          "alarms"
+        ],
+        "summary": "Save steps of alarms: all of them, or none when one is wrong. Safe to repeat.",
+        "operationId": "save_alarms",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveAlarms"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EventsSaved"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "On this server's disk until Cassandra is back",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EventsSaved"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Not installed, or can't save now: try again",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {},
+          {
+            "bearer": []
+          },
+          {
+            "basic": []
+          }
+        ]
+      }
+    },
+    "/api/v1/alarms/active": {
+      "post": {
+        "tags": [
+          "alarms"
+        ],
+        "summary": "The alarms that are open now: active, or not acknowledged yet.",
+        "operationId": "active_alarms",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OpenAlarmQuery"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpenAlarms"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {},
+          {
+            "bearer": []
+          },
+          {
+            "basic": []
+          }
+        ]
+      }
+    },
+    "/api/v1/alarms/history": {
+      "post": {
+        "tags": [
+          "alarms"
+        ],
+        "summary": "One alarm: each time it was active, how long, who acknowledged it, and every step.",
+        "operationId": "alarm_history",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AlarmHistoryQuery"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AlarmHistory"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {},
+          {
+            "bearer": []
+          },
+          {
+            "basic": []
+          }
+        ]
+      }
+    },
+    "/api/v1/alarms/query": {
+      "post": {
+        "tags": [
+          "alarms"
+        ],
+        "summary": "Search the steps of alarms, a page at a time. The filter is that of events, and may name `alarms`.",
+        "operationId": "query_alarms",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EventQuery"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AlarmPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {},
+          {
+            "bearer": []
+          },
+          {
+            "basic": []
+          }
+        ]
+      }
+    },
     "/api/v1/alerts": {
       "get": {
         "tags": [
@@ -2499,7 +2774,7 @@
         "tags": [
           "connectors"
         ],
-        "summary": "Ask for an API key that may write metrics under a prefix. An administrator\naccepts it under Security, API keys within 15 minutes.",
+        "summary": "Ask for an API key that may write metrics, and events and alarms if asked\nfor, under a prefix. An administrator\naccepts it under Security, API keys within 15 minutes.",
         "operationId": "ask",
         "requestBody": {
           "content": {
@@ -6083,6 +6358,10 @@
             "type": "string",
             "description": "It will write metrics that start with this and a dot.",
             "example": "acme.kolkata"
+          },
+          "events": {
+            "type": "boolean",
+            "description": "It will also write events and alarms, to streams that start with the\nprefix and a dot."
           }
         }
       },
@@ -6602,6 +6881,392 @@
           "state": {
             "type": "object",
             "description": "`duration_in_state`: the state to time: a number, boolean or string."
+          }
+        }
+      },
+      "AlarmAction": {
+        "type": "string",
+        "enum": [
+          "raised",
+          "acknowledged",
+          "confirmed",
+          "cleared",
+          "shelved",
+          "unshelved",
+          "suppressed",
+          "unsuppressed",
+          "out_of_service",
+          "in_service",
+          "enabled",
+          "disabled",
+          "changed",
+          "commented",
+          "lost"
+        ]
+      },
+      "AlarmHistory": {
+        "type": "object",
+        "required": [
+          "occurrences",
+          "steps",
+          "complete",
+          "waiting"
+        ],
+        "properties": {
+          "occurrences": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AlarmOccurrence"
+            },
+            "description": "Oldest first."
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SavedAlarmStep"
+            },
+            "description": "Newest first."
+          },
+          "complete": {
+            "type": "boolean",
+            "description": "False: more than 10,000 steps, and the oldest are left out."
+          },
+          "waiting": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
+      "AlarmHistoryQuery": {
+        "type": "object",
+        "required": [
+          "stream",
+          "alarm"
+        ],
+        "properties": {
+          "stream": {
+            "type": "string"
+          },
+          "alarm": {
+            "type": "string"
+          },
+          "from": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Default: 30 days before `to`."
+          },
+          "to": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "AlarmOccurrence": {
+        "type": "object",
+        "description": "One time the alarm was active.",
+        "required": [
+          "branch",
+          "acknowledged_by"
+        ],
+        "properties": {
+          "branch": {
+            "type": "string"
+          },
+          "raised": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Null: it was active before the first step we have."
+          },
+          "acknowledged": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "acknowledged_by": {
+            "type": "string"
+          },
+          "cleared": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "lost": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When its sender no longer saw it."
+          },
+          "seconds_to_acknowledge": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "seconds_active": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          }
+        }
+      },
+      "AlarmPage": {
+        "type": "object",
+        "required": [
+          "alarms",
+          "read",
+          "waiting"
+        ],
+        "properties": {
+          "alarms": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SavedAlarmStep"
+            }
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Not null: there may be more. Ask again with it as `after`."
+          },
+          "read": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "waiting": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
+      "AlarmState": {
+        "type": "object",
+        "description": "Null means unknown. What is left out stays as it was.",
+        "properties": {
+          "active": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "acknowledged": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "confirmed": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "shelved": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "suppressed": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "out_of_service": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "enabled": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "open": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether it still needs attention. Left out: while it is active or not acknowledged."
+          },
+          "active_since": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "AlarmStep": {
+        "type": "object",
+        "description": "One step of an alarm. Give `action`, `state` or both.",
+        "required": [
+          "alarm",
+          "time"
+        ],
+        "properties": {
+          "stream": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "May be left out when the request names one."
+          },
+          "alarm": {
+            "type": "string",
+            "description": "The alarm's own id, the same in every step.",
+            "example": "TIC101.HighHigh"
+          },
+          "branch": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "An earlier occurrence that still waits for an operator while the\nalarm is raised again."
+          },
+          "time": {
+            "type": "string",
+            "description": "ISO 8601 with a time zone, or a number of **microseconds** since 1970.",
+            "example": "2026-12-30T08:30:00Z"
+          },
+          "id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The sender's id of the step."
+          },
+          "action": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AlarmAction"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "state": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AlarmState"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "needs_ack": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "`false` with `raised`: nobody will acknowledge it, so it closes when it clears."
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "source": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "type": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "severity": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "maximum": 1000,
+            "minimum": 1
+          },
+          "message": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "value": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Value",
+                "description": "The reading that raised it."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "limit": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Value"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "unit": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "user": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Who did the step."
+          },
+          "station": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "comment": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "attributes": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Any other names and values."
           }
         }
       },
@@ -8773,6 +9438,16 @@
               "type": "string"
             }
           },
+          "alarms": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "Steps of these alarms."
+          },
           "categories": {
             "type": [
               "array",
@@ -10919,6 +11594,296 @@
           }
         }
       },
+      "OpenAlarm": {
+        "type": "object",
+        "description": "An alarm as it stands now.",
+        "required": [
+          "stream",
+          "alarm",
+          "branch",
+          "open",
+          "changed"
+        ],
+        "properties": {
+          "stream": {
+            "type": "string"
+          },
+          "alarm": {
+            "type": "string"
+          },
+          "branch": {
+            "type": "string"
+          },
+          "open": {
+            "type": "boolean"
+          },
+          "changed": {
+            "type": "string",
+            "description": "When anything about it last changed."
+          },
+          "active": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "acknowledged": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "confirmed": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "shelved": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "suppressed": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "out_of_service": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "enabled": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "active_since": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Null: nobody reported the start."
+          },
+          "acknowledged_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "acknowledged_by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "action": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AlarmAction",
+                "description": "The last action."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "source": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "type": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "severity": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "message": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "value": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Value"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "limit": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Value"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "unit": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "comment": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "attributes": {
+            "type": [
+              "object",
+              "null"
+            ]
+          }
+        }
+      },
+      "OpenAlarmFilter": {
+        "type": "object",
+        "description": "Which open alarms. A list means \"any of these\"; different fields must all match.",
+        "properties": {
+          "streams": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "Left out: every stream the caller may read."
+          },
+          "alarms": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
+          "sources": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
+          "types": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
+          "severity_min": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "severity_max": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "state": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Such as `{\"acknowledged\": false}`."
+          }
+        }
+      },
+      "OpenAlarmQuery": {
+        "type": "object",
+        "properties": {
+          "filter": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/OpenAlarmFilter"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "limit": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "1 to 10,000. Default 1,000.",
+            "minimum": 0
+          }
+        }
+      },
+      "OpenAlarms": {
+        "type": "object",
+        "required": [
+          "alarms",
+          "total",
+          "waiting"
+        ],
+        "properties": {
+          "alarms": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OpenAlarm"
+            },
+            "description": "The most severe first, then the last changed."
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64",
+            "description": "All that match, also beyond the limit.",
+            "minimum": 0
+          },
+          "waiting": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Steps on this server's disk that are not counted yet.",
+            "minimum": 0
+          }
+        }
+      },
       "PasswordChange": {
         "type": "object",
         "required": [
@@ -11469,6 +12434,28 @@
           }
         }
       },
+      "SaveAlarms": {
+        "type": "object",
+        "required": [
+          "alarms"
+        ],
+        "properties": {
+          "stream": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Stream of the alarms that name none."
+          },
+          "alarms": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AlarmStep"
+            },
+            "description": "At most 10,000."
+          }
+        }
+      },
       "SaveEvents": {
         "type": "object",
         "required": [
@@ -11488,6 +12475,149 @@
               "$ref": "#/components/schemas/Event"
             },
             "description": "At most 10,000."
+          }
+        }
+      },
+      "SavedAlarmStep": {
+        "type": "object",
+        "description": "A step as it is returned.",
+        "required": [
+          "stream",
+          "alarm",
+          "time",
+          "time_us",
+          "received"
+        ],
+        "properties": {
+          "stream": {
+            "type": "string"
+          },
+          "alarm": {
+            "type": "string"
+          },
+          "branch": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "time": {
+            "type": "string"
+          },
+          "time_us": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "action": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AlarmAction"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "state": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AlarmState"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "source": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "type": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "severity": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "message": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "value": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Value"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "limit": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Value"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "unit": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "user": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "station": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "comment": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "attributes": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "received": {
+            "type": "string"
           }
         }
       },
@@ -12905,6 +14035,7 @@
           "kind",
           "version",
           "metrics",
+          "events",
           "code",
           "source",
           "created",
@@ -12927,6 +14058,10 @@
             "type": "string",
             "description": "What the key will allow writing.",
             "example": "acme.kolkata.*"
+          },
+          "events": {
+            "type": "boolean",
+            "description": "The key will also allow writing events and alarms under that name."
           },
           "code": {
             "type": "string",
@@ -12982,6 +14117,10 @@
     {
       "name": "events",
       "description": "Events, saved by the optional KairoX Events add-on"
+    },
+    {
+      "name": "alarms",
+      "description": "Alarms that others push: saved by the KairoX Events add-on"
     },
     {
       "name": "metadata",

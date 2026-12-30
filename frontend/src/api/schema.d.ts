@@ -56,6 +56,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/alarms": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Save steps of alarms: all of them, or none when one is wrong. Safe to repeat. */
+        post: operations["save_alarms"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/alarms/active": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** The alarms that are open now: active, or not acknowledged yet. */
+        post: operations["active_alarms"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/alarms/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** One alarm: each time it was active, how long, who acknowledged it, and every step. */
+        post: operations["alarm_history"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/alarms/query": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Search the steps of alarms, a page at a time. The filter is that of events, and may name `alarms`. */
+        post: operations["query_alarms"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/alerts": {
         parameters: {
             query?: never;
@@ -869,7 +937,8 @@ export interface paths {
         get: operations["list"];
         put?: never;
         /**
-         * Ask for an API key that may write metrics under a prefix. An administrator
+         * Ask for an API key that may write metrics, and events and alarms if asked
+         *     for, under a prefix. An administrator
          *     accepts it under Security, API keys within 15 minutes.
          */
         post: operations["ask"];
@@ -1950,6 +2019,11 @@ export interface components {
              * @example acme.kolkata
              */
             prefix: string;
+            /**
+             * @description It will also write events and alarms, to streams that start with the
+             *     prefix and a dot.
+             */
+            events?: boolean;
         };
         AccessRequested: {
             id: string;
@@ -2155,6 +2229,103 @@ export interface components {
             interpolation?: string | null;
             /** @description `duration_in_state`: the state to time: a number, boolean or string. */
             state: Record<string, never>;
+        };
+        /** @enum {string} */
+        AlarmAction: "raised" | "acknowledged" | "confirmed" | "cleared" | "shelved" | "unshelved" | "suppressed" | "unsuppressed" | "out_of_service" | "in_service" | "enabled" | "disabled" | "changed" | "commented" | "lost";
+        AlarmHistory: {
+            /** @description Oldest first. */
+            occurrences: components["schemas"]["AlarmOccurrence"][];
+            /** @description Newest first. */
+            steps: components["schemas"]["SavedAlarmStep"][];
+            /** @description False: more than 10,000 steps, and the oldest are left out. */
+            complete: boolean;
+            /** Format: int64 */
+            waiting: number;
+        };
+        AlarmHistoryQuery: {
+            stream: string;
+            alarm: string;
+            /** @description Default: 30 days before `to`. */
+            from?: string | null;
+            to?: string | null;
+        };
+        /** @description One time the alarm was active. */
+        AlarmOccurrence: {
+            branch: string;
+            /** @description Null: it was active before the first step we have. */
+            raised?: string | null;
+            acknowledged?: string | null;
+            acknowledged_by: string;
+            cleared?: string | null;
+            /** @description When its sender no longer saw it. */
+            lost?: string | null;
+            /** Format: double */
+            seconds_to_acknowledge?: number | null;
+            /** Format: double */
+            seconds_active?: number | null;
+        };
+        AlarmPage: {
+            alarms: components["schemas"]["SavedAlarmStep"][];
+            /** @description Not null: there may be more. Ask again with it as `after`. */
+            next?: string | null;
+            /** Format: int64 */
+            read: number;
+            /** Format: int64 */
+            waiting: number;
+        };
+        /** @description Null means unknown. What is left out stays as it was. */
+        AlarmState: {
+            active?: boolean | null;
+            acknowledged?: boolean | null;
+            confirmed?: boolean | null;
+            shelved?: boolean | null;
+            suppressed?: boolean | null;
+            out_of_service?: boolean | null;
+            enabled?: boolean | null;
+            /** @description Whether it still needs attention. Left out: while it is active or not acknowledged. */
+            open?: boolean | null;
+            active_since?: string | null;
+        };
+        /** @description One step of an alarm. Give `action`, `state` or both. */
+        AlarmStep: {
+            /** @description May be left out when the request names one. */
+            stream?: string | null;
+            /**
+             * @description The alarm's own id, the same in every step.
+             * @example TIC101.HighHigh
+             */
+            alarm: string;
+            /**
+             * @description An earlier occurrence that still waits for an operator while the
+             *     alarm is raised again.
+             */
+            branch?: string | null;
+            /**
+             * @description ISO 8601 with a time zone, or a number of **microseconds** since 1970.
+             * @example 2026-12-30T08:30:00Z
+             */
+            time: string;
+            /** @description The sender's id of the step. */
+            id?: string | null;
+            action?: components["schemas"]["AlarmAction"] | null;
+            state?: components["schemas"]["AlarmState"] | null;
+            /** @description `false` with `raised`: nobody will acknowledge it, so it closes when it clears. */
+            needs_ack?: boolean | null;
+            name?: string | null;
+            source?: string | null;
+            type?: string | null;
+            /** Format: int32 */
+            severity?: number | null;
+            message?: string | null;
+            value?: components["schemas"]["Value"] | null;
+            limit?: components["schemas"]["Value"] | null;
+            unit?: string | null;
+            /** @description Who did the step. */
+            user?: string | null;
+            station?: string | null;
+            comment?: string | null;
+            /** @description Any other names and values. */
+            attributes?: Record<string, never> | null;
         };
         /** @description One alert: a rule whose condition held on one node. */
         Alert: {
@@ -2942,6 +3113,8 @@ export interface components {
             /** @description Default: an hour from now. */
             to?: string | null;
             sources?: string[] | null;
+            /** @description Steps of these alarms. */
+            alarms?: string[] | null;
             categories?: string[] | null;
             types?: string[] | null;
             users?: string[] | null;
@@ -3733,6 +3906,74 @@ export interface components {
              */
             memory?: number;
         };
+        /** @description An alarm as it stands now. */
+        OpenAlarm: {
+            stream: string;
+            alarm: string;
+            branch: string;
+            open: boolean;
+            /** @description When anything about it last changed. */
+            changed: string;
+            active?: boolean | null;
+            acknowledged?: boolean | null;
+            confirmed?: boolean | null;
+            shelved?: boolean | null;
+            suppressed?: boolean | null;
+            out_of_service?: boolean | null;
+            enabled?: boolean | null;
+            /** @description Null: nobody reported the start. */
+            active_since?: string | null;
+            acknowledged_at?: string | null;
+            acknowledged_by?: string | null;
+            action?: components["schemas"]["AlarmAction"] | null;
+            name?: string | null;
+            source?: string | null;
+            type?: string | null;
+            /** Format: int32 */
+            severity?: number | null;
+            message?: string | null;
+            value?: components["schemas"]["Value"] | null;
+            limit?: components["schemas"]["Value"] | null;
+            unit?: string | null;
+            comment?: string | null;
+            attributes?: Record<string, never> | null;
+        };
+        /** @description Which open alarms. A list means "any of these"; different fields must all match. */
+        OpenAlarmFilter: {
+            /** @description Left out: every stream the caller may read. */
+            streams?: string[] | null;
+            alarms?: string[] | null;
+            sources?: string[] | null;
+            types?: string[] | null;
+            /** Format: int32 */
+            severity_min?: number | null;
+            /** Format: int32 */
+            severity_max?: number | null;
+            /** @description Such as `{"acknowledged": false}`. */
+            state?: Record<string, never> | null;
+        };
+        OpenAlarmQuery: {
+            filter?: components["schemas"]["OpenAlarmFilter"] | null;
+            /**
+             * Format: int64
+             * @description 1 to 10,000. Default 1,000.
+             */
+            limit?: number | null;
+        };
+        OpenAlarms: {
+            /** @description The most severe first, then the last changed. */
+            alarms: components["schemas"]["OpenAlarm"][];
+            /**
+             * Format: int64
+             * @description All that match, also beyond the limit.
+             */
+            total: number;
+            /**
+             * Format: int64
+             * @description Steps on this server's disk that are not counted yet.
+             */
+            waiting: number;
+        };
         PasswordChange: {
             current: string;
             new: string;
@@ -3910,11 +4151,43 @@ export interface components {
         RulesChange: {
             rules: components["schemas"]["AlertRule"][];
         };
+        SaveAlarms: {
+            /** @description Stream of the alarms that name none. */
+            stream?: string | null;
+            /** @description At most 10,000. */
+            alarms: components["schemas"]["AlarmStep"][];
+        };
         SaveEvents: {
             /** @description Stream of the events that name none. */
             stream?: string | null;
             /** @description At most 10,000. */
             events: components["schemas"]["Event"][];
+        };
+        /** @description A step as it is returned. */
+        SavedAlarmStep: {
+            stream: string;
+            alarm: string;
+            branch?: string | null;
+            time: string;
+            /** Format: int64 */
+            time_us: number;
+            id?: string | null;
+            action?: components["schemas"]["AlarmAction"] | null;
+            state?: components["schemas"]["AlarmState"] | null;
+            name?: string | null;
+            source?: string | null;
+            type?: string | null;
+            /** Format: int32 */
+            severity?: number | null;
+            message?: string | null;
+            value?: components["schemas"]["Value"] | null;
+            limit?: components["schemas"]["Value"] | null;
+            unit?: string | null;
+            user?: string | null;
+            station?: string | null;
+            comment?: string | null;
+            attributes?: Record<string, never> | null;
+            received: string;
         };
         /** @description An event as it is returned. */
         SavedEvent: {
@@ -4384,6 +4657,8 @@ export interface components {
              * @example acme.kolkata.*
              */
             metrics: string;
+            /** @description The key will also allow writing events and alarms under that name. */
+            events: boolean;
             /** @description The connector shows the same code. */
             code: string;
             /** @description Network address it asked from. */
@@ -4505,6 +4780,204 @@ export interface operations {
                 content?: never;
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Errors"];
+                };
+            };
+        };
+    };
+    save_alarms: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SaveAlarms"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EventsSaved"];
+                };
+            };
+            /** @description On this server's disk until Cassandra is back */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EventsSaved"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Errors"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Errors"];
+                };
+            };
+            /** @description Not installed, or can't save now: try again */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Errors"];
+                };
+            };
+        };
+    };
+    active_alarms: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OpenAlarmQuery"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OpenAlarms"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Errors"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Errors"];
+                };
+            };
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Errors"];
+                };
+            };
+        };
+    };
+    alarm_history: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AlarmHistoryQuery"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AlarmHistory"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Errors"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Errors"];
+                };
+            };
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Errors"];
+                };
+            };
+        };
+    };
+    query_alarms: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EventQuery"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AlarmPage"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Errors"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Errors"];
+                };
+            };
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

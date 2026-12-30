@@ -2934,6 +2934,9 @@ a.kx-pack-badge:hover {
 .kx-events-detail {
   flex: 0 0 300px;
 }
+.kx-alarm-detail {
+  flex-basis: 340px;
+}
 .kx-events > .card > .card-header,
 .kx-events > .card > .card-footer {
   flex: none;
