@@ -28,7 +28,12 @@ Many sites only need readings, and KairoX should stay simple to install.
    that does not start is replaced by the one before it.
 5. **Not there means 503,** never 404, so that a sender keeps its events and
    tries again.
-6. **KairoX only stores what is pushed.** It checks no limits and raises or
+6. **Each event is also a point of the metric `events`,** with the value 1 and
+   the tags stream, type, category, source and severity, so events can be
+   charted beside readings. KairoX writes it after the add-on saved the
+   event. Fields with many values, such as the id and message, are only in the
+   full record. `events.metric` turns it off live.
+7. **KairoX only stores what is pushed.** It checks no limits and raises or
    acknowledges nothing.
 
 SQL databases were considered. They answer free searches faster, but they are

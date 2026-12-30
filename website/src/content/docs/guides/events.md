@@ -53,7 +53,20 @@ lists its settings.
 
 ## Send events
 
-Connectors use the same address and API key as for readings.
+Connectors use the same address as for readings, and an API key.
+
+### The API key
+
+Make one under **Security**, **API keys**. Limit it to `event:dcs1` with
+write access, and it can send events to the stream `dcs1` and do nothing
+else. For a program that also searches, choose read and write.
+
+A request without a key is refused with 401 when sign-in is required. In the
+[access mode](../../security/overview/) `passwordless`, which is the default,
+KairoX accepts events and readings from anyone who can reach it. Choose
+`authenticated` for a plant.
+
+### The request
 
 ```sh
 curl -X POST http://localhost:8080/api/v1/events \
@@ -99,11 +112,77 @@ severity. Click an event to see everything that was sent with it.
 **Search further back** reads the next part. **Download list** saves the
 events you see as a CSV file.
 
-Programs ask for the same with `POST /api/v1/events/query`, and
+### All events between two times
+
+Programs ask with `POST /api/v1/events/query`. This returns every event of the
+stream `dcs1` between 08:00 and 09:00, with all its fields:
+
+```sh
+curl -X POST http://localhost:8080/api/v1/events/query \
+  -H "Authorization: Bearer $KAIROX_API_KEY" \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "filter": {
+      "streams": ["dcs1"],
+      "from": "2026-12-29T08:00:00+05:30",
+      "to": "2026-12-29T09:00:00+05:30"
+    },
+    "limit": 1000
+  }'
+```
+
+- Leave out `streams` to search every stream the key may read.
+- Without `from`, the search covers the 24 hours before `to`.
+- An answer holds at most 10,000 events. When its `next` is not null, send the
+  same request with `"after": "<next>"` for the following ones.
+
 `POST /api/v1/events/count` counts events, for example per hour and source.
-Both are described in the
+All filters are on the
 [add-on's API page](https://github.com/KairoX-DB/Kairox-Events/blob/main/docs/api.md);
 in KairoX, put `/api/v1` before each address.
+
+## Chart events like readings
+
+KairoX also writes each event as one point to the metric **`events`**, so it
+can be charted on the **Query** page and in Grafana, beside readings. The point
+has the time of the event and the value 1. These fields become tags, when the
+event has them:
+
+| Tag | Example |
+|---|---|
+| `stream` | `dcs1` |
+| `type` | `SetpointChange` |
+| `category` | `action` |
+| `source` | `Area1.Unit2.TIC101` |
+| `severity` | `300` |
+
+This adds the points up to the number of events per hour, one line per type:
+
+```sh
+curl -X POST http://localhost:8080/api/v1/datapoints/query \
+  -H "Authorization: Bearer $KAIROX_API_KEY" \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "start_relative": { "value": 1, "unit": "days" },
+    "metrics": [{
+      "name": "events",
+      "tags": { "stream": ["dcs1"] },
+      "group_by": [{ "name": "tag", "tags": ["type"] }],
+      "aggregators": [{ "name": "sum", "sampling": { "value": 1, "unit": "hours" } }]
+    }]
+  }'
+```
+
+The message, user, id and attributes are not tags, because each new value would
+start another series. To see them, search the events of that time.
+
+- Two events with the same tags in the same **millisecond** are one point. For
+  an exact number use `/api/v1/events/count`.
+- The metric keeps its points when a stream's old events are deleted.
+- Only events saved while the setting is on are in the metric. Turn it off
+  under **Settings**, **Events**.
+- If your plant already has a metric named `events`, turn this off, or the two
+  mix. Compression rules never apply to that name.
 
 ## Who may see events
 
@@ -118,6 +197,11 @@ The rules under **Security**, **Metric access** cover events too. The stream
 
 Somebody without access to a stream does not see its name, its events or how
 many there are.
+
+The metric `events` is a name of its own. A key for `event:dcs1` can't read it,
+and whoever can read it sees the types, sources and number of events of **all**
+streams. To limit a rule for `events` to one stream, add the tag `stream` with
+the value `dcs1`.
 
 ## How long events are kept
 

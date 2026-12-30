@@ -713,6 +713,7 @@ const topics = {
       <p>
         Things that happened, one line each: an operator changed a setpoint, a pump started, somebody signed in.
         Connectors push them. KairoX keeps them and never makes any itself.
+        Each one is also a point of the metric <code>events</code>, so you can chart them on the Query page.
       </p>
     ),
     example: (

@@ -16,6 +16,9 @@
 //! access rules are the metric rules: stream `boiler01` is checked under
 //! the name `event:boiler01`, so a rule for `event:*` covers every stream
 //! and a rule for `*` covers events too.
+//!
+//! Each saved event is also one point of the metric [`METRIC`], so it can be
+//! charted like any reading. The add-on has the full record.
 
 use crate::{AccessExt, Caller, Ctx, auth, errors, parse_json};
 use axum::Json;
@@ -24,10 +27,11 @@ use axum::extract::{Path, State};
 use axum::http::{Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use kairox_auth::Permission;
+use kairox_core::{Point, Tags, Value as Reading, WriteBatch};
 use kairox_helper::events::Install;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 use utoipa::ToSchema;
 
@@ -35,6 +39,7 @@ use utoipa::ToSchema;
 pub const DEFAULT_URL: &str = "http://127.0.0.1:8094";
 /// What the name of a stream starts with in access rules.
 pub const RULE_PREFIX: &str = "event:";
+pub use kairox_ingest::compression::EVENTS_METRIC as METRIC;
 const DEFAULT_BUFFER_MB: u32 = 2048;
 
 /// The Cassandra the add-on saves to, which is KairoX's own.
@@ -134,6 +139,44 @@ async fn readable(e: &Events, access: &AccessExt) -> Result<Vec<Value>, Response
     Ok(list.into_iter().filter(|s| allowed.contains(&name(s))).collect())
 }
 
+/// Milliseconds since 1970 of an event's `time`, which the add-on takes as
+/// microseconds or as ISO 8601 text.
+fn event_ms(time: &Value) -> Option<i64> {
+    match time {
+        Value::String(s) => s.parse::<jiff::Timestamp>().ok().map(|t| t.as_microsecond()),
+        t => t.as_i64(),
+    }
+    .map(|micros| micros.div_euclid(1000))
+}
+
+/// One point with the value 1 for each event. The tags are the fields with
+/// few different values: an id or a message would make a series per event.
+fn points(events: &[Value], stream: Option<&str>) -> Vec<WriteBatch> {
+    let mut series: BTreeMap<Tags, BTreeSet<i64>> = BTreeMap::new();
+    for e in events {
+        let Some(ms) = event_ms(&e["time"]) else { continue };
+        let mut tags = Tags::new();
+        for name in ["stream", "type", "category", "source", "severity"] {
+            let text = match &e[name] {
+                Value::String(s) => s.clone(),
+                Value::Number(n) => n.to_string(),
+                _ if name == "stream" => stream.unwrap_or_default().to_string(),
+                _ => continue,
+            };
+            if !text.is_empty() {
+                tags.insert(name.into(), text);
+            }
+        }
+        series.entry(tags).or_default().insert(ms);
+    }
+    let batch = |(tags, times): (Tags, BTreeSet<i64>)| WriteBatch {
+        name: METRIC.into(),
+        tags,
+        points: times.into_iter().map(|t| Point::new(t, Reading::Long(1))).collect(),
+    };
+    series.into_iter().map(batch).collect()
+}
+
 /// Save events. The streams they name need write access.
 pub async fn save(State(api): State<Ctx>, caller: Caller, access: AccessExt, body: Bytes) -> Response {
     let run = async {
@@ -155,7 +198,22 @@ pub async fn save(State(api): State<Ctx>, caller: Caller, access: AccessExt, bod
             api.quotas.ingest(&who, &a.security.limits_of(&a.principal), events.len())?;
         }
         // Sent on as parsed here, so both sides read the same streams in it.
-        Ok(forward(e, Method::POST, "/events", Some(&body)).await)
+        let answer = forward(e, Method::POST, "/events", Some(&body)).await;
+        // Only what the add-on took. Written again when the sender repeats
+        // the request, which replaces the same points.
+        if answer.status().is_success() && api.setting("events.metric") != Value::Bool(false) {
+            match api.ingest(points(events, top)).await {
+                Ok(_) => {}
+                Err(e) if e.is_transient() => {
+                    return Err(unavailable(&format!(
+                        "the events are saved, but not yet in the metric {METRIC}: {e}. Send them again"
+                    )));
+                }
+                // Sending again would not help, and the events are safe.
+                Err(e) => tracing::warn!("events are saved but missing in the metric {METRIC}: {e}"),
+            }
+        }
+        Ok(answer)
     };
     run.await.unwrap_or_else(|r: Response| r)
 }

@@ -131,6 +131,40 @@ async fn writing_needs_every_stream() {
 }
 
 #[tokio::test]
+async fn each_event_is_a_point_too() {
+    let t = start(TOKEN).await;
+    t.user("writer", "event:boiler*", "write").await;
+    let body = json!({"stream": "boiler01", "events": [
+        {"time": "2026-12-29T14:00:00.125999+05:30", "id": "a", "type": "Setpoint", "category": "action",
+         "source": "TIC101", "severity": 300, "message": "Setpoint changed", "user": "asha", "attributes": {"old": 400}},
+        // Microseconds, another stream and nothing else.
+        {"time": 1_798_533_001_000_000_i64, "stream": "boiler02", "source": ""},
+    ]});
+    // Twice, as a sender does that got no answer.
+    for _ in 0..2 {
+        assert_eq!(call(&t.app, "writer", "POST", "/api/v1/events", body.clone()).await.0, 200);
+    }
+    let ask = |who: &'static str| {
+        let q = json!({"start_absolute": 1_798_533_000_000_i64, "end_absolute": 1_798_533_002_000_i64,
+            "metrics": [{"name": "events", "tags": {}, "group_by": [{"name": "tag", "tags": ["stream"]}]}]});
+        let app = t.app.clone();
+        async move { call(&app, who, "POST", "/api/v1/datapoints/query", q).await }
+    };
+    let (s, v) = ask("admin").await;
+    assert_eq!(s, 200, "{v}");
+    let r = v["queries"][0]["results"].as_array().unwrap();
+    assert_eq!(r.len(), 2, "{v}");
+    assert_eq!(r[0]["values"], json!([[1_798_533_000_125_i64, 1]]));
+    let tags = json!({"stream": ["boiler01"], "type": ["Setpoint"], "category": ["action"],
+        "source": ["TIC101"], "severity": ["300"]});
+    assert_eq!(r[0]["tags"], tags, "no id, message or user");
+    assert_eq!(r[1]["values"], json!([[1_798_533_001_000_i64, 1]]));
+    assert_eq!(r[1]["tags"], json!({"stream": ["boiler02"]}));
+    // Writing events gives no right to read the metric.
+    assert_eq!(ask("writer").await.0, 403);
+}
+
+#[tokio::test]
 async fn reading_shows_only_allowed_streams() {
     let t = start(TOKEN).await;
     t.user("reader", "event:boiler01", "read").await;
