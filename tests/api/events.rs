@@ -225,7 +225,8 @@ async fn alarms_follow_the_rules_of_their_stream() {
     assert_eq!(post("writer", save, step("boiler01")).await.0, 200);
     assert_eq!(t.last(), (Method::POST, "/alarms".into(), step("boiler01")));
     let n = t.requests();
-    assert_eq!(post("writer", save, step("secret")).await.0, 403);
+    let (s, v) = post("writer", save, step("secret")).await;
+    assert_eq!((s, &v["errors"][0]), (403, &json!("no permission to write to event stream 'secret'")));
     assert_eq!(post("reader", save, step("boiler01")).await.0, 403);
     let hidden = json!([{"stream": "boiler01", "alarm": "a"}, {"stream": "secret", "alarm": "a"}]);
     assert_eq!(post("writer", save, hidden).await.0, 403);

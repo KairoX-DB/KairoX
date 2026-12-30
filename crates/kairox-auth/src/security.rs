@@ -1221,7 +1221,11 @@ impl Security {
         if *p == Principal::Anonymous {
             AuthError::Unauthenticated(format!("metric '{m}' is protected: sign in to {what} it"))
         } else {
-            AuthError::Forbidden(format!("no permission to {what} metric '{m}'"))
+            // Streams of events and alarms use the metric rules under `event:<stream>`.
+            AuthError::Forbidden(match m.strip_prefix("event:") {
+                Some(stream) => format!("no permission to {what} event stream '{stream}'"),
+                None => format!("no permission to {what} metric '{m}'"),
+            })
         }
     }
 
