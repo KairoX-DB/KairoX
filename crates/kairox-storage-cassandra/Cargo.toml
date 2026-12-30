@@ -16,6 +16,7 @@ roaring.workspace = true
 rustls.workspace = true
 scylla.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 twox-hash.workspace = true

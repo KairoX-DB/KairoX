@@ -32,6 +32,7 @@ election uses a Cassandra lightweight-transaction lease.
 kairox-server ──> kairox-api ──> kairox-query ──> kairox-storage ──> kairox-wal
       │               └────────> kairox-ingest        ▲    └──────> kairox-core
       ├──> kairox-storage-cassandra ──────────────────┘
+      ├──> kairox-kairosdb ──> kairox-jobs, kairox-storage-cassandra   (reads KairosDB, for imports)
       ├──> kairox-auth
       └──> kairox-cluster
 kairox-connector-sdk ──> kairox-core   (used by connectors; also holds the generated gRPC code)
@@ -41,8 +42,9 @@ kairox-api ──> kairox-connector-sdk     (the connector gRPC endpoint)
 Rules:
 
 - `kairox-core` has no IO and minimal dependencies.
-- Only `kairox-storage-*` crates talk to a database. Everything else uses
-  the traits in `kairox-storage`.
+- Only `kairox-storage-*` crates talk to a database, and `kairox-kairosdb`
+  to read a KairosDB being imported. Everything else uses the traits in
+  `kairox-storage`.
 - Parsers (`kairox-ingest`) are pure functions so they can be fuzzed and
   benchmarked.
 - Network listeners live in `kairox-api` (HTTP, and gRPC for connectors). There is
@@ -93,6 +95,9 @@ off. Dedicated ingest and query nodes (phase 3) separate them fully.
 Four traits in `kairox-storage`: `SeriesIndex`, `PointStore`, `MetaStore` and
 `ServiceKeyStore`, where services keep state that survives a restart.
 Every backend runs `kairox_storage::conformance::run_all` in its tests.
+A backend shared by several nodes also stores the security, job and audit
+records, through `SecretStore` and `AuditStore` in `kairox_storage::records`.
+Those have their own checks in the suite: `secret_store` and `audit_store`.
 See [ADR 0002](adr/0002-cassandra-first-storage-abstraction.md) and the schema
 in `crates/kairox-storage-cassandra/src/lib.rs`. Finished hours are packed
 into compressed Gorilla blocks by the `pack_blocks` job; reads merge blocks

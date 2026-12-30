@@ -59,8 +59,8 @@ use std::time::{Duration, Instant};
 use tokio::sync::{OnceCell, Semaphore};
 
 pub mod blocks;
-pub mod kairosdb;
 pub mod pack;
+pub mod records;
 pub mod snapshot;
 pub mod tls;
 
@@ -315,14 +315,15 @@ fn decode_value(ts: i64, b: &[u8]) -> Option<Point> {
     Some(Point { ts, value, quality, server_ts })
 }
 
-fn err(e: impl std::fmt::Display) -> Error {
+/// A request or answer that is wrong, whatever the state of Cassandra.
+pub fn err(e: impl std::fmt::Display) -> Error {
     Error::Storage(format!("cassandra: {e}"))
 }
 
 /// A failed request to Cassandra, classified: down (cannot be reached),
 /// timed out, or busy (reachable but failed the request for a passing
 /// reason). Only "down" lets a read answer from the write-ahead log alone.
-fn unavailable<E: std::error::Error + 'static>(e: E) -> Error {
+pub fn unavailable<E: std::error::Error + 'static>(e: E) -> Error {
     let msg = format!("cassandra: {e}");
     match classify(&e) {
         Kind::Down => Error::Unavailable(msg),
@@ -412,7 +413,7 @@ fn classify(e: &(dyn std::error::Error + 'static)) -> Kind {
 
 /// A row from a paged read: a failed page fetch (Cassandra down or slow) is
 /// worth retrying, a row that does not decode is not.
-pub(crate) fn row_err(e: scylla::client::pager::NextRowError) -> Error {
+pub fn row_err(e: scylla::client::pager::NextRowError) -> Error {
     match e {
         scylla::client::pager::NextRowError::NextPageError(_) => unavailable(e),
         _ => err(e),
@@ -478,7 +479,7 @@ struct AuditStmts {
     signed: bool,
 }
 
-/// One row of `kairos_security.audit_log` (the auth crate owns the meaning).
+/// One row of `kairos_security.audit_log` (see [`records::CassandraAudit`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AuditRow {
     /// Milliseconds since the epoch.
