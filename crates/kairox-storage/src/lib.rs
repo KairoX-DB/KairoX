@@ -236,6 +236,20 @@ pub trait MetaStore: Send + Sync {
         let _ = copies;
         Err(no_metadata())
     }
+
+    /// For backends that confirm a write before it is safe on disk
+    /// (Cassandra): every storage node and a number that changes each time
+    /// that node starts, or `None` for a node that does not answer. The
+    /// write-ahead log uses it to write the latest points again after a
+    /// restart. `Ok(None)` for backends without that gap. The log sits
+    /// directly on the backend, so other wrappers need not delegate it.
+    async fn boots(&self) -> Result<Option<std::collections::BTreeMap<String, Option<i64>>>> {
+        Ok(None)
+    }
+
+    /// A storage node restarted and may have lost its latest writes: forget
+    /// what is remembered as already written (index entries).
+    fn forget_written(&self) {}
 }
 
 /// KairosDB's service keystore: text values under service / service key /
