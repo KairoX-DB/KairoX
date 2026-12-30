@@ -183,6 +183,13 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn stores_pass_conformance() {
+        let dir = tempfile::tempdir().unwrap();
+        kairox_storage::conformance::audit_store(&FileAuditStore::new(dir.path().join("audit.jsonl"), 1 << 20)).await;
+        kairox_storage::conformance::audit_store(&MemoryAuditStore::default()).await;
+    }
+
+    #[tokio::test]
     async fn file_store_appends_rotates_and_filters() {
         let dir = tempfile::tempdir().unwrap();
         let s = FileAuditStore::new(dir.path().join("audit.jsonl"), 4096);

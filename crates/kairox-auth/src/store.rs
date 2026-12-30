@@ -94,3 +94,16 @@ impl SecretStore for FileStore {
         Self::write(&self.path, &m)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kairox_storage::conformance;
+
+    #[tokio::test]
+    async fn stores_pass_conformance() {
+        let dir = tempfile::tempdir().unwrap();
+        conformance::secret_store(&FileStore::new(dir.path().join("security.json"))).await;
+        conformance::secret_store(&MemorySecretStore::default()).await;
+    }
+}

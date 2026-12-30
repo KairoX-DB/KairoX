@@ -95,6 +95,7 @@ Four traits in `kairox-storage`: `SeriesIndex`, `PointStore`, `MetaStore` and
 Every backend runs `kairox_storage::conformance::run_all` in its tests.
 A backend shared by several nodes also stores the security, job and audit
 records, through `SecretStore` and `AuditStore` in `kairox_storage::records`.
+Those have their own checks in the suite: `secret_store` and `audit_store`.
 See [ADR 0002](adr/0002-cassandra-first-storage-abstraction.md) and the schema
 in `crates/kairox-storage-cassandra/src/lib.rs`. Finished hours are packed
 into compressed Gorilla blocks by the `pack_blocks` job; reads merge blocks
