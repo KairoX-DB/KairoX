@@ -4,7 +4,9 @@
 //! run uses a fresh keyspace that is dropped afterwards.
 
 use kairox_storage::{PointStore, TagFilter, conformance};
+use kairox_storage_cassandra::records::{CassandraAudit, CassandraJobs, CassandraSecrets};
 use kairox_storage_cassandra::{CassandraConfig, CassandraStore};
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 fn contact() -> Option<String> {
@@ -93,6 +95,20 @@ async fn security_records() {
     assert_eq!(store.kv_list().await.unwrap().len(), 1);
     store.jobs_delete("job/1").await.unwrap();
     assert!(!store.jobs_list().await.unwrap().iter().any(|(k, _)| k == "job/1"));
+    drop_keyspace(&store).await;
+}
+
+/// The stores the server uses for security, job and audit records.
+#[tokio::test]
+async fn record_stores_conformance() {
+    let Some(cp) = contact() else {
+        eprintln!("KAIROX_TEST_CASSANDRA not set; skipping");
+        return;
+    };
+    let store = Arc::new(CassandraStore::connect(config(cp, "rec")).await.expect("connect"));
+    conformance::secret_store(&CassandraSecrets(store.clone())).await;
+    conformance::secret_store(&CassandraJobs(store.clone())).await;
+    conformance::audit_store(&CassandraAudit::new(store.clone(), 0)).await;
     drop_keyspace(&store).await;
 }
 

@@ -96,6 +96,14 @@ kairox`) after renewing the files. See [TLS](../../security/tls/).
 
 See [Write-ahead log](../../architecture/wal/).
 
+## `[events]`
+
+For the optional [KairoX Events add-on](../../guides/events/).
+
+| Key | Default | Meaning |
+|---|---|---|
+| `metric` | `true` | Also write each saved event as a point of the metric `events` |
+
 ## `[jobs]`
 
 Background jobs: [export, import and backup](../../api/jobs/).

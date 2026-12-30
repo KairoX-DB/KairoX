@@ -1,7 +1,10 @@
 //! Backend conformance suite. Every backend runs [`run_all`] against a fresh,
 //! empty store in its own tests; a backend is complete when it passes.
 //! Panics on the first failure (call it from a `#[test]`).
+//!
+//! Stores of shared records run [`secret_store`] and [`audit_store`] too.
 
+use crate::records::{AuditEvent, AuditQuery, AuditStore, Outcome, SecretStore, Signature, SignedAction};
 use crate::stream::Chunk;
 use crate::{ScanOptions, SeriesData, Storage, TagFilter};
 use futures::TryStreamExt;
@@ -248,4 +251,97 @@ async fn metadata<S: Storage + ?Sized>(s: &S) {
         s.meta_delete("conf.svc", k, n).await.unwrap();
     }
     s.meta_delete("conf.other", "k9", "a").await.unwrap();
+}
+
+/// Security or job records. Other records may be in the store already.
+pub async fn secret_store(s: &dyn SecretStore) {
+    let listed = || async {
+        let mut all = s.list().await.expect("list");
+        all.retain(|(k, _)| k.starts_with("conf/"));
+        all.sort();
+        all
+    };
+    assert_eq!(s.get("conf/a").await.expect("get"), None);
+    s.put("conf/a", "1").await.expect("put");
+    s.put("conf/b", r#"{"name":"Zoë"}"#).await.expect("put");
+    s.put("conf/a", "2").await.expect("overwrite");
+    assert_eq!(s.get("conf/a").await.unwrap().as_deref(), Some("2"));
+    assert_eq!(listed().await, [("conf/a".into(), "2".into()), ("conf/b".into(), r#"{"name":"Zoë"}"#.into())]);
+    s.delete("conf/a").await.expect("delete");
+    assert_eq!(s.get("conf/a").await.unwrap(), None);
+    s.delete("conf/a").await.expect("deleting an unknown record is fine");
+    assert_eq!(listed().await.len(), 1);
+    s.delete("conf/b").await.expect("delete");
+    assert!(listed().await.is_empty());
+}
+
+/// Audit events, against an empty store. The `id` of an event read back is
+/// not checked: a store may leave it out.
+pub async fn audit_store(s: &dyn AuditStore) {
+    const T: i64 = 1_700_000_000_000;
+    const DAY: i64 = 86_400_000;
+    let event = |time: i64, actor: &str, action: &str, outcome: Outcome| AuditEvent {
+        id: String::new(),
+        time,
+        actor: actor.into(),
+        action: action.into(),
+        target: "m".into(),
+        outcome,
+        detail: "why".into(),
+        source: "10.0.0.1".into(),
+        signature: None,
+    };
+    let mut signature = Signature {
+        signer: "user:bob".into(),
+        user: "bob".into(),
+        full_name: "Bob B".into(),
+        time: T,
+        meaning: "Approved".into(),
+        reason: "sensor fault".into(),
+        action: SignedAction::Deletes,
+        change_sha256: "ab".into(),
+        seal: String::new(),
+    };
+    signature.seal = signature.seal_of();
+    let signed = event(T, "user:bob", "metric.delete", Outcome::Ok).signed(Some(signature));
+    let denied = event(T + DAY, "anonymous", "auth.login", Outcome::Denied);
+    let failed = event(T + 2 * DAY, "admin", "user.create", Outcome::Failed);
+    for e in [&signed, &denied, &failed] {
+        s.append(e).await.expect("append");
+    }
+    let all = AuditQuery { from: T, to: T + 2 * DAY, limit: 100, actor: None, action: None, outcome: None };
+    let query = |q: AuditQuery| async move {
+        let mut got = s.query(&q).await.expect("query");
+        got.iter_mut().for_each(|e| e.id.clear());
+        got
+    };
+    let got = query(all.clone()).await;
+    assert_eq!(got, [failed.clone(), denied.clone(), signed.clone()], "every field kept, newest first, ends included");
+    assert!(got[2].signature.as_ref().unwrap().intact(), "the seal survives storage");
+
+    assert_eq!(query(AuditQuery { limit: 2, ..all.clone() }).await, [failed.clone(), denied.clone()]);
+    assert_eq!(
+        query(AuditQuery { from: T + 1, to: T + 2 * DAY - 1, ..all.clone() }).await,
+        std::slice::from_ref(&denied)
+    );
+    assert_eq!(query(AuditQuery { actor: Some("user:bob".into()), ..all.clone() }).await, [signed]);
+    assert_eq!(query(AuditQuery { action: Some("user.".into()), ..all.clone() }).await, [failed]);
+    assert_eq!(query(AuditQuery { outcome: Some(Outcome::Denied), ..all.clone() }).await, [denied]);
+
+    // Events without an id never replace each other, even in one millisecond.
+    let later = AuditQuery { from: T + 3 * DAY, to: T + 4 * DAY, ..all };
+    let same = event(T + 3 * DAY, "admin", "job.run", Outcome::Ok);
+    s.append(&same).await.expect("append");
+    s.append(&same).await.expect("append");
+    assert_eq!(query(later.clone()).await.len(), 2);
+
+    // A pending event is replaced by its result.
+    let mut e = event(T + 4 * DAY, "admin", "user.delete", Outcome::Pending);
+    e.id = "conf-1".into();
+    s.append(&e).await.expect("append pending");
+    assert_eq!(query(later.clone()).await[0].outcome, Outcome::Pending);
+    e.outcome = Outcome::Ok;
+    s.append(&e).await.expect("append result");
+    let got = query(later).await;
+    assert_eq!((got.len(), got[0].outcome), (3, Outcome::Ok));
 }

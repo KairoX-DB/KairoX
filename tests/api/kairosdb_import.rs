@@ -7,8 +7,9 @@
 //! `KAIROX_TEST_CASSANDRA=host:9042 KAIROX_TEST_KAIROSDB_METRIC=bench10.energy.meter.voltage`.
 //! Skipped otherwise.
 
+use kairox_jobs::kairosdb::KairosDbSource;
+use kairox_kairosdb::KairosDbKeyspace;
 use kairox_storage::{PointStore, TagFilter};
-use kairox_storage_cassandra::kairosdb::{KairosDbSource, supported};
 use kairox_storage_cassandra::{CassandraConfig, CassandraStore};
 use std::collections::BTreeMap;
 
@@ -21,15 +22,15 @@ async fn kairosdb_keyspace_reads_back_what_kairox_stored() {
     };
     let mut cfg = CassandraConfig::new(vec![cp]);
     cfg.create_schema = false;
-    let src = KairosDbSource::connect(&cfg, &[], "kairosdb").await.expect("connect");
+    let src = KairosDbKeyspace::connect(&cfg, &[], "kairosdb").await.expect("connect");
     assert!(src.metric_names().await.unwrap().contains(&metric));
     let (start, end) = (i64::MIN / 2, i64::MAX / 2);
 
     let mut theirs: BTreeMap<_, Vec<_>> = BTreeMap::new();
-    let rows = src.series_rows(&metric, start, end).await.unwrap();
+    let rows = src.series(&metric, start, end).await.unwrap();
     assert!(!rows.is_empty());
     for r in &rows {
-        assert!(supported(&r.data_type), "{}", r.data_type);
+        assert!(src.supported(&r.data_type), "{}", r.data_type);
         let (b, bad) = src.read(r, start, end).await.unwrap();
         assert_eq!(bad, 0);
         theirs.entry(b.tags).or_default().extend(b.points);

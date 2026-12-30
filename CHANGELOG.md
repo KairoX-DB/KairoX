@@ -88,6 +88,14 @@ All notable changes to KairoX are recorded here. The format follows
 
 ### Added
 
+- **Events** (optional): save and search operator actions, system messages and
+  other events. An administrator installs the KairoX Events add-on on the new
+  **Events** page, where it is also updated and configured. Connectors push
+  events to `/api/v1/events`. Metric access rules cover them under
+  `event:<stream>`; note that a rule for `*` covers events too.
+  Each event is also a point of the new metric `events`, for charts (setting
+  `events.metric`, on by default).
+  The **Events** switch on the Query page draws each event on the chart.
 - **Connectors can ask for access.** A connector, such as the new
   [OPC UA connector](https://github.com/KairoX-DB/OPCUA-Connector), finds KairoX
   on the network and asks to connect. An administrator compares a code and

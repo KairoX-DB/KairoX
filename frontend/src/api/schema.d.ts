@@ -1035,6 +1035,112 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Save events: all of them, or none when one is wrong. Safe to repeat. */
+        post: operations["save_events"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/events/addon": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["addon_get"];
+        put?: never;
+        /**
+         * Install the add-on, or replace it with another version or setting.
+         *     Answers at once; `GET` shows when it is done.
+         */
+        post: operations["addon_install"];
+        /** Remove the add-on. The saved events stay in Cassandra. */
+        delete: operations["addon_remove"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/events/count": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Count events, in total or per time step and group. */
+        post: operations["count_events"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/events/query": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Search events, a page at a time. */
+        post: operations["query_events"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/events/streams": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The event streams the caller may read. */
+        get: operations["event_streams"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/events/streams/{stream}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Set how long a stream's events are kept. Administrators only. */
+        put: operations["set_event_stream"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/features": {
         parameters: {
             query?: never;
@@ -1939,6 +2045,47 @@ export interface components {
             /** @description Its own Cassandra joins the storage cluster too. */
             storage_joins: boolean;
         };
+        Addon: {
+            status?: components["schemas"]["AddonStatus"] | null;
+            container?: components["schemas"]["AddonContainer"] | null;
+            /** @description Why it can't be installed from here. Only for administrators. */
+            cannot_install?: string | null;
+        };
+        AddonChange: {
+            message: string;
+        };
+        /** @description The container, as the storage helper sees it. */
+        AddonContainer: {
+            installed: boolean;
+            running: boolean;
+            /** @description The version that was asked for, such as `latest`. */
+            version: string;
+            /** Format: int32 */
+            buffer_mb?: number | null;
+            /** @description The last install or removal: `kind`, `ok` and `message`. */
+            job: Record<string, never>;
+        };
+        AddonInstall: {
+            /** @description Version to install. Default `latest`. */
+            version?: string | null;
+            /**
+             * Format: int32
+             * @description Most disk space, in MB, for events waiting for Cassandra. Default 2048.
+             */
+            buffer_mb?: number | null;
+        };
+        /** @description What the add-on says about itself. */
+        AddonStatus: {
+            version: string;
+            /** @description It reaches Cassandra. */
+            cassandra: boolean;
+            problem?: string | null;
+            /**
+             * Format: int64
+             * @description Events on this server's disk that Cassandra does not have yet.
+             */
+            waiting: number;
+        };
         Advice: {
             /** @description `error`, `warning` or `info`. */
             level: string;
@@ -2731,6 +2878,141 @@ export interface components {
         DataPoint: unknown[];
         Errors: {
             errors: string[];
+        };
+        /**
+         * @description An event as it is sent. `stream`, `time` and `id` together identify it:
+         *     it is stored once, and the first version stays.
+         */
+        Event: {
+            /** @description A named group of events. May be left out when the request names one. */
+            stream?: string | null;
+            /**
+             * @description ISO 8601 with a time zone, or a number of **microseconds** since 1970.
+             * @example 2026-12-29T08:30:00.125001Z
+             */
+            time: string;
+            /** @description The source's event id. Without one, an id is made from the content. */
+            id?: string | null;
+            category?: string | null;
+            type?: string | null;
+            /** @description What the event is about, such as a tag or a machine. */
+            source?: string | null;
+            /** Format: int32 */
+            severity?: number | null;
+            message?: string | null;
+            value?: components["schemas"]["Value"] | null;
+            user?: string | null;
+            station?: string | null;
+            /** @description Any other names and values. */
+            attributes?: Record<string, never> | null;
+        };
+        EventBucket: {
+            time?: string | null;
+            group?: string | null;
+            /** Format: int64 */
+            count: number;
+        };
+        EventCount: {
+            /** Format: int64 */
+            total: number;
+            buckets: components["schemas"]["EventBucket"][];
+            /** @description Not null: this covers only a part. Ask again with it as `after` and add up. */
+            next?: string | null;
+            /** Format: int64 */
+            read: number;
+            /** Format: int64 */
+            waiting: number;
+        };
+        EventCountQuery: {
+            filter?: components["schemas"]["EventFilter"] | null;
+            /**
+             * Format: int64
+             * @description Count per time step.
+             */
+            every_seconds?: number | null;
+            group_by?: components["schemas"]["EventGroup"] | null;
+            after?: string | null;
+        };
+        /** @description Which events. A list means "any of these"; different fields must all match. */
+        EventFilter: {
+            /** @description Left out: every stream the caller may read. */
+            streams?: string[] | null;
+            /** @description Default: 24 hours before `to`. */
+            from?: string | null;
+            /** @description Default: an hour from now. */
+            to?: string | null;
+            sources?: string[] | null;
+            categories?: string[] | null;
+            types?: string[] | null;
+            users?: string[] | null;
+            stations?: string[] | null;
+            /** Format: int32 */
+            severity_min?: number | null;
+            /** Format: int32 */
+            severity_max?: number | null;
+            /** @description Words anywhere in the message, ignoring case. */
+            text?: string | null;
+            /** @description Attributes that must have exactly these values. */
+            attributes?: Record<string, never> | null;
+            /**
+             * Format: int64
+             * @description Most events to read in this request. Default 200,000, at most 1,000,000.
+             */
+            max_read?: number | null;
+        };
+        /** @enum {string} */
+        EventGroup: "stream" | "source" | "category" | "type" | "severity" | "user" | "station";
+        /** @enum {string} */
+        EventOrder: "newest_first" | "oldest_first";
+        EventPage: {
+            events: components["schemas"]["SavedEvent"][];
+            /** @description Not null: there may be more. Ask again with it as `after`. */
+            next?: string | null;
+            /**
+             * Format: int64
+             * @description Events read, matching or not.
+             */
+            read: number;
+            /**
+             * Format: int64
+             * @description Events on this server's disk that can't be found yet.
+             */
+            waiting: number;
+        };
+        EventQuery: {
+            filter?: components["schemas"]["EventFilter"] | null;
+            order?: components["schemas"]["EventOrder"] | null;
+            /**
+             * Format: int64
+             * @description 1 to 10,000. Default 100.
+             */
+            limit?: number | null;
+            /** @description `next` of the answer before. */
+            after?: string | null;
+        };
+        EventRetention: {
+            /**
+             * Format: int32
+             * @description 1 to 36,500, or null to keep events for ever.
+             */
+            retention_days?: number | null;
+        };
+        EventStream: {
+            name: string;
+            /**
+             * Format: int32
+             * @description Null: kept for ever.
+             */
+            retention_days?: number | null;
+        };
+        EventStreams: {
+            streams: components["schemas"]["EventStream"][];
+        };
+        EventsSaved: {
+            /** Format: int64 */
+            saved: number;
+            /** @description The events are on this server's disk until Cassandra is back. */
+            waiting?: boolean | null;
         };
         /** @enum {string} */
         ExportCompression: "zstd" | "gzip" | "none";
@@ -3627,6 +3909,36 @@ export interface components {
         };
         RulesChange: {
             rules: components["schemas"]["AlertRule"][];
+        };
+        SaveEvents: {
+            /** @description Stream of the events that name none. */
+            stream?: string | null;
+            /** @description At most 10,000. */
+            events: components["schemas"]["Event"][];
+        };
+        /** @description An event as it is returned. */
+        SavedEvent: {
+            stream: string;
+            /** @description ISO 8601 in UTC, to the microsecond. */
+            time: string;
+            /**
+             * Format: int64
+             * @description The same time in microseconds since 1970.
+             */
+            time_us: number;
+            id: string;
+            category?: string | null;
+            type?: string | null;
+            source?: string | null;
+            /** Format: int32 */
+            severity?: number | null;
+            message?: string | null;
+            value?: components["schemas"]["Value"] | null;
+            user?: string | null;
+            station?: string | null;
+            attributes?: Record<string, never> | null;
+            /** @description When KairoX received it. */
+            received: string;
         };
         Schedule: {
             id: string;
@@ -6427,6 +6739,311 @@ export interface operations {
                 };
             };
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Errors"];
+                };
+            };
+        };
+    };
+    save_events: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SaveEvents"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EventsSaved"];
+                };
+            };
+            /** @description On this server's disk until Cassandra is back */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EventsSaved"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Errors"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Errors"];
+                };
+            };
+            /** @description Not installed, or can't save now: try again */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Errors"];
+                };
+            };
+        };
+    };
+    addon_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The events add-on on this server */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Addon"];
+                };
+            };
+        };
+    };
+    addon_install: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddonInstall"];
+            };
+        };
+        responses: {
+            /** @description Started */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AddonChange"];
+                };
+            };
+            /** @description Can't be done now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    addon_remove: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Started */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AddonChange"];
+                };
+            };
+            /** @description Can't be done now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    count_events: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EventCountQuery"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EventCount"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Errors"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Errors"];
+                };
+            };
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Errors"];
+                };
+            };
+        };
+    };
+    query_events: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EventQuery"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EventPage"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Errors"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Errors"];
+                };
+            };
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Errors"];
+                };
+            };
+        };
+    };
+    event_streams: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EventStreams"];
+                };
+            };
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Errors"];
+                };
+            };
+        };
+    };
+    set_event_stream: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                stream: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EventRetention"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EventStream"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Errors"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Errors"];
+                };
+            };
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

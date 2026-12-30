@@ -45,6 +45,7 @@ pub struct Config {
     pub security: SecurityConfig,
     pub jobs: JobsSettings,
     pub connectors: ConnectorSettings,
+    pub events: EventSettings,
     /// Several nodes as one (ADR 0016). Off by default.
     pub cluster: kairox_cluster::ClusterConfig,
     pub compression: CompressionSettings,
@@ -128,6 +129,20 @@ impl Default for ConnectorSettings {
             max_batch_points: kairox_api::connector::DEFAULT_MAX_BATCH_POINTS,
             requests: true,
         }
+    }
+}
+
+/// The optional KairoX Events add-on (ADR 0025).
+#[derive(Debug, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct EventSettings {
+    /// Also write each event as a point of the metric `events`. Default true.
+    pub metric: bool,
+}
+
+impl Default for EventSettings {
+    fn default() -> Self {
+        EventSettings { metric: true }
     }
 }
 
@@ -1051,6 +1066,13 @@ pub fn registry() -> Registry {
             .help("PEM private key for the certificate above."),
     );
 
+    r.section("events", "Events", "Used with the optional KairoX Events add-on, which you install on the Events page.").add(
+        Setting::bool("events.metric", "Events as a time series")
+            .default(true)
+            .live()
+            .help("Also write each saved event as a point with the value 1 to the metric events, with the tags stream, type, category, source and severity. Use it to chart events beside readings. The full record is on the Events page either way."),
+    );
+
     r.section(
         "kafka",
         "Kafka tier",
@@ -1664,6 +1686,7 @@ mod tests {
         let num = |k: &str| reg.get(k).unwrap().default.as_u64().unwrap();
         assert_eq!(num("http.query_queue_timeout_secs"), d.http.query_queue_timeout_secs);
         assert_eq!(reg.get("http.mcp").unwrap().default, json!(d.http.mcp));
+        assert_eq!(reg.get("events.metric").unwrap().default, json!(d.events.metric));
         assert_eq!(num("performance.long_query_wait_secs"), d.performance.long_query_wait_secs);
         assert_eq!(reg.get("performance.beast_mode").unwrap().default, json!(d.performance.beast_mode));
         assert_eq!(num("http.max_clock_drift_secs"), d.http.max_clock_drift_secs);

@@ -8,121 +8,16 @@
 //! - [`FileAuditStore`]: JSON lines in the node's data directory, rotated
 //!   at a size limit (memory backend, single node).
 //! - Cassandra: table `kairos_security.audit_log`, one partition per day,
-//!   rows expire after the retention period (in `kairox-server`).
+//!   rows expire after the retention period (in `kairox-storage-cassandra`).
 //! - [`MemoryAuditStore`]: the newest events in memory (tests).
 
 use async_trait::async_trait;
 use kairox_core::{Error, Result};
-use serde::{Deserialize, Serialize};
+pub use kairox_storage::records::{AuditEvent, AuditQuery, AuditStore, Outcome};
 use std::collections::VecDeque;
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 use tokio::sync::Mutex;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Outcome {
-    Ok,
-    /// Refused: bad credentials or not allowed.
-    Denied,
-    /// Allowed, but failed (bad input, storage error).
-    Failed,
-    /// Recorded before a change ran (`security.audit_required`); replaced
-    /// by the result once it is known. An event still `pending` means the
-    /// change was let through but its result could not be recorded.
-    Pending,
-}
-
-impl Outcome {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Outcome::Ok => "ok",
-            Outcome::Denied => "denied",
-            Outcome::Failed => "failed",
-            Outcome::Pending => "pending",
-        }
-    }
-
-    pub fn parse(s: &str) -> Option<Outcome> {
-        match s {
-            "ok" => Some(Outcome::Ok),
-            "denied" => Some(Outcome::Denied),
-            "failed" => Some(Outcome::Failed),
-            "pending" => Some(Outcome::Pending),
-            _ => None,
-        }
-    }
-
-    /// From an HTTP status code.
-    pub fn from_status(code: u16) -> Outcome {
-        match code {
-            200..=399 => Outcome::Ok,
-            401 | 403 => Outcome::Denied,
-            _ => Outcome::Failed,
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct AuditEvent {
-    /// Identifies the event when it is written twice: first as
-    /// [`Outcome::Pending`] before a change, then with its result, which
-    /// replaces the first (`security.audit_required`). Usually empty.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub id: String,
-    /// Milliseconds since the epoch.
-    pub time: i64,
-    /// `admin`, `user:<name>`, `api_key:<id>` or `anonymous`.
-    pub actor: String,
-    /// Dotted name such as `user.create` or `auth.login`.
-    pub action: String,
-    /// What it acted on (a user name, key id, metric, path), may be empty.
-    #[serde(default)]
-    pub target: String,
-    pub outcome: Outcome,
-    /// Extra facts or the error, may be empty.
-    #[serde(default)]
-    pub detail: String,
-    /// Client IP address, may be empty.
-    #[serde(default)]
-    pub source: String,
-    /// The electronic signature the action was signed with, if any.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub signature: Option<crate::esign::Signature>,
-}
-
-/// Which events to list, newest first.
-#[derive(Debug, Clone)]
-pub struct AuditQuery {
-    /// Milliseconds since the epoch, inclusive.
-    pub from: i64,
-    pub to: i64,
-    pub limit: usize,
-    /// Exact actor.
-    pub actor: Option<String>,
-    /// Action prefix (`user.` or `user.create`).
-    pub action: Option<String>,
-    pub outcome: Option<Outcome>,
-}
-
-impl AuditQuery {
-    pub fn matches(&self, e: &AuditEvent) -> bool {
-        e.time >= self.from
-            && e.time <= self.to
-            && self.actor.as_deref().is_none_or(|a| e.actor == a)
-            && self.action.as_deref().is_none_or(|a| e.action.starts_with(a))
-            && self.outcome.is_none_or(|o| e.outcome == o)
-    }
-}
-
-#[async_trait]
-pub trait AuditStore: Send + Sync {
-    /// Store an event. An event whose `id` (with its `time`) was stored
-    /// before replaces that one.
-    async fn append(&self, e: &AuditEvent) -> Result<()>;
-    /// Matching events, newest first, at most `q.limit`.
-    async fn query(&self, q: &AuditQuery) -> Result<Vec<AuditEvent>>;
-}
 
 /// The newest events in memory.
 pub struct MemoryAuditStore {
@@ -285,6 +180,13 @@ mod tests {
 
     fn all() -> AuditQuery {
         AuditQuery { from: 0, to: i64::MAX, limit: 100, actor: None, action: None, outcome: None }
+    }
+
+    #[tokio::test]
+    async fn stores_pass_conformance() {
+        let dir = tempfile::tempdir().unwrap();
+        kairox_storage::conformance::audit_store(&FileAuditStore::new(dir.path().join("audit.jsonl"), 1 << 20)).await;
+        kairox_storage::conformance::audit_store(&MemoryAuditStore::default()).await;
     }
 
     #[tokio::test]
