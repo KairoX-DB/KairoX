@@ -8,6 +8,9 @@ export function eventTime(iso: string) {
   return `${d.toLocaleDateString()} ${d.toLocaleTimeString(undefined, { hour12: false })}.${String(d.getMilliseconds()).padStart(3, '0')}`
 }
 
+/** What an event is called on a chart, where there is room for a few words. */
+export const eventTitle = (e: EventRecord) => e.message || e.type || e.category || e.source || 'Event'
+
 const FIELDS = ['time', 'stream', 'id', 'source', 'category', 'type', 'severity', 'message', 'value', 'user', 'station'] as const
 
 /** One line per event, times as sent (UTC, microseconds), extra fields as JSON in the last column. */

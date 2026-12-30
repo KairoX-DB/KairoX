@@ -1,6 +1,6 @@
 ---
 title: Events
-description: Save and search what happened in the plant, such as operator actions and system messages, with the optional KairoX Events add-on.
+description: Save and search what happened in the plant, such as operator actions and system messages, and see it on your charts, with the optional KairoX Events add-on.
 ---
 
 A reading says **how much**: the boiler is at 412 °C. An event says **what
@@ -11,10 +11,20 @@ push events to KairoX, and people and dashboards search them there. KairoX
 never makes events itself: it checks no limits and raises no alarms. That
 stays the job of the control system.
 
+:::note[Coming in the next release]
+Events need the next KairoX release and the first release of the add-on.
+:::
+
+![A chart of a boiler's drum level. Lines with labels mark events: the feed water pump stops, the level falls, an alarm is acknowledged, the level is normal again.](../../../assets/events/chart-on.jpg)
+
+The pictures on this page show example data.
+
 ## Install the add-on
 
 1. Open **Events**, then **Add-on**. You need to be an administrator.
 2. Leave the version at `latest` and select **Install**.
+
+![The Add-on page: version latest, disk space for new events, and the Install button.](../../../assets/events/install.jpg)
 
 The add-on runs as a second container, `kairox-events`, beside KairoX. It uses
 the database that KairoX already has, so there is nothing else to set up.
@@ -109,6 +119,8 @@ Open **Events**. The list shows the newest events first and updates by itself.
 You can narrow it by stream, period, words in the message, source and
 severity. Click an event to see everything that was sent with it.
 
+![The Events page: a list of events, with everything that was sent with one of them on the right.](../../../assets/events/viewer.jpg)
+
 **Search further back** reads the next part. **Download list** saves the
 events you see as a CSV file.
 
@@ -141,7 +153,35 @@ All filters are on the
 [add-on's API page](https://github.com/KairoX-DB/Kairox-Events/blob/main/docs/api.md);
 in KairoX, put `/api/v1` before each address.
 
-## Chart events like readings
+## Events on a chart
+
+A chart shows that the level fell. The events show why.
+
+1. Open **Query** and run a query.
+2. Select **Events** above the chart.
+
+Each event in the period of the chart becomes a line with a flag. Point at a
+line to read the event:
+
+![The cursor on the event Feed water pump P7 stopped, with its time and source.](../../../assets/events/chart-hover.jpg)
+
+Click the line to see everything that was sent with it:
+
+![The same chart with the details of the event on the right.](../../../assets/events/chart-detail.jpg)
+
+Select **Events** again to hide them. Your browser remembers the choice, and
+nobody else's chart changes.
+
+![The same chart with events hidden.](../../../assets/events/chart-off.jpg)
+
+- Too many lines? Choose streams, a source or a lowest severity above the
+  chart. A chart shows at most the newest 500 events.
+- When events are close together, some have no words beside them. The cursor
+  still shows them.
+- You see only events of the streams you may read.
+- Your own remarks are [notes](../../api/annotations/), drawn as dashed lines.
+
+## Count events like readings
 
 KairoX also writes each event as one point to the metric **`events`**, so it
 can be charted on the **Query** page and in Grafana, beside readings. The point

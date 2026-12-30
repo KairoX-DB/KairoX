@@ -723,6 +723,21 @@ const topics = {
     ),
     doc: 'guides/events/',
   },
+  queryEvents: {
+    title: 'Events on the chart',
+    body: (
+      <p>
+        Shows what happened while the values changed: a line for each event in the period of the chart. Point at a line
+        to read it, and click it for everything that was sent. The switch only changes what you see.
+      </p>
+    ),
+    example: (
+      <p>
+        The temperature rises at 08:30. The line there says “Setpoint changed to 412.5”, by asha.
+      </p>
+    ),
+    doc: 'guides/events/#events-on-a-chart',
+  },
   eventSeverity: {
     title: 'Severity',
     body: <p>How serious an event is, from 1 to 1000, as the sender said. This shows events at or above your number.</p>,

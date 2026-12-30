@@ -1309,6 +1309,41 @@ a.kx-pack-badge:hover {
     width: 100%;
   }
 }
+.kx-event-tip {
+  position: absolute;
+  top: 60px;
+  z-index: 4;
+  max-width: 280px;
+  padding: 8px 11px;
+  border: 1px solid var(--kx-line);
+  border-radius: 10px;
+  background: var(--kx-popover);
+  color: var(--kx-text);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+.kx-chart-events {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+.kx-chart-with-event {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  gap: 12px;
+}
+.kx-chart-with-event > .kx-chart-box {
+  min-width: 0;
+}
+.kx-chart-with-event > .card {
+  min-height: 0;
+  overflow: auto;
+}
 .kx-cursor-time {
   position: absolute;
   bottom: 4px;
@@ -1999,6 +2034,10 @@ a.kx-pack-badge:hover {
   }
   .kx-q-result {
     flex: none;
+  }
+  .kx-chart-with-event {
+    flex: none;
+    flex-direction: column;
   }
   .kx-chart-box {
     flex: none;

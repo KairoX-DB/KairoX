@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { csv, eventTime } from './format.ts'
+import { csv, eventTime, eventTitle } from './format.ts'
 
 it('writes one line per event and keeps microseconds', () => {
   const text = csv([
@@ -17,4 +17,11 @@ it('writes one line per event and keeps microseconds', () => {
 it('shows milliseconds', () => {
   expect(eventTime('2026-12-29T08:30:00.125001Z')).toMatch(/\.125$/)
   expect(eventTime('nonsense')).toBe('nonsense')
+})
+
+it('names an event by the best thing it has', () => {
+  const e = { stream: 's', id: '1', time: '2026-12-29T08:30:00Z', type: 'Stop', source: 'P7' }
+  expect(eventTitle({ ...e, message: 'Pump stopped' })).toBe('Pump stopped')
+  expect(eventTitle(e)).toBe('Stop')
+  expect(eventTitle({ stream: 's', id: '1', time: e.time })).toBe('Event')
 })
