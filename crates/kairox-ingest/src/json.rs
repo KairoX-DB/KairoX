@@ -29,10 +29,16 @@ use kairox_core::{Point, Quality, Tags, Value, WriteBatch};
 use serde_json::Value as J;
 
 pub fn parse(body: &J) -> Result<Vec<WriteBatch>, Vec<String>> {
+    let (out, errors) = parse_each(body);
+    if errors.is_empty() { Ok(out) } else { Err(errors) }
+}
+
+/// The values that can be stored, and what is wrong with the others.
+pub fn parse_each(body: &J) -> (Vec<WriteBatch>, Vec<String>) {
     let items: Vec<&J> = match body {
         J::Array(a) => a.iter().collect(),
         J::Object(_) => vec![body],
-        _ => return Err(vec!["Invalid json. Expected an array or object of metrics.".into()]),
+        _ => return (Vec::new(), vec!["Invalid json. Expected an array or object of metrics.".into()]),
     };
     let mut errors = Vec::new();
     let mut out = Vec::new();
@@ -162,7 +168,7 @@ pub fn parse(body: &J) -> Result<Vec<WriteBatch>, Vec<String>> {
             out.push(WriteBatch { name: name.to_string(), tags, points });
         }
     }
-    if errors.is_empty() { Ok(out) } else { Err(errors) }
+    (out, errors)
 }
 
 const QUALITY_ERR: &str = "quality must be good, uncertain, bad or an OPC UA status code.";
@@ -218,6 +224,11 @@ fn value(v: &J, ty: Ty) -> Result<Value, &'static str> {
             "false" | "0" => Ok(Value::Bool(false)),
             _ => Err("must be true, false, 0 or 1."),
         },
+        (_, J::Number(n)) if n.as_i64().is_none() && n.is_u64() => {
+            Err("is a whole number above 9223372036854775807; send it as text (\"type\": \"string\").")
+        }
+        // An identifier such as "0042": the number 42 would lose digits.
+        (Ty::Auto, J::String(s)) if crate::leading_zero(s) => text(s),
         (_, J::Number(n)) => n.as_i64().map(Value::Long).or_else(|| n.as_f64().map(Value::Double)).ok_or(NUMBER),
         (Ty::Auto, J::Bool(b)) => Ok(Value::Bool(*b)),
         (Ty::Auto | Ty::Number, J::String(s)) => match crate::parse_number(s) {

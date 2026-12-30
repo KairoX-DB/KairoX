@@ -505,6 +505,9 @@ impl SeriesIndex for KafkaStore {
     async fn tag_values(&self) -> Result<Vec<String>> {
         self.inner.tag_values().await
     }
+    async fn series_kinds(&self, metric: &str, tags: &Tags) -> Result<u8> {
+        self.inner.series_kinds(metric, tags).await
+    }
     async fn series(&self, metric: &str, filter: &TagFilter, start: Timestamp, end: Timestamp) -> Result<Vec<Tags>> {
         self.inner.series(metric, filter, start, end).await
     }

@@ -30,6 +30,7 @@
 //! The API is described in OpenAPI 3.1 ([`openapi`]), served at
 //! `GET /api/v1/openapi.json`.
 
+mod kinds;
 pub mod accounts;
 pub mod admission;
 pub mod alerts;
@@ -154,6 +155,8 @@ pub struct Api {
     /// Last clock drift warning (ms since epoch), to log at most once a minute.
     last_drift_log: std::sync::atomic::AtomicI64,
     cache: kairox_query::cache::QueryCache,
+    /// Kinds of value seen per series ([`kinds`]).
+    kinds: kinds::Seen,
     running: running::Running,
     connectors: connector::Registry,
     /// Cluster membership and routing, when `[cluster]` is on.
@@ -198,6 +201,7 @@ impl Api {
             stamp_server_time: limits.stamp_server_time,
             settings: Default::default(),
             last_drift_log: Default::default(),
+            kinds: Default::default(),
             running: Default::default(),
             connectors: Default::default(),
             join: Default::default(),
@@ -574,9 +578,11 @@ pub(crate) type AccessExt = Option<axum::Extension<auth::Access>>;
 async fn write(State(api): State<Ctx>, access: AccessExt, body: Bytes) -> Response {
     let m = &api.metrics;
     m.write_requests.fetch_add(1, Relaxed);
-    let batches = match parse_json(&body)
-        .and_then(|b| kairox_ingest::json::parse(&b).map_err(|e| errors(StatusCode::BAD_REQUEST, e)))
-    {
+    let (batches, refused) = match parse_json(&body).map(|b| kairox_ingest::json::parse_each(&b)) {
+        Ok((b, e)) if b.is_empty() && !e.is_empty() => {
+            m.write_rejected.fetch_add(1, Relaxed);
+            return errors(StatusCode::BAD_REQUEST, e);
+        }
         Ok(b) => b,
         Err(r) => {
             m.write_rejected.fetch_add(1, Relaxed);
@@ -596,7 +602,11 @@ async fn write(State(api): State<Ctx>, access: AccessExt, body: Bytes) -> Respon
     if let Err(r) = api.check_ingest_rate(&access, &batches) {
         return r;
     }
+    let warnings = api.kinds.note(api.store.as_ref(), &batches).await;
     match api.ingest(batches).await {
+        // The good values are stored, as in KairosDB; the others are named.
+        Ok(_) if !refused.is_empty() => errors(StatusCode::BAD_REQUEST, refused),
+        Ok(_) if !warnings.is_empty() => Json(json!({ "warnings": warnings })).into_response(),
         Ok(_) => StatusCode::NO_CONTENT.into_response(),
         Err(e) => storage_error(e),
     }
@@ -876,6 +886,7 @@ async fn delete_points(State(api): State<Ctx>, caller: Caller, access: AccessExt
     let place = Place::default();
     let run = kairox_query::delete_with(store.as_ref(), req, now_ms(), api.env());
     match run_query(&api, info, &place, run).await {
+        Ok(()) if { api.kinds.forget(); false } => unreachable!(),
         Ok(()) => auth::noted(StatusCode::NO_CONTENT.into_response(), Some(names.join(", ")), ""),
         Err(r) => r,
     }
@@ -905,6 +916,7 @@ async fn delete_metric(State(api): State<Ctx>, access: AccessExt, Path(name): Pa
     match live::store(&api).delete_metric(&name).await {
         Ok(()) => {
             api.cache.invalidate(&name);
+            api.kinds.forget();
             StatusCode::NO_CONTENT.into_response()
         }
         Err(e) => storage_error(e),

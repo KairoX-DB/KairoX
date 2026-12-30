@@ -40,7 +40,7 @@
 
 use async_trait::async_trait;
 use futures::{StreamExt, TryStreamExt, stream};
-use kairox_core::{Error, Point, Quality, Result, Tags, Timestamp, Value, WriteBatch};
+use kairox_core::{Error, Point, kinds, Quality, Result, Tags, Timestamp, Value, WriteBatch};
 use kairox_storage::stream::{Chunk, SeriesStream, Wins, overlay};
 use kairox_storage::{MetaStore, PointStore, ScanOptions, SeriesData, SeriesIndex, ServiceKeyStore, TagFilter};
 use roaring::RoaringTreemap;
@@ -426,6 +426,9 @@ struct Stmts {
     ins_series_row: PreparedStatement,
     ins_point: PreparedStatement,
     ins_string: PreparedStatement,
+    /// `(series_id, row_time, ts, v, write time)`.
+    ins_point_at: PreparedStatement,
+    sel_kinds: PreparedStatement,
     sel_series_shard: PreparedStatement,
     sel_series_one: PreparedStatement,
     sel_tag_index: PreparedStatement,
@@ -503,7 +506,8 @@ pub fn audit_day(time_ms: i64) -> i64 {
 #[derive(Default)]
 struct Caches {
     since: Option<Instant>,
-    series: HashSet<i64>,
+    /// The kinds written for each series ([`kinds`]).
+    series: HashMap<i64, u8>,
     rows: HashSet<(i64, i64)>,
     strings: HashSet<(&'static str, String)>,
 }
@@ -1208,8 +1212,26 @@ async fn connect(cfg: &CassandraConfig) -> Result<Connected> {
     };
     let (w, r) = (&write, &read);
     let st = Stmts {
-        ins_series: prep(format!("INSERT INTO {ks}.series (metric, shard, series_id, tags) VALUES (?, ?, ?, ?)"), w)
-            .await?,
+        ins_series: prep(
+            format!(
+                "INSERT INTO {ks}.series (metric, shard, series_id, tags, k_number, k_bool, k_text) \
+                 VALUES (?, ?, ?, ?, ?, ?, ?)"
+            ),
+            w,
+        )
+        .await?,
+        ins_point_at: prep(
+            format!("INSERT INTO {ks}.points (series_id, row_time, ts, v) VALUES (?, ?, ?, ?) USING TIMESTAMP ?"),
+            w,
+        )
+        .await?,
+        sel_kinds: prep(
+            format!(
+                "SELECT k_number, k_bool, k_text FROM {ks}.series WHERE metric = ? AND shard = ? AND series_id = ?"
+            ),
+            w,
+        )
+        .await?,
         ins_tag_index: prep(
             format!("INSERT INTO {ks}.tag_index (metric, tag_key, tag_value, series_id) VALUES (?, ?, ?, ?)"),
             w,
@@ -1318,7 +1340,80 @@ async fn connect(cfg: &CassandraConfig) -> Result<Connected> {
         .await?,
     };
     tracing::info!(contact_points = ?cfg.contact_points, keyspace = %ks, "connected to cassandra");
-    Ok(Connected { session, st, write })
+    let c = Connected { session, st, write };
+    if cfg.create_schema {
+        note_old_kinds(&c, ks).await?;
+    }
+    Ok(c)
+}
+
+/// Once per database: mark the series written before kinds were noted that
+/// hold numbers, so that a text arriving next does not make them text. A
+/// block holds only numbers; else the first rows of each partition tell.
+async fn note_old_kinds(c: &Connected, ks: &str) -> Result<()> {
+    let s = &c.session;
+    let done = format!("SELECT value FROM {ks}.metadata WHERE service = '_kinds' AND service_key = 'db' AND key = 'done'");
+    let r = s.query_unpaged(done, &[]).await.map_err(unavailable)?.into_rows_result().map_err(err)?;
+    if r.rows_num() > 0 {
+        return Ok(());
+    }
+    let mut all = s
+        .query_iter(format!("SELECT metric, shard, series_id, k_number, k_bool, k_text FROM {ks}.series"), &[])
+        .await
+        .map_err(unavailable)?
+        .rows_stream::<(String, i32, i64, Option<bool>, Option<bool>, Option<bool>)>()
+        .map_err(err)?;
+    let mut old = Vec::new();
+    while let Some(r) = all.next().await {
+        let (m, shard, id, n, b, t) = r.map_err(row_err)?;
+        if n.or(b).or(t).is_none() {
+            old.push((m, shard, id));
+        }
+    }
+    let marked = old.len();
+    stream::iter(old)
+        .map(|(m, shard, id)| async move {
+            let mut held = 0;
+            let mut parts = s
+                .execute_iter(c.st.sel_series_rows_all.clone(), (id,))
+                .await
+                .map_err(unavailable)?
+                .rows_stream::<(i64,)>()
+                .map_err(err)?;
+            while let Some(r) = parts.next().await {
+                let row = r.map_err(row_err)?.0;
+                if held & kinds::NUMBER != 0 {
+                    break;
+                }
+                let q = format!("SELECT block_start FROM {ks}.point_blocks WHERE series_id = ? AND row_time = ? LIMIT 1");
+                let b = s.query_unpaged(q, (id, row)).await.map_err(unavailable)?.into_rows_result().map_err(err)?;
+                if b.rows_num() > 0 {
+                    held |= kinds::NUMBER;
+                }
+                let q = format!("SELECT ts, v FROM {ks}.points WHERE series_id = ? AND row_time = ? LIMIT 5000");
+                let p = s.query_unpaged(q, (id, row)).await.map_err(unavailable)?.into_rows_result().map_err(err)?;
+                for r in p.rows::<(i64, Vec<u8>)>().map_err(err)? {
+                    let (ts, v) = r.map_err(err)?;
+                    held |= decode_value(ts, &v).map_or(0, |p| p.value.kind());
+                }
+            }
+            for (bit, col) in [(kinds::NUMBER, "k_number"), (kinds::BOOL, "k_bool"), (kinds::TEXT, "k_text")] {
+                if held & bit != 0 {
+                    let q = format!(
+                        "INSERT INTO {ks}.series (metric, shard, series_id, {col}) VALUES (?, ?, ?, true)"
+                    );
+                    s.query_unpaged(q, (m.as_str(), shard, id)).await.map_err(unavailable)?;
+                }
+            }
+            Ok::<_, Error>(())
+        })
+        .buffer_unordered(64)
+        .try_collect::<Vec<()>>()
+        .await?;
+    let q = format!("INSERT INTO {ks}.metadata (service, service_key, key, value) VALUES ('_kinds', 'db', 'done', '1')");
+    s.query_unpaged(q, &[]).await.map_err(unavailable)?;
+    tracing::info!(series = marked, "noted the kinds of value of older series");
+    Ok(())
 }
 
 async fn create_schema(session: &Session, cfg: &CassandraConfig) -> Result<()> {
@@ -1341,6 +1436,8 @@ async fn create_schema(session: &Session, cfg: &CassandraConfig) -> Result<()> {
             "CREATE TABLE IF NOT EXISTS {ks}.series (metric text, shard int, series_id bigint, \
              tags frozen<map<text, text>>, PRIMARY KEY ((metric, shard), series_id))"
         ),
+        // The kinds of value a series has held; columns only ever turn true.
+        format!("ALTER TABLE {ks}.series ADD IF NOT EXISTS (k_number boolean, k_bool boolean, k_text boolean)"),
         format!(
             "CREATE TABLE IF NOT EXISTS {ks}.tag_index (metric text, tag_key text, tag_value text, \
              series_id bigint, PRIMARY KEY ((metric, tag_key, tag_value), series_id))"
@@ -1398,6 +1495,20 @@ impl SeriesIndex for CassandraStore {
         self.strings(KIND_TAG_VALUE).await
     }
 
+    async fn series_kinds(&self, metric: &str, tags: &Tags) -> Result<u8> {
+        let c = self.conn().await?;
+        let id = series_id(metric, tags);
+        let r = c.session.execute_unpaged(&c.st.sel_kinds, (metric, shard_of(id), id)).await.map_err(unavailable)?;
+        let row = r
+            .into_rows_result()
+            .map_err(err)?
+            .maybe_first_row::<(Option<bool>, Option<bool>, Option<bool>)>()
+            .map_err(err)?;
+        let Some((n, b, t)) = row else { return Ok(0) };
+        let bit = |v: Option<bool>, k| if v == Some(true) { k } else { 0 };
+        Ok(bit(n, kinds::NUMBER) | bit(b, kinds::BOOL) | bit(t, kinds::TEXT))
+    }
+
     async fn series(&self, metric: &str, filter: &TagFilter, start: Timestamp, end: Timestamp) -> Result<Vec<Tags>> {
         if start > end {
             return Ok(Vec::new());
@@ -1422,7 +1533,7 @@ impl PointStore for CassandraStore {
     async fn write(&self, batches: Vec<WriteBatch>) -> Result<()> {
         let c = self.conn().await?;
         // Stage 1: index entries this node has not written recently.
-        let mut new_series: HashMap<i64, (&str, &Tags)> = HashMap::new();
+        let mut new_series: HashMap<i64, (&str, &Tags, u8)> = HashMap::new();
         let mut new_rows: HashSet<(i64, i64)> = HashSet::new();
         let mut new_strings: HashSet<(&'static str, String)> = HashSet::new();
         let mut parts: HashMap<(i64, i64), Vec<Point>> = HashMap::new();
@@ -1430,8 +1541,10 @@ impl PointStore for CassandraStore {
             let caches = self.caches();
             for b in &batches {
                 let id = series_id(&b.name, &b.tags);
-                if !caches.series.contains(&id) {
-                    new_series.insert(id, (&b.name, &b.tags));
+                let held = b.points.iter().fold(0, |k, p| k | p.value.kind());
+                let known = caches.series.get(&id).copied();
+                if known.is_none_or(|k| held & !k != 0) {
+                    new_series.entry(id).or_insert((&b.name, &b.tags, 0)).2 |= held;
                     for s in std::iter::once((KIND_METRIC, b.name.as_str()))
                         .chain(b.tags.keys().map(|k| (KIND_TAG_NAME, k.as_str())))
                         .chain(b.tags.values().map(|v| (KIND_TAG_VALUE, v.as_str())))
@@ -1455,9 +1568,16 @@ impl PointStore for CassandraStore {
         let st = &c.st;
         let s = &c.session;
         let mut index: Vec<std::pin::Pin<Box<dyn Future<Output = Result<()>> + Send + '_>>> = Vec::new();
-        for (&id, &(metric, tags)) in &new_series {
+        for (&id, &(metric, tags, held)) in &new_series {
             index.push(Box::pin(async move {
-                s.execute_unpaged(&st.ins_series, (metric, shard_of(id), id, tags)).await.map_err(unavailable)?;
+                use scylla::value::MaybeUnset::{Set, Unset};
+                let k = |bit| if held & bit != 0 { Set(true) } else { Unset };
+                s.execute_unpaged(
+                    &st.ins_series,
+                    (metric, shard_of(id), id, tags, k(kinds::NUMBER), k(kinds::BOOL), k(kinds::TEXT)),
+                )
+                .await
+                .map_err(unavailable)?;
                 Ok(())
             }));
             for (k, v) in tags {
@@ -1484,7 +1604,9 @@ impl PointStore for CassandraStore {
         self.run(index).await?;
         {
             let mut caches = self.caches();
-            caches.series.extend(new_series.keys());
+            for (id, (_, _, held)) in &new_series {
+                *caches.series.entry(*id).or_default() |= held;
+            }
             caches.rows.extend(new_rows);
             caches.strings.extend(new_strings);
         }

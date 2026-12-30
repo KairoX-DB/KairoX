@@ -47,8 +47,39 @@ impl Value {
         !matches!(self, Value::Text(_))
     }
 
+    /// The kind of value as a bit: numbers, booleans, text (see [`kinds`]).
+    pub fn kind(&self) -> u8 {
+        match self {
+            Value::Long(_) | Value::Double(_) => kinds::NUMBER,
+            Value::Bool(_) => kinds::BOOL,
+            Value::Text(_) => kinds::TEXT,
+        }
+    }
+
     pub fn text(s: &str) -> Value {
         Value::Text(s.into())
+    }
+}
+
+/// The kinds of value a series has held, as a set of bits. Sets are only
+/// ever joined, so every server arrives at the same one in any order.
+pub mod kinds {
+    pub const NUMBER: u8 = 1;
+    pub const BOOL: u8 = 2;
+    pub const TEXT: u8 = 4;
+
+    /// What a series that held these kinds is: a number series once it held
+    /// a number, else on/off, else text.
+    pub fn main(set: u8) -> u8 {
+        [NUMBER, BOOL, TEXT].into_iter().find(|k| set & k != 0).unwrap_or(0)
+    }
+
+    pub fn name(kind: u8) -> &'static str {
+        match kind {
+            NUMBER => "number",
+            BOOL => "boolean",
+            _ => "text",
+        }
     }
 }
 

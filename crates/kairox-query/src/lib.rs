@@ -31,7 +31,7 @@ use agg::{Aggregator, AggregatorSpec, is_gap};
 use fold::Fold;
 use futures::{StreamExt, TryStreamExt};
 use group::Grouper;
-use kairox_core::{Point, Quality, RelTime, Tags, Value, WriteBatch};
+use kairox_core::{kinds, Point, Quality, RelTime, Tags, Value, WriteBatch};
 use kairox_storage::{ScanOptions, SeriesData, Storage, TagFilter};
 use serde::Deserialize;
 use serde_json::{Map, Value as J, json};
@@ -91,6 +91,10 @@ pub struct MetricQuery {
     /// series per time bucket (see [`across`]).
     pub across_series: Option<across::AcrossSpec>,
     pub limit: Option<usize>,
+    /// KairoX extension: raw queries also return the values set aside
+    /// because the series mainly holds another kind.
+    #[serde(default)]
+    pub include_set_aside: bool,
     pub order: Option<String>,
     /// KairoX extension: `[timestamp, value, quality]` triples (raw queries only).
     #[serde(default)]
@@ -439,6 +443,9 @@ async fn fold_metric<S: Storage + ?Sized>(
                 counted.fetch_add(f.read - had, std::sync::atomic::Ordering::Relaxed);
                 read.count_streamed(f.read - had)?;
             }
+            if f.odd {
+                return Err(QueryError::Storage(kairox_core::Error::Unavailable("odd".into())));
+            }
             let points = f.read;
             let mut values = f.finish();
             if across.is_empty() {
@@ -490,6 +497,7 @@ struct Group {
     /// series (tag) order; KairosDB leaves that order undefined (heap merge).
     points: Vec<group::Pt>,
     series: usize,
+    kind: u8,
 }
 
 async fn run_metric<S: Storage + ?Sized>(
@@ -545,6 +553,17 @@ async fn run_metric<S: Storage + ?Sized>(
     if read.max_points.is_some() {
         read.count(data.iter().map(|sd| sd.points.len() as u64).sum())?;
     }
+    let group_of = |tags: &Tags| -> Vec<Option<String>> { group_tags.iter().map(|g| tags.get(g).cloned()).collect() };
+    // What each group is: a number group once one of its series held a number.
+    let mut held: BTreeMap<Vec<Option<String>>, u8> = BTreeMap::new();
+    for sd in data.iter() {
+        let mut k = sd.points.iter().fold(0, |k, p| k | p.value.kind());
+        if k & !kinds::NUMBER != 0 && k & kinds::NUMBER == 0 {
+            k |= store.series_kinds(&m.name, &sd.tags).await?;
+        }
+        *held.entry(group_of(&sd.tags)).or_default() |= k;
+    }
+    let mut aside: BTreeMap<(u8, u8), (usize, String)> = BTreeMap::new();
     for sd in data.iter() {
         let tags = &sd.tags;
         let key: Vec<Option<String>> = group_tags.iter().map(|g| tags.get(g).cloned()).collect();
@@ -553,15 +572,39 @@ async fn run_metric<S: Storage + ?Sized>(
             tags: BTreeMap::new(),
             points: Vec::new(),
             series: 0,
+            kind: 0,
         });
         for (k, v) in tags {
             g.tags.entry(k.clone()).or_default().insert(v.clone());
         }
         let rank = g.series;
         g.series += 1;
-        g.points.extend(sd.points.iter().map(|p| (p.ts, rank, p.value.clone(), p.quality, p.server_ts)));
+        let main = kinds::main(held.get(&group_of(tags)).copied().unwrap_or(0));
+        let odd = |p: &&Point| p.value.kind() != main;
+        if !m.include_set_aside {
+            for p in sd.points.iter().filter(odd) {
+                let e = aside.entry((main, p.value.kind())).or_default();
+                e.0 += 1;
+                if e.1.is_empty() {
+                    e.1 = json!(p.value).to_string().chars().take(60).collect();
+                }
+            }
+        }
+        g.kind = main;
+        g.points.extend(sd.points.iter().filter(|p| m.include_set_aside || !odd(p)).map(|p| (p.ts, rank, p.value.clone(), p.quality, p.server_ts)));
     }
 
+    for ((main, kind), (n, example)) in aside {
+        answers.warnings.push(format!(
+            "{}: {n} {} values set aside (for example {example}): this is a {} series. A raw query with \"include_set_aside\": true returns them",
+            m.name,
+            kinds::name(kind),
+            kinds::name(main)
+        ));
+    }
+    if aggs.iter().any(|a| !a.takes_text()) && groups.values().any(|g| g.kind == kinds::TEXT) {
+        answers.warnings.push(format!("{}: holds text, so an aggregator that needs numbers has no result", m.name));
+    }
     for (_, mut g) in groups {
         g.points.sort_unstable_by_key(|p| (p.0, p.1));
         let mut points = std::mem::take(&mut g.points);
@@ -583,6 +626,11 @@ async fn run_metric<S: Storage + ?Sized>(
         for (sub_key, points) in group::split(groupers, points) {
             let mut group_by: Vec<J> = groupers.iter().zip(&sub_key).map(|(gr, k)| gr.describe(*k)).collect();
             group_by.extend(group_by_tail(&group_tags, &g.key));
+            if g.kind == kinds::TEXT && aggs.is_empty()
+                && let Some(t) = group_by.last_mut()
+            {
+                *t = json!({"name": "type", "type": "text"});
+            }
             if !across.is_empty() {
                 answers.combined(&g.key, &tags, group_by, Combined::new(aggs, points, start, end));
                 continue;
@@ -600,12 +648,13 @@ struct Answers<'a> {
     desc: bool,
     results: Vec<J>,
     saves: Vec<WriteBatch>,
+    warnings: Vec<String>,
 }
 
 impl<'a> Answers<'a> {
     fn new(plan: &'a MetricPlan<'a>) -> Self {
         let desc = plan.query.order.as_deref() == Some("desc");
-        Answers { plan, desc, results: Vec::new(), saves: Vec::new() }
+        Answers { plan, desc, results: Vec::new(), saves: Vec::new(), warnings: Vec::new() }
     }
 
     /// One result per `across_series` aggregator.
@@ -656,7 +705,11 @@ impl<'a> Answers<'a> {
         if !self.saves.is_empty() {
             store.write(self.saves).await?;
         }
-        Ok(object([("sample_size", J::from(sample_size)), ("results", J::Array(self.results))]))
+        let mut out = object([("sample_size", J::from(sample_size)), ("results", J::Array(self.results))]);
+        if !self.warnings.is_empty() {
+            out["warnings"] = json!(self.warnings);
+        }
+        Ok(out)
     }
 }
 

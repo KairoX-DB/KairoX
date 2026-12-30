@@ -33,6 +33,10 @@ const KIND_LONG: u8 = 0;
 const KIND_DOUBLE: u8 = 1;
 const FLAG_QUALITY: u8 = 1;
 const FLAG_SERVER_TS: u8 = 2;
+/// Kind double only: one bit per point follows, set for a long.
+const FLAG_LONGS: u8 = 4;
+/// Longs up to this size are exact as doubles.
+const EXACT: u64 = 1 << 53;
 /// Most points in one block. Windows with more stay one row per point.
 pub const MAX_POINTS: usize = 500_000;
 
@@ -218,17 +222,19 @@ pub fn encode(points: &[Point]) -> Result<Vec<u8>, NotPacked> {
     if points.len() > MAX_POINTS {
         return Err(NotPacked::TooMany);
     }
-    let kind = match first.value {
-        Value::Long(_) => KIND_LONG,
-        Value::Double(_) => KIND_DOUBLE,
-        _ => return Err(NotPacked::Kind),
-    };
+    if points.iter().any(|p| !matches!(p.value, Value::Long(_) | Value::Double(_))) {
+        return Err(NotPacked::Kind);
+    }
+    let longs = points.iter().filter(|p| matches!(p.value, Value::Long(_))).count();
+    let kind = if longs == points.len() { KIND_LONG } else { KIND_DOUBLE };
     let mut flags = 0;
-    for (i, p) in points.iter().enumerate() {
-        match (&p.value, kind) {
-            (Value::Long(_), KIND_LONG) | (Value::Double(_), KIND_DOUBLE) => {}
-            _ => return Err(NotPacked::Kind),
+    if kind == KIND_DOUBLE && longs > 0 {
+        if points.iter().any(|p| matches!(p.value, Value::Long(v) if v.unsigned_abs() > EXACT)) {
+            return Err(NotPacked::Kind);
         }
+        flags |= FLAG_LONGS;
+    }
+    for (i, p) in points.iter().enumerate() {
         if i > 0 && p.ts <= points[i - 1].ts {
             return Err(NotPacked::Order);
         }
@@ -273,6 +279,7 @@ pub fn encode(points: &[Point]) -> Result<Vec<u8>, NotPacked> {
         _ => {
             let v = |p: &Point| match p.value {
                 Value::Double(v) => v.to_bits(),
+                Value::Long(v) => (v as f64).to_bits(),
                 _ => 0,
             };
             let mut prev = v(first);
@@ -329,6 +336,11 @@ pub fn encode(points: &[Point]) -> Result<Vec<u8>, NotPacked> {
             }
         }
     }
+    if flags & FLAG_LONGS != 0 {
+        for p in points {
+            w.bit(matches!(p.value, Value::Long(_)));
+        }
+    }
     Ok(w.out)
 }
 
@@ -338,8 +350,8 @@ enum Column {
     Doubles(Vec<f64>),
 }
 
-/// Quality and server timestamp per point.
-type Extras = (Vec<Quality>, Vec<Option<Timestamp>>);
+/// Quality and server timestamp per point; which doubles were longs.
+type Extras = (Vec<Quality>, Vec<Option<Timestamp>>, Vec<bool>);
 
 /// Decode a block written by [`encode`].
 pub fn decode(buf: &[u8]) -> Result<Vec<Point>, BlockError> {
@@ -349,7 +361,7 @@ pub fn decode(buf: &[u8]) -> Result<Vec<Point>, BlockError> {
 /// Decode a block written by [`encode`], plain numbers as columns.
 pub fn decode_chunk(buf: &[u8]) -> Result<Chunk, BlockError> {
     let (ts, column, extras) = decode_columns(buf)?;
-    let Some((quality, server)) = extras else {
+    let Some((quality, server, longs)) = extras else {
         return Ok(match column {
             Column::Longs(v) => Chunk::Longs(ts, v),
             Column::Doubles(v) => Chunk::Doubles(ts, v),
@@ -357,7 +369,10 @@ pub fn decode_chunk(buf: &[u8]) -> Result<Chunk, BlockError> {
     };
     let values: Vec<Value> = match column {
         Column::Longs(v) => v.into_iter().map(Value::Long).collect(),
-        Column::Doubles(v) => v.into_iter().map(Value::Double).collect(),
+        Column::Doubles(v) if longs.is_empty() => v.into_iter().map(Value::Double).collect(),
+        Column::Doubles(v) => {
+            v.into_iter().zip(longs).map(|(v, l)| if l { Value::Long(v as i64) } else { Value::Double(v) }).collect()
+        }
     };
     let points = ts.into_iter().zip(values).zip(quality).zip(server);
     Ok(Chunk::Points(
@@ -374,7 +389,7 @@ fn decode_columns(buf: &[u8]) -> Result<(Vec<Timestamp>, Column, Option<Extras>)
     }
     let kind = buf[1];
     let flags = buf[2];
-    if kind > KIND_DOUBLE || flags & !(FLAG_QUALITY | FLAG_SERVER_TS) != 0 {
+    if kind > KIND_DOUBLE || flags & !(FLAG_QUALITY | FLAG_SERVER_TS | FLAG_LONGS) != 0 {
         return Err(BlockError("unknown kind or flags"));
     }
     let mut pos = 3;
@@ -472,7 +487,14 @@ fn decode_columns(buf: &[u8]) -> Result<(Vec<Timestamp>, Column, Option<Extras>)
                 }
             }
         }
-        Some((quality, server))
+        let mut longs = Vec::new();
+        if flags & FLAG_LONGS != 0 {
+            longs.reserve(n);
+            for _ in 0..n {
+                longs.push(r.bit()?);
+            }
+        }
+        Some((quality, server, longs))
     };
     // Only the padding of the last byte may be left.
     if r.end - r.pos >= 8 {

@@ -65,13 +65,21 @@ impl CassandraStore {
             stats.kept_rows += n;
             return Ok(());
         }
+        // Text and booleans stay rows, next to the block of the numbers.
+        let is_odd = |p: &Point| p.value.kind() != kairox_core::kinds::NUMBER;
+        let odd: Vec<Point> = hour.points.iter().filter(|p| is_odd(p)).cloned().collect();
+        if odd.len() as u64 == n {
+            stats.kept_rows += n;
+            return Ok(());
+        }
         let end = hour.start + BLOCK_WIDTH - 1;
         let old = crate::read_blocks(c, &c.st.sel_blocks_q, id, row, hour.start, end).await?;
         let (old_bytes, old_points) = match old.into_iter().find(|b| b.0 == hour.start) {
             Some((_, data, pts)) => (data.len() as u64, pts),
             None => (0, vec![]),
         };
-        let merged = merge_points(hour.points, old_points);
+        let mut merged = merge_points(hour.points, old_points);
+        merged.retain(|p| !is_odd(p));
         let enc = match blocks::encode(&merged) {
             Ok(e) => e,
             Err(NotPacked::Kind | NotPacked::TooMany | NotPacked::Order | NotPacked::Empty) => {
@@ -90,11 +98,20 @@ impl CassandraStore {
                 stats.skipped += 1;
                 return Ok(());
             }
+            let t_del = t_read - self.pack_margin_micros.load(std::sync::atomic::Ordering::Relaxed);
+            // Written again just past the delete below, so they survive it;
+            // a later overwrite or delete still wins.
+            for p in &odd {
+                c.session
+                    .execute_unpaged(&c.st.ins_point_at, (id, row, p.ts, crate::encode_value(p), t_del + 1))
+                    .await
+                    .map_err(unavailable)?;
+            }
             c.session
                 .execute_unpaged(
                     &c.st.del_points_before,
                     (
-                        t_read - self.pack_margin_micros.load(std::sync::atomic::Ordering::Relaxed),
+                        t_del,
                         id,
                         row,
                         hour.start,
@@ -105,7 +122,8 @@ impl CassandraStore {
                 .map_err(unavailable)?;
         }
         stats.windows += 1;
-        stats.points += n;
+        stats.points += n - odd.len() as u64;
+        stats.kept_rows += odd.len() as u64;
         stats.row_bytes += hour.bytes + old_bytes;
         stats.block_bytes += enc.len() as u64;
         Ok(())

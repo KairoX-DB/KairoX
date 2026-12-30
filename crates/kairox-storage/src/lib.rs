@@ -135,6 +135,12 @@ pub trait SeriesIndex: Send + Sync {
     /// Every tag value ever written, sorted.
     async fn tag_values(&self) -> Result<Vec<String>>;
 
+    /// The kinds of value one series has held ([`kairox_core::kinds`]); 0
+    /// when the backend does not note them.
+    async fn series_kinds(&self, _metric: &str, _tags: &Tags) -> Result<u8> {
+        Ok(0)
+    }
+
     /// Tag sets of the series of `metric` that pass `filter` and may hold
     /// data in `[start, end]`. Backends may answer at a coarser time
     /// granularity than single points (KairosDB does the same).

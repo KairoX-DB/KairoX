@@ -183,6 +183,9 @@ impl SeriesIndex for ScopedStore {
         Ok(set.into_iter().collect())
     }
 
+    async fn series_kinds(&self, metric: &str, tags: &Tags) -> Result<u8> {
+        self.inner.series_kinds(metric, tags).await
+    }
     async fn series(&self, metric: &str, filter: &TagFilter, start: Timestamp, end: Timestamp) -> Result<Vec<Tags>> {
         let scope = self.acl.scope(metric, false);
         if scope.is_all() {

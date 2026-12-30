@@ -180,6 +180,9 @@ impl SeriesIndex for LiveStore {
     async fn tag_values(&self) -> Result<Vec<String>> {
         self.0.store.tag_values().await
     }
+    async fn series_kinds(&self, metric: &str, tags: &Tags) -> Result<u8> {
+        self.0.store.series_kinds(metric, tags).await
+    }
     async fn series(&self, metric: &str, filter: &TagFilter, start: Timestamp, end: Timestamp) -> Result<Vec<Tags>> {
         self.0.store.series(metric, filter, start, end).await
     }

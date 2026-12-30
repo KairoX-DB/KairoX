@@ -26,6 +26,11 @@ pub(crate) fn check_len(what: &str, s: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Digits only, with a zero in front of others.
+pub(crate) fn leading_zero(s: &str) -> bool {
+    s.len() > 1 && s.starts_with('0') && s.bytes().all(|b| b.is_ascii_digit())
+}
+
 /// Parse a number; NaN and infinities are rejected like in KairosDB.
 pub(crate) fn parse_number(s: &str) -> Option<kairox_core::Value> {
     use kairox_core::Value;

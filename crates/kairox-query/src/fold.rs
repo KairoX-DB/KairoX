@@ -41,6 +41,8 @@ pub struct Fold {
     /// Points of the open bucket, for the kinds that need all of them.
     held: Vec<(i64, Value)>,
     out: Vec<(i64, Value)>,
+    /// A value that is not a number came by: read the kinds of the series.
+    pub odd: bool,
     /// Points seen, those of bad quality included.
     pub read: u64,
 }
@@ -58,6 +60,7 @@ impl Fold {
             open: None,
             held: Vec::new(),
             out: Vec::new(),
+            odd: false,
             read: 0,
         })
     }
@@ -70,6 +73,7 @@ impl Fold {
             Chunk::Doubles(ts, v) => self.numbers(&ts, &v, |v| *v, |v| Value::Double(*v)),
             Chunk::Points(points) => {
                 for p in points {
+                    self.odd |= p.value.kind() != kairox_core::kinds::NUMBER;
                     if p.quality != Quality::Bad && (self.takes_text || p.value.is_numeric()) {
                         self.numbers(&[p.ts], &[p.value], Value::as_f64, Value::clone);
                     }

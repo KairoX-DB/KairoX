@@ -1058,6 +1058,20 @@ impl<S: Storage + 'static> SeriesIndex for BufferedStore<S> {
         let tail = self.tail_snapshot();
         Ok(with_tail_names(self.inner.tag_values().await?, &tail, |b| b.tags.values().map(String::as_str).collect()))
     }
+    async fn series_kinds(&self, metric: &str, tags: &Tags) -> Result<u8> {
+        let tail = self.tail_snapshot();
+        let held = tail
+            .iter()
+            .flat_map(|r| r.iter())
+            .filter(|b| b.name == metric && b.tags == *tags)
+            .flat_map(|b| &b.points)
+            .fold(0, |k, p| k | p.value.kind());
+        match self.inner.series_kinds(metric, tags).await {
+            Ok(k) => Ok(k | held),
+            Err(Error::Unavailable(_)) => Ok(held),
+            Err(e) => Err(e),
+        }
+    }
     async fn series(&self, metric: &str, filter: &TagFilter, start: Timestamp, end: Timestamp) -> Result<Vec<Tags>> {
         let tail = self.tail_snapshot();
         let mut out = self.inner.series(metric, filter, start, end).await?;
