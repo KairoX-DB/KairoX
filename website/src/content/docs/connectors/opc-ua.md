@@ -45,8 +45,8 @@ names, also not for 10,000 variables.
 
 If your server reports alarms, set **Alarms and events** to **Record alarms**
 under **Servers, Edit**. Every step is then saved in KairoX: raised,
-acknowledged and by whom, cleared. KairoX needs the
-[Events add-on](../../guides/events/) for this.
+acknowledged and by whom, cleared. [Alarms](../../guides/alarms/) shows how to
+look at them, and the add-on that KairoX needs for this.
 
 The connector never acknowledges an alarm. Operators do that on their usual
 screen.

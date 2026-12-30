@@ -97,7 +97,7 @@ const reports: { title: string; body: string; href: string; when: string; icon: 
   {
     title: 'OPC UA alarms',
     when: 'Dec 2026',
-    body: 'Alarms compared with what a second OPC UA client saw, while the connector was killed, the storage went away and the server restarted: none of 166 steps missing.',
+    body: 'Every part stopped in turn while alarms arrived, from the OPC UA server to Cassandra: none of 409 alarm steps missing. With the script to repeat it.',
     href: '/benchmarks/opcua-alarms/',
     icon: 'M6 16V11a6 6 0 0 1 12 0v5l2 2H4zM10 21h4',
   },

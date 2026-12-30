@@ -1,25 +1,35 @@
 ---
 title: "Test report: OPC UA alarms"
-description: "Alarms of a simulated OPC UA server compared with what was saved, while the connector was killed, the storage went away and the server restarted."
+description: "None of 409 alarm steps missing while we stopped the connector, KairoX, the Events add-on, Cassandra and the OPC UA server in turn. With the script to repeat it."
 template: splash
 ---
 
-**Result: none of 166 alarm steps was missing**, and after each part the list of
-open alarms was the same as the server's. We killed the connector, made the
-storage unreachable and restarted the OPC UA server while alarms arrived.
+**Result: none of 409 alarm steps was missing**, and after each part the list of
+open alarms in KairoX was the same as the server's. While alarms arrived, we
+stopped every part of the chain in turn.
 
 | What we did | Steps to compare, run 1 and 2 | Missing | Open alarms right |
 |---|--:|--:|---|
-| Nothing, alarms just arrive | 27, 27 | **0** | Yes |
-| Killed the connector for 8 seconds | 5, 12 | **0** | Yes |
-| Storage unreachable for 10 seconds | 29, 32 | **0** | Yes |
+| Nothing, alarms just arrive | 33, 30 | **0** | Yes |
+| Killed the connector for 8 seconds | 17, 17 | **0** | Yes |
+| Killed KairoX for 10 seconds | 31, 39 | **0** | Yes |
+| Killed the Events add-on for 10 seconds | 31, 32 | **0** | Yes |
+| Killed Cassandra for 10 seconds, plus its start | 74, 71 | **0** | Yes |
 | Restarted the OPC UA server | 17, 17 | **0** | Yes |
 
-We also acknowledged an alarm on the OPC UA server in each run. It was saved
-with who did it and the comment.
+Also checked:
+
+- **Who acknowledged.** We acknowledged an alarm on the OPC UA server in each
+  run. It was saved with the user and the comment.
+- **The key.** The connector asked KairoX for access and got an API key. That
+  key could write alarms of its own plant only. KairoX refused other names, and
+  refused reading.
+- **All other events, encrypted.** With both switched on, all 102 events and
+  alarm steps that the connector received in 24 seconds were saved.
 
 *Run on 30 December 2026 with builds before their release. The full output is in
-[`tests/bench/results/2026-12-30-opcua-alarms.txt`](https://github.com/KairoX-DB/KairoX/blob/main/tests/bench/results/2026-12-30-opcua-alarms.txt).*
+[`tests/bench/results/2026-12-30-opcua-alarms.txt`](https://github.com/KairoX-DB/KairoX/blob/main/tests/bench/results/2026-12-30-opcua-alarms.txt),
+with two more runs without KairoX in between.*
 
 ## What "missing" means
 
@@ -42,17 +52,18 @@ asks for all current alarms:
 |---|---|
 | Machine | One cloud virtual machine with 4 vCPU and 16 GB RAM, everything on it |
 | OPC UA server | Microsoft's simulator [opc-plc](https://github.com/Azure-Samples/iot-edge-opc-plc) with its alarms switched on, no encryption |
-| Connector | The build of [pull request 6](https://github.com/KairoX-DB/OPCUA-Connector/pull/6) |
-| Storage | The [Events add-on](../../guides/events/) with Cassandra 5.0.7, one copy. The connector sent to the add-on directly, not through KairoX |
-| Storage unreachable | The test script passes requests on, and refuses them for 10 seconds |
+| Connector | [Pull request 6](https://github.com/KairoX-DB/OPCUA-Connector/pull/6) |
+| KairoX | [Pull request 108](https://github.com/KairoX-DB/KairoX/pull/108), sign-in required, with the [Events add-on](../../guides/events/) and Cassandra 5.0.7, one copy of the data |
+| Kill | `docker kill`, 10 seconds later `docker start`, then wait until KairoX has caught up |
 
-**Limits.** The numbers are small, about 30 steps in each part. We tested one
-simulated server, no alarm flood and no encrypted connection.
+**Limits.** The numbers are small, 17 to 74 steps in each part. We tested one
+simulated server and no alarm flood. The programs were killed, but the machine
+kept its power.
 
 ## Repeat it yourself
 
 You need a Linux machine with Docker, Rust, Node.js and Python 3. It takes about
-90 seconds after the build and uses a new stream name each time.
+3 minutes after the build and uses a new stream name each time.
 
 ```sh
 git clone https://github.com/KairoX-DB/OPCUA-Connector && cd OPCUA-Connector
@@ -62,12 +73,19 @@ pip install asyncua==3.0.1
 docker run -d --name plc-alarms --network host \
   mcr.microsoft.com/iotedge/opc-plc --pn=50000 --aa --alm --ses --ut --wp=8099
 
-# With storage played by the script, nothing else needed
+# Quick, without KairoX: the script plays its part
 python3 scripts/alarm-test.py
 
-# With a running Events add-on; TOKEN is its KAIROX_EVENTS_TOKEN
-python3 scripts/alarm-test.py --addon http://127.0.0.1:8094 --key TOKEN
+# The whole chain. The names are those of your containers in `docker ps`
+export KAIROX_ADMIN_PASSWORD='your admin password'
+python3 scripts/alarm-test.py --kairox http://127.0.0.1:8080 --admin \
+  --stop kairox-kairox-1 --stop kairox-events --stop kairox-cassandra-1
 ```
 
-**Do not point it at a real plant server:** it acknowledges an alarm there, as an
-operator would, and restarts the container named `plc-alarms`.
+KairoX needs the access mode `authenticated` and the Events add-on. It takes
+at most three requests for access from one computer in 15 minutes, so you can
+run the script three times in that time.
+
+**Use a test KairoX and never a real plant server.** The script kills the
+containers you name, acknowledges an alarm on the OPC UA server as an operator
+would, and restarts the container `plc-alarms`.

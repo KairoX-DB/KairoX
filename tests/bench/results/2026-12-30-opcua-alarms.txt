@@ -1,7 +1,29 @@
-OPC UA alarms, connector 0.1.0 + PR 6 (e1f3b43), Events add-on 09cdb14, Cassandra 5.0.7
-opc-plc sha256:a06cd75498679c8b9d7e3ecfdabe9f62c7f142c848027adbdd5123439b45d495
+OPC UA alarms: connector pull request 6 (e16e6af), KairoX pull request 108 (0ad4818), Events add-on pull request 6 (09cdb14), Cassandra 5.0.7
+Simulator opc-plc sha256:a06cd75498679c8b9d7e3ecfdabe9f62c7f142c848027adbdd5123439b45d495
 
-Run 1, sent straight to the add-on
+Run 1 through KairoX, sign-in required, key asked for by the connector
+PASS  running: 18 alarms open, same as the server ; 33 steps seen, 0 missing
+PASS  acknowledged on the server: saved with who and the comment
+PASS  connector killed for 8 s: 20 alarms open, same as the server ; 17 steps seen, 0 missing
+PASS  jt-kairox killed for 10 s: 16 alarms open, same as the server ; 31 steps seen, 0 missing
+PASS  jt-events killed for 10 s: 20 alarms open, same as the server ; 31 steps seen, 0 missing
+PASS  jt-cassandra killed for 10 s: 18 alarms open, same as the server ; 74 steps seen, 0 missing
+PASS  OPC UA server restarted: 12 alarms open, same as the server ; 17 steps seen, 0 missing
+steps saved: 294 {'changed': 211, 'raised': 22, 'lost': 16, 'state only': 30, 'cleared': 14, 'acknowledged': 1}
+alarms open before the server restart: 18
+
+Run 2 through KairoX, sign-in required, key asked for by the connector
+PASS  running: 16 alarms open, same as the server ; 30 steps seen, 0 missing
+PASS  acknowledged on the server: saved with who and the comment
+PASS  connector killed for 8 s: 15 alarms open, same as the server ; 17 steps seen, 0 missing
+PASS  jt-kairox killed for 10 s: 17 alarms open, same as the server ; 39 steps seen, 0 missing
+PASS  jt-events killed for 10 s: 18 alarms open, same as the server ; 32 steps seen, 0 missing
+PASS  jt-cassandra killed for 10 s: 20 alarms open, same as the server ; 71 steps seen, 0 missing
+PASS  OPC UA server restarted: 12 alarms open, same as the server ; 17 steps seen, 0 missing
+steps saved: 294 {'changed': 207, 'raised': 30, 'lost': 18, 'state only': 26, 'cleared': 12, 'acknowledged': 1}
+alarms open before the server restart: 20
+
+Run 1 sent straight to the add-on
 PASS  running: 20 alarms open, same as the server ; 27 steps seen, 0 missing
 PASS  acknowledged on the server: saved with who and the comment
 PASS  connector killed for 8 s: 20 alarms open, same as the server ; 5 steps seen, 0 missing
@@ -11,7 +33,7 @@ steps saved: 177 {'changed': 107, 'raised': 19, 'lost': 19, 'state only': 27, 'c
 sent twice and saved once: 8
 alarms open before the server restart: 18
 
-Run 2, sent straight to the add-on
+Run 2 sent straight to the add-on
 PASS  running: 12 alarms open, same as the server ; 27 steps seen, 0 missing
 PASS  acknowledged on the server: saved with who and the comment
 PASS  connector killed for 8 s: 11 alarms open, same as the server ; 12 steps seen, 0 missing
@@ -19,3 +41,6 @@ PASS  KairoX away for 10 s: 16 alarms open, same as the server ; 32 steps seen, 
 PASS  OPC UA server restarted: 12 alarms open, same as the server ; 17 steps seen, 0 missing
 steps saved: 183 {'changed': 112, 'raised': 23, 'lost': 18, 'cleared': 6, 'state only': 23, 'acknowledged': 1}
 alarms open before the server restart: 16
+
+All events, connection signed and encrypted (Basic256Sha256), 24 s through KairoX
+received by the connector: 102, saved: 102, of these alarm steps: 65
