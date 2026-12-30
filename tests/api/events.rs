@@ -8,21 +8,23 @@ use axum::response::IntoResponse;
 use axum::{Json, Router, body::Body};
 use base64::Engine;
 use kairox_api::{Api, ApiOptions, Limits, events::Events, router_with};
+use kairox_auth::security::random_token;
 use kairox_auth::{AccessMode, Security};
 use kairox_integration_tests::send_full;
 use kairox_storage::memory::MemoryStore;
 use serde_json::{Value, json};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 
-const TOKEN: &str = "0123456789abcdef0123456789abcdef";
-const ADMIN_PW: &str = "correct horse battery";
-const USER_PW: &str = "operators password";
+// Made anew for every run, so that no password or token is written in the code.
+static TOKEN: LazyLock<String> = LazyLock::new(|| random_token(32));
+static ADMIN_PW: LazyLock<String> = LazyLock::new(|| random_token(16));
+static USER_PW: LazyLock<String> = LazyLock::new(|| random_token(16));
 
 type Seen = Arc<Mutex<Vec<(Method, String, Value)>>>;
 
 /// Answers like the add-on and keeps what it was asked.
 async fn stand_in(State(seen): State<Seen>, req: Request) -> axum::response::Response {
-    if req.headers().get("authorization").is_none_or(|a| a != &format!("Bearer {TOKEN}")) {
+    if req.headers().get("authorization").is_none_or(|a| a != &format!("Bearer {}", *TOKEN)) {
         return StatusCode::UNAUTHORIZED.into_response();
     }
     let (p, b) = req.into_parts();
@@ -59,12 +61,12 @@ async fn app(events: Option<Events>) -> Router {
     if let Some(e) = events {
         api.set_events(e);
     }
-    security.setup(&security.setup_token().unwrap(), ADMIN_PW).await.unwrap();
+    security.setup(&security.setup_token().unwrap(), &ADMIN_PW).await.unwrap();
     router_with(api, ApiOptions { security, secure_cookie: false, ui_dir: None, admin: true, jobs: None })
 }
 
 async fn call(app: &Router, who: &str, method: &str, path: &str, body: Value) -> (u16, Value) {
-    let pw = if who == "admin" { ADMIN_PW } else { USER_PW };
+    let pw = if who == "admin" { &*ADMIN_PW } else { &*USER_PW };
     let auth = base64::engine::general_purpose::STANDARD.encode(format!("{who}:{pw}"));
     let mut req = axum::http::Request::builder().method(method).uri(path);
     if !who.is_empty() {
@@ -78,7 +80,7 @@ impl T {
     /// A user with one rule.
     async fn user(&self, name: &str, pattern: &str, permission: &str) {
         let (s, e) =
-            call(&self.app, "admin", "POST", "/api/v1/users", json!({"name": name, "password": USER_PW})).await;
+            call(&self.app, "admin", "POST", "/api/v1/users", json!({"name": name, "password": *USER_PW})).await;
         assert_eq!(s, 201, "{e}");
         let rule = json!({"subject": {"kind": "user", "name": name}, "pattern": pattern, "permission": permission});
         let (s, e) = call(&self.app, "admin", "POST", "/api/v1/acl", rule).await;
@@ -104,7 +106,7 @@ fn event(stream: Option<&str>) -> Value {
 
 #[tokio::test]
 async fn writing_needs_every_stream() {
-    let t = start(TOKEN).await;
+    let t = start(&TOKEN).await;
     t.user("writer", "event:boiler*", "write").await;
     t.user("other", "boiler*", "read_write").await;
     let send = |who: &'static str, body: Value| {
@@ -132,7 +134,7 @@ async fn writing_needs_every_stream() {
 
 #[tokio::test]
 async fn each_event_is_a_point_too() {
-    let t = start(TOKEN).await;
+    let t = start(&TOKEN).await;
     t.user("writer", "event:boiler*", "write").await;
     let body = json!({"stream": "boiler01", "events": [
         {"time": "2026-12-29T14:00:00.125999+05:30", "id": "a", "type": "Setpoint", "category": "action",
@@ -166,7 +168,7 @@ async fn each_event_is_a_point_too() {
 
 #[tokio::test]
 async fn reading_shows_only_allowed_streams() {
-    let t = start(TOKEN).await;
+    let t = start(&TOKEN).await;
     t.user("reader", "event:boiler01", "read").await;
     let path = "/api/v1/events/streams";
     let (s, v) = call(&t.app, "reader", "GET", path, Value::Null).await;
@@ -204,7 +206,7 @@ async fn reading_shows_only_allowed_streams() {
 
 #[tokio::test]
 async fn only_administrators_change_the_addon() {
-    let t = start(TOKEN).await;
+    let t = start(&TOKEN).await;
     t.user("writer", "*", "read_write").await;
     let days = json!({"retention_days": 30});
     for (method, path, body) in [
@@ -232,7 +234,7 @@ async fn only_administrators_change_the_addon() {
 
 #[tokio::test]
 async fn says_when_the_addon_is_missing() {
-    let gone = Events::new("http://127.0.0.1:1".into(), TOKEN.into(), Err("".into()));
+    let gone = Events::new("http://127.0.0.1:1".into(), TOKEN.clone(), Err("".into()));
     for app in [app(None).await, app(Some(gone)).await] {
         for (method, path, body) in [
             ("POST", "/api/v1/events", json!([event(Some("a"))])),
