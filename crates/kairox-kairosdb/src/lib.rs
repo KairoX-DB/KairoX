@@ -21,11 +21,11 @@
 //!
 //! Other data types (strings, complex) are counted and skipped.
 
-use crate::{CassandraConfig, CassandraStore, err, row_err, unavailable};
 use async_trait::async_trait;
 use futures::StreamExt;
 use kairox_core::{Error, Point, Result, Tags, Timestamp, Value, WriteBatch};
-use kairox_storage::kairosdb::{KairosDbConnect, KairosDbSource, SourceSeries};
+use kairox_jobs::kairosdb::{KairosDbConnect, KairosDbSource, SourceSeries};
+use kairox_storage_cassandra::{CassandraConfig, err, row_err, unavailable};
 use scylla::client::session::Session;
 use scylla::client::session_builder::SessionBuilder;
 use std::time::Duration;
@@ -159,6 +159,9 @@ fn unzigzag(v: u64) -> i64 {
     ((v >> 1) as i64) ^ -((v & 1) as i64)
 }
 
+/// Opens KairosDB keyspaces with KairoX's own Cassandra credentials and TLS.
+pub struct KairosDb(pub CassandraConfig);
+
 /// A connection to a KairosDB keyspace.
 pub struct KairosDbKeyspace {
     session: Session,
@@ -198,9 +201,9 @@ impl KairosDbKeyspace {
 }
 
 #[async_trait]
-impl KairosDbConnect for CassandraStore {
+impl KairosDbConnect for KairosDb {
     async fn connect(&self, contact_points: &[String], keyspace: &str) -> Result<Box<dyn KairosDbSource>> {
-        Ok(Box::new(KairosDbKeyspace::connect(&self.cfg, contact_points, keyspace).await?))
+        Ok(Box::new(KairosDbKeyspace::connect(&self.0, contact_points, keyspace).await?))
     }
 }
 

@@ -18,6 +18,7 @@ kairox-api.workspace = true
 kairox-core.workspace = true
 kairox-auth.workspace = true
 kairox-jobs.workspace = true
+kairox-kairosdb.workspace = true
 kairox-kafka.workspace = true
 kairox-cluster.workspace = true
 kairox-helper.workspace = true

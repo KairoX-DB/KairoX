@@ -59,6 +59,7 @@ crates/
   kairox-wal                write-ahead log
   kairox-storage            storage traits, in-memory backend, conformance suite
   kairox-storage-cassandra  Cassandra 5 backend
+  kairox-kairosdb           reads a KairosDB keyspace, for imports
   kairox-ingest             REST JSON parser
   kairox-query              query engine: filters, group_by, aggregators
   kairox-auth               access modes, API keys, ACLs

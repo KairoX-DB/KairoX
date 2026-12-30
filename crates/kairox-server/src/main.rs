@@ -268,7 +268,7 @@ async fn main() -> ExitCode {
         }
     };
     if let Some(c) = &cassandra_store {
-        jobs.set_kairosdb(c.clone());
+        jobs.set_kairosdb(Arc::new(kairox_kairosdb::KairosDb(c.config().clone())));
         jobs.set_packer(c.clone());
         jobs.set_snapshots(c.clone());
     }

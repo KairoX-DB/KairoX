@@ -1,0 +1,19 @@
+[package]
+name = "kairox-kairosdb"
+description = "Reads a KairosDB 1.x keyspace, for import into KairoX."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+async-trait.workspace = true
+futures.workspace = true
+kairox-core.workspace = true
+kairox-jobs.workspace = true
+kairox-storage-cassandra.workspace = true
+scylla.workspace = true
+
+[lints]
+workspace = true

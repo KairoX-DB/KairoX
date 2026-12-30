@@ -7,9 +7,9 @@
 //! `KAIROX_TEST_CASSANDRA=host:9042 KAIROX_TEST_KAIROSDB_METRIC=bench10.energy.meter.voltage`.
 //! Skipped otherwise.
 
-use kairox_storage::kairosdb::KairosDbSource;
+use kairox_jobs::kairosdb::KairosDbSource;
+use kairox_kairosdb::KairosDbKeyspace;
 use kairox_storage::{PointStore, TagFilter};
-use kairox_storage_cassandra::kairosdb::KairosDbKeyspace;
 use kairox_storage_cassandra::{CassandraConfig, CassandraStore};
 use std::collections::BTreeMap;
 

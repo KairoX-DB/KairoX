@@ -32,6 +32,7 @@ election uses a Cassandra lightweight-transaction lease.
 kairox-server ──> kairox-api ──> kairox-query ──> kairox-storage ──> kairox-wal
       │               └────────> kairox-ingest        ▲    └──────> kairox-core
       ├──> kairox-storage-cassandra ──────────────────┘
+      ├──> kairox-kairosdb ──> kairox-jobs, kairox-storage-cassandra   (reads KairosDB, for imports)
       ├──> kairox-auth
       └──> kairox-cluster
 kairox-connector-sdk ──> kairox-core   (used by connectors; also holds the generated gRPC code)
@@ -41,8 +42,9 @@ kairox-api ──> kairox-connector-sdk     (the connector gRPC endpoint)
 Rules:
 
 - `kairox-core` has no IO and minimal dependencies.
-- Only `kairox-storage-*` crates talk to a database. Everything else uses
-  the traits in `kairox-storage`.
+- Only `kairox-storage-*` crates talk to a database, and `kairox-kairosdb`
+  to read a KairosDB being imported. Everything else uses the traits in
+  `kairox-storage`.
 - Parsers (`kairox-ingest`) are pure functions so they can be fuzzed and
   benchmarked.
 - Network listeners live in `kairox-api` (HTTP, and gRPC for connectors). There is

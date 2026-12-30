@@ -7,14 +7,43 @@
 //! picked up, so cut over writers first or run the import again for the
 //! last hours (`start`).
 //!
-//! The reader itself lives in the Cassandra backend
-//! (`kairox_storage_cassandra::kairosdb`), behind [`KairosDbConnect`].
+//! The reader itself lives in `kairox-kairosdb`; the server connects the two
+//! through [`KairosDbConnect`].
 
 use crate::{Ctx, Outcome, Progress};
-use kairox_core::{Error, Result, WriteBatch};
-pub use kairox_storage::kairosdb::{KairosDbConnect, KairosDbSource, SourceSeries};
+use async_trait::async_trait;
+use kairox_core::{Error, Result, Tags, Timestamp, WriteBatch};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+
+/// One KairosDB series in one storage row.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SourceSeries {
+    pub metric: String,
+    pub row_time: i64,
+    pub data_type: String,
+    pub tags: Tags,
+}
+
+/// A KairosDB keyspace to read.
+#[async_trait]
+pub trait KairosDbSource: Send + Sync {
+    async fn metric_names(&self) -> Result<Vec<String>>;
+    /// Series rows of `metric` that may hold points in `[start, end]`.
+    async fn series(&self, metric: &str, start: Timestamp, end: Timestamp) -> Result<Vec<SourceSeries>>;
+    /// Whether values of this KairosDB data type can be read.
+    fn supported(&self, data_type: &str) -> bool;
+    /// Points of one series row in `[start, end]`, and the number of stored
+    /// values that could not be read.
+    async fn read(&self, s: &SourceSeries, start: Timestamp, end: Timestamp) -> Result<(WriteBatch, u64)>;
+}
+
+/// Opens [`KairosDbSource`]s (the server provides one for Cassandra).
+#[async_trait]
+pub trait KairosDbConnect: Send + Sync {
+    /// `contact_points` empty: the cluster KairoX itself uses.
+    async fn connect(&self, contact_points: &[String], keyspace: &str) -> Result<Box<dyn KairosDbSource>>;
+}
 
 fn default_keyspace() -> String {
     "kairosdb".into()

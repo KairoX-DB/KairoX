@@ -11,6 +11,7 @@ members = [
     "crates/kairox-cluster",
     "crates/kairox-connector-sdk",
     "crates/kairox-jobs",
+    "crates/kairox-kairosdb",
     "crates/kairox-api",
     "crates/kairox-kafka",
     "crates/kairox-server",
@@ -40,6 +41,7 @@ kairox-auth = { path = "crates/kairox-auth" }
 kairox-cluster = { path = "crates/kairox-cluster" }
 kairox-api = { path = "crates/kairox-api" }
 kairox-jobs = { path = "crates/kairox-jobs" }
+kairox-kairosdb = { path = "crates/kairox-kairosdb" }
 kairox-connector-sdk = { path = "crates/kairox-connector-sdk" }
 kairox-kafka = { path = "crates/kairox-kafka" }
 kairox-helper = { path = "crates/kairox-helper" }
