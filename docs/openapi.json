@@ -3008,6 +3008,430 @@
         ]
       }
     },
+    "/api/v1/events": {
+      "post": {
+        "tags": [
+          "events"
+        ],
+        "summary": "Save events: all of them, or none when one is wrong. Safe to repeat.",
+        "operationId": "save_events",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveEvents"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EventsSaved"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "On this server's disk until Cassandra is back",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EventsSaved"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Not installed, or can't save now: try again",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {},
+          {
+            "bearer": []
+          },
+          {
+            "basic": []
+          }
+        ]
+      }
+    },
+    "/api/v1/events/addon": {
+      "get": {
+        "tags": [
+          "events"
+        ],
+        "operationId": "addon_get",
+        "responses": {
+          "200": {
+            "description": "The events add-on on this server",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Addon"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {},
+          {
+            "bearer": []
+          },
+          {
+            "basic": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "events"
+        ],
+        "summary": "Install the add-on, or replace it with another version or setting.\nAnswers at once; `GET` shows when it is done.",
+        "operationId": "addon_install",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddonInstall"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Started",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AddonChange"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Can't be done now"
+          }
+        },
+        "security": [
+          {},
+          {
+            "bearer": []
+          },
+          {
+            "basic": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "events"
+        ],
+        "summary": "Remove the add-on. The saved events stay in Cassandra.",
+        "operationId": "addon_remove",
+        "responses": {
+          "202": {
+            "description": "Started",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AddonChange"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Can't be done now"
+          }
+        },
+        "security": [
+          {},
+          {
+            "bearer": []
+          },
+          {
+            "basic": []
+          }
+        ]
+      }
+    },
+    "/api/v1/events/count": {
+      "post": {
+        "tags": [
+          "events"
+        ],
+        "summary": "Count events, in total or per time step and group.",
+        "operationId": "count_events",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EventCountQuery"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EventCount"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {},
+          {
+            "bearer": []
+          },
+          {
+            "basic": []
+          }
+        ]
+      }
+    },
+    "/api/v1/events/query": {
+      "post": {
+        "tags": [
+          "events"
+        ],
+        "summary": "Search events, a page at a time.",
+        "operationId": "query_events",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EventQuery"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EventPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {},
+          {
+            "bearer": []
+          },
+          {
+            "basic": []
+          }
+        ]
+      }
+    },
+    "/api/v1/events/streams": {
+      "get": {
+        "tags": [
+          "events"
+        ],
+        "summary": "The event streams the caller may read.",
+        "operationId": "event_streams",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EventStreams"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {},
+          {
+            "bearer": []
+          },
+          {
+            "basic": []
+          }
+        ]
+      }
+    },
+    "/api/v1/events/streams/{stream}": {
+      "put": {
+        "tags": [
+          "events"
+        ],
+        "summary": "Set how long a stream's events are kept. Administrators only.",
+        "operationId": "set_event_stream",
+        "parameters": [
+          {
+            "name": "stream",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EventRetention"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EventStream"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {},
+          {
+            "bearer": []
+          },
+          {
+            "basic": []
+          }
+        ]
+      }
+    },
     "/api/v1/features": {
       "get": {
         "tags": [
@@ -5851,6 +6275,137 @@
           }
         }
       },
+      "Addon": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AddonStatus",
+                "description": "Set while the add-on answers."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "container": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AddonContainer",
+                "description": "Only for administrators, where there is a storage helper."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "cannot_install": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why it can't be installed from here. Only for administrators."
+          }
+        }
+      },
+      "AddonChange": {
+        "type": "object",
+        "required": [
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "type": "string"
+          }
+        }
+      },
+      "AddonContainer": {
+        "type": "object",
+        "description": "The container, as the storage helper sees it.",
+        "required": [
+          "installed",
+          "running",
+          "version",
+          "job"
+        ],
+        "properties": {
+          "installed": {
+            "type": "boolean"
+          },
+          "running": {
+            "type": "boolean"
+          },
+          "version": {
+            "type": "string",
+            "description": "The version that was asked for, such as `latest`."
+          },
+          "buffer_mb": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "job": {
+            "type": "object",
+            "description": "The last install or removal: `kind`, `ok` and `message`."
+          }
+        }
+      },
+      "AddonInstall": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Version to install. Default `latest`."
+          },
+          "buffer_mb": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Most disk space, in MB, for events waiting for Cassandra. Default 2048.",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      },
+      "AddonStatus": {
+        "type": "object",
+        "description": "What the add-on says about itself.",
+        "required": [
+          "version",
+          "cassandra",
+          "waiting"
+        ],
+        "properties": {
+          "version": {
+            "type": "string"
+          },
+          "cassandra": {
+            "type": "boolean",
+            "description": "It reaches Cassandra."
+          },
+          "problem": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "waiting": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Events on this server's disk that Cassandra does not have yet.",
+            "minimum": 0
+          }
+        }
+      },
       "Advice": {
         "type": "object",
         "required": [
@@ -7982,6 +8537,479 @@
             "items": {
               "type": "string"
             }
+          }
+        }
+      },
+      "Event": {
+        "type": "object",
+        "description": "An event as it is sent. `stream`, `time` and `id` together identify it:\nit is stored once, and the first version stays.",
+        "required": [
+          "time"
+        ],
+        "properties": {
+          "stream": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A named group of events. May be left out when the request names one."
+          },
+          "time": {
+            "type": "string",
+            "description": "ISO 8601 with a time zone, or a number of **microseconds** since 1970.",
+            "example": "2026-12-29T08:30:00.125001Z"
+          },
+          "id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The source's event id. Without one, an id is made from the content."
+          },
+          "category": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "type": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "source": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What the event is about, such as a tag or a machine."
+          },
+          "severity": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "maximum": 1000,
+            "minimum": 1
+          },
+          "message": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "value": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Value",
+                "description": "A number, a text or true/false."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "user": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "station": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "attributes": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Any other names and values."
+          }
+        }
+      },
+      "EventBucket": {
+        "type": "object",
+        "required": [
+          "count"
+        ],
+        "properties": {
+          "time": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "group": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "count": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
+      "EventCount": {
+        "type": "object",
+        "required": [
+          "total",
+          "buckets",
+          "read",
+          "waiting"
+        ],
+        "properties": {
+          "total": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "buckets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EventBucket"
+            }
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Not null: this covers only a part. Ask again with it as `after` and add up."
+          },
+          "read": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "waiting": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
+      "EventCountQuery": {
+        "type": "object",
+        "properties": {
+          "filter": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/EventFilter"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "every_seconds": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Count per time step.",
+            "minimum": 0
+          },
+          "group_by": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/EventGroup"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "after": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "EventFilter": {
+        "type": "object",
+        "description": "Which events. A list means \"any of these\"; different fields must all match.",
+        "properties": {
+          "streams": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "Left out: every stream the caller may read."
+          },
+          "from": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Default: 24 hours before `to`."
+          },
+          "to": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Default: an hour from now."
+          },
+          "sources": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
+          "categories": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
+          "types": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
+          "users": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
+          "stations": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
+          "severity_min": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "severity_max": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "text": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Words anywhere in the message, ignoring case."
+          },
+          "attributes": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Attributes that must have exactly these values."
+          },
+          "max_read": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Most events to read in this request. Default 200,000, at most 1,000,000.",
+            "minimum": 0
+          }
+        }
+      },
+      "EventGroup": {
+        "type": "string",
+        "enum": [
+          "stream",
+          "source",
+          "category",
+          "type",
+          "severity",
+          "user",
+          "station"
+        ]
+      },
+      "EventOrder": {
+        "type": "string",
+        "enum": [
+          "newest_first",
+          "oldest_first"
+        ]
+      },
+      "EventPage": {
+        "type": "object",
+        "required": [
+          "events",
+          "read",
+          "waiting"
+        ],
+        "properties": {
+          "events": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SavedEvent"
+            }
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Not null: there may be more. Ask again with it as `after`."
+          },
+          "read": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Events read, matching or not.",
+            "minimum": 0
+          },
+          "waiting": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Events on this server's disk that can't be found yet.",
+            "minimum": 0
+          }
+        }
+      },
+      "EventQuery": {
+        "type": "object",
+        "properties": {
+          "filter": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/EventFilter"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "order": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/EventOrder"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "limit": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "1 to 10,000. Default 100.",
+            "minimum": 0
+          },
+          "after": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`next` of the answer before."
+          }
+        }
+      },
+      "EventRetention": {
+        "type": "object",
+        "properties": {
+          "retention_days": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "1 to 36,500, or null to keep events for ever.",
+            "minimum": 0
+          }
+        }
+      },
+      "EventStream": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "retention_days": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Null: kept for ever.",
+            "minimum": 0
+          }
+        }
+      },
+      "EventStreams": {
+        "type": "object",
+        "required": [
+          "streams"
+        ],
+        "properties": {
+          "streams": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EventStream"
+            }
+          }
+        }
+      },
+      "EventsSaved": {
+        "type": "object",
+        "required": [
+          "saved"
+        ],
+        "properties": {
+          "saved": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "waiting": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "The events are on this server's disk until Cassandra is back."
           }
         }
       },
@@ -10441,6 +11469,120 @@
           }
         }
       },
+      "SaveEvents": {
+        "type": "object",
+        "required": [
+          "events"
+        ],
+        "properties": {
+          "stream": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Stream of the events that name none."
+          },
+          "events": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Event"
+            },
+            "description": "At most 10,000."
+          }
+        }
+      },
+      "SavedEvent": {
+        "type": "object",
+        "description": "An event as it is returned.",
+        "required": [
+          "stream",
+          "time",
+          "time_us",
+          "id",
+          "received"
+        ],
+        "properties": {
+          "stream": {
+            "type": "string"
+          },
+          "time": {
+            "type": "string",
+            "description": "ISO 8601 in UTC, to the microsecond."
+          },
+          "time_us": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The same time in microseconds since 1970."
+          },
+          "id": {
+            "type": "string"
+          },
+          "category": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "type": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "source": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "severity": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "message": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "value": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Value"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "user": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "station": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "attributes": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "received": {
+            "type": "string",
+            "description": "When KairoX received it."
+          }
+        }
+      },
       "Schedule": {
         "type": "object",
         "required": [
@@ -11836,6 +12978,10 @@
     {
       "name": "data",
       "description": "Writing, querying and deleting data points"
+    },
+    {
+      "name": "events",
+      "description": "Events, saved by the optional KairoX Events add-on"
     },
     {
       "name": "metadata",

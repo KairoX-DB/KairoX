@@ -192,7 +192,9 @@ pub fn need_for(method: &Method, path: &str) -> Need {
         }
     }
     match (method, api) {
-        (&Method::POST, "annotations") => Need::Write,
+        (&Method::POST, "annotations") | (&Method::POST, "events") => Need::Write,
+        (&Method::PUT, a) if a.starts_with("events/") => Need::Admin,
+        (&Method::POST | &Method::DELETE, "events/addon") => Need::Admin,
         (&Method::DELETE, a) if a.starts_with("annotations/") => Need::Write,
         // KairoX's own metrics (correction history) are kept from writers.
         (&Method::DELETE, a)
@@ -229,6 +231,10 @@ pub fn audit_action(method: &Method, path: &str) -> Option<(String, String)> {
     match parts.as_slice() {
         ["datapoints"] | ["datapoints", "query"] | ["datapoints", "query", "tags"] => None,
         ["auth", "login"] | ["acl", "check"] => None,
+        ["events"] | ["events", "query"] | ["events", "count"] => None,
+        ["events", "streams", s] => Some(("events.retention".into(), s.to_string())),
+        ["events", "addon"] if *method == Method::DELETE => Some(("events.remove".into(), String::new())),
+        ["events", "addon"] => Some(("events.install".into(), String::new())),
         ["auth", a] => Some((format!("auth.{a}"), String::new())),
         ["apikeys"] => Some(("apikey.create".into(), String::new())),
         ["apikeys", id] if *method == Method::DELETE => Some(("apikey.revoke".into(), id.to_string())),

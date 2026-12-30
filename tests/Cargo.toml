@@ -51,6 +51,10 @@ name = "cassandra_e2e"
 path = "api/cassandra_e2e.rs"
 
 [[test]]
+name = "events"
+path = "api/events.rs"
+
+[[test]]
 name = "openapi"
 path = "api/openapi.rs"
 

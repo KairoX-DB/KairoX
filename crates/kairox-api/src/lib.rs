@@ -43,6 +43,7 @@ pub mod connect;
 pub mod connector;
 pub mod corrections;
 pub mod esign;
+pub mod events;
 pub mod features;
 pub mod jobs;
 pub mod join;
@@ -178,6 +179,8 @@ pub struct Api {
     mcp: std::sync::atomic::AtomicBool,
     /// Background jobs, for what `/metrics` says about them ([`Api::set_jobs`]).
     jobs: std::sync::OnceLock<kairox_jobs::Jobs>,
+    /// The events add-on of this server ([`events`]).
+    events: std::sync::OnceLock<events::Events>,
 }
 
 impl Api {
@@ -214,6 +217,7 @@ impl Api {
             alerts: Default::default(),
             mcp: std::sync::atomic::AtomicBool::new(true),
             jobs: Default::default(),
+            events: Default::default(),
         })
     }
 
@@ -327,6 +331,11 @@ impl Api {
     /// Report on these jobs in `/metrics`.
     pub fn set_jobs(&self, jobs: kairox_jobs::Jobs) {
         let _ = self.jobs.set(jobs);
+    }
+
+    /// Where the events add-on is, and what to install it with.
+    pub fn set_events(&self, e: events::Events) {
+        let _ = self.events.set(e);
     }
 
     /// Serve `POST /mcp` for AI assistants. On at first.
@@ -449,6 +458,12 @@ fn data_routes(api: Ctx) -> Router {
         .route("/api/v1/datapoints/query/tags", post(query_tags))
         .route("/api/v1/datapoints/delete", post(delete_points))
         .route("/api/v1/datapoints/corrections", post(corrections::correct))
+        .route("/api/v1/events", post(events::save))
+        .route("/api/v1/events/query", post(events::query))
+        .route("/api/v1/events/count", post(events::count))
+        .route("/api/v1/events/streams", get(events::streams))
+        .route("/api/v1/events/streams/{stream}", axum::routing::put(events::set_stream))
+        .route("/api/v1/events/addon", get(events::addon_get).post(events::addon_install).delete(events::addon_remove))
         .route("/api/v1/annotations", post(annotations::create))
         .route("/api/v1/annotations/query", post(annotations::query))
         .route("/api/v1/annotations/{id}", delete(annotations::delete))

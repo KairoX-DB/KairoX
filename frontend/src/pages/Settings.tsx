@@ -13,6 +13,7 @@ import {
   IconLock,
   IconNotebook,
   IconPlayerPlay,
+  IconCalendarEvent,
   IconPlug,
   IconPlus,
   IconSearch,
@@ -67,6 +68,7 @@ const ICONS: Record<string, Icon> = {
   security: IconShieldLock,
   object_storage: IconCloud,
   connectors: IconPlug,
+  events: IconCalendarEvent,
 }
 
 /** Turned on and off through its own popup. */

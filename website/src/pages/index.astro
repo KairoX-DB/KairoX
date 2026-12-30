@@ -1,6 +1,8 @@
 ---
 import Site from '../layouts/Site.astro';
 import TestResults from '../components/TestResults.astro';
+import { Image } from 'astro:assets';
+import eventsChart from '../assets/events/chart-on.jpg';
 
 const base = import.meta.env.BASE_URL.replace(/\/$/, '');
 const url = (p: string) => `${base}${p}`;
@@ -26,6 +28,12 @@ const features: { title: string; body: string; icon: string; href?: string }[] =
     body: 'Good, uncertain and bad quality on every value, source and server timestamps, states and text, audited corrections, and time-weighted, interpolated and time-in-state aggregates.',
     icon: 'M3 17l5-6 4 4 4-7 5 9M3 21h18',
     href: '/guides/historian/',
+  },
+  {
+    title: 'Events on your charts',
+    body: 'Save operator actions, alarms and system messages beside the readings with an optional add-on. Search them, count them, and see each one on the chart. Coming in the next release.',
+    icon: 'M5 21V4h11l-2 4 2 4H5',
+    href: '/guides/events/',
   },
   {
     title: 'ISA-95 asset model',
@@ -277,6 +285,28 @@ const jsonLd = {
           ))
         }
       </div>
+    </div>
+  </section>
+
+  <section class="section" id="events">
+    <div class="wrap">
+      <header class="section-head">
+        <p class="kicker">Coming in the next release</p>
+        <h2>The level fell. Now see why.</h2>
+        <p class="muted">
+          KairoX Events puts what happened on the same chart as your readings: the pump that stopped, the alarm, and
+          who acknowledged it. Turn events on or off with one click.
+        </p>
+      </header>
+      <a class="shot" href={url('/guides/events/')}>
+        <Image
+          src={eventsChart}
+          widths={[720, 1200, 2160]}
+          sizes="(max-width: 1200px) 100vw, 1160px"
+          alt="A drum level chart in KairoX with example events: feed water pump stopped, drum level low, alarm acknowledged, drum level normal"
+        />
+      </a>
+      <a class="card-link" href={url('/guides/events/')}>How events work →</a>
     </div>
   </section>
 
