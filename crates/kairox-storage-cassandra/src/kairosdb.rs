@@ -21,9 +21,11 @@
 //!
 //! Other data types (strings, complex) are counted and skipped.
 
-use crate::{CassandraConfig, err, row_err, unavailable};
+use crate::{CassandraConfig, CassandraStore, err, row_err, unavailable};
+use async_trait::async_trait;
 use futures::StreamExt;
 use kairox_core::{Error, Point, Result, Tags, Timestamp, Value, WriteBatch};
+use kairox_storage::kairosdb::{KairosDbConnect, KairosDbSource, SourceSeries};
 use scylla::client::session::Session;
 use scylla::client::session_builder::SessionBuilder;
 use std::time::Duration;
@@ -31,30 +33,19 @@ use std::time::Duration;
 /// KairosDB's row width (`RowSpec.DEFAULT_ROW_WIDTH`), 3 weeks.
 pub const KAIROSDB_ROW_WIDTH: i64 = 1_814_400_000;
 
-/// One KairosDB series in one row.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SourceRow {
-    pub metric: String,
-    pub row_time: i64,
-    pub data_type: String,
-    pub tags: Tags,
-}
-
-impl SourceRow {
-    /// The `data_points` partition key.
-    pub fn key(&self) -> Vec<u8> {
-        let mut k = Vec::with_capacity(self.metric.len() + 40);
-        k.extend_from_slice(self.metric.as_bytes());
+/// The `data_points` partition key of a series row.
+pub fn row_key(s: &SourceSeries) -> Vec<u8> {
+    let mut k = Vec::with_capacity(s.metric.len() + 40);
+    k.extend_from_slice(s.metric.as_bytes());
+    k.push(0);
+    k.extend_from_slice(&s.row_time.to_be_bytes());
+    if s.data_type != LEGACY {
         k.push(0);
-        k.extend_from_slice(&self.row_time.to_be_bytes());
-        if self.data_type != LEGACY {
-            k.push(0);
-            k.push(self.data_type.len() as u8);
-            k.extend_from_slice(self.data_type.as_bytes());
-        }
-        k.extend_from_slice(tag_string(&self.tags).as_bytes());
-        k
+        k.push(s.data_type.len() as u8);
+        k.extend_from_slice(s.data_type.as_bytes());
     }
+    k.extend_from_slice(tag_string(&s.tags).as_bytes());
+    k
 }
 
 const LEGACY: &str = "kairos_legacy";
@@ -62,7 +53,7 @@ const LONG: &str = "kairos_long";
 const DOUBLE: &str = "kairos_double";
 
 /// Whether KairoX can read values of this KairosDB data type.
-pub fn supported(data_type: &str) -> bool {
+fn supported(data_type: &str) -> bool {
     matches!(data_type, LONG | DOUBLE | LEGACY)
 }
 
@@ -106,7 +97,7 @@ pub fn parse_tag_string(s: &str) -> Tags {
 }
 
 /// Parse a `data_points` row key.
-pub fn parse_key(k: &[u8]) -> Option<SourceRow> {
+pub fn parse_key(k: &[u8]) -> Option<SourceSeries> {
     let nul = k.iter().position(|&b| b == 0)?;
     let metric = std::str::from_utf8(&k[..nul]).ok()?.to_string();
     let rest = &k[nul + 1..];
@@ -119,7 +110,7 @@ pub fn parse_key(k: &[u8]) -> Option<SourceRow> {
         rest = &rest[2 + n..];
     }
     let tags = parse_tag_string(std::str::from_utf8(rest).ok()?);
-    Some(SourceRow { metric, row_time, data_type, tags })
+    Some(SourceSeries { metric, row_time, data_type, tags })
 }
 
 /// One stored cell to a point; `None` for values it cannot read.
@@ -169,12 +160,12 @@ fn unzigzag(v: u64) -> i64 {
 }
 
 /// A connection to a KairosDB keyspace.
-pub struct KairosDbSource {
+pub struct KairosDbKeyspace {
     session: Session,
     keyspace: String,
 }
 
-impl KairosDbSource {
+impl KairosDbKeyspace {
     /// Connect with `cfg`'s credentials and TLS to `contact_points` (or
     /// `cfg`'s own when empty) and read keyspace `keyspace`.
     pub async fn connect(cfg: &CassandraConfig, contact_points: &[String], keyspace: &str) -> Result<Self> {
@@ -190,7 +181,7 @@ impl KairosDbSource {
             b = b.tls_context(Some(t.client_config()?));
         }
         let session = b.build().await.map_err(unavailable)?;
-        Ok(KairosDbSource { session, keyspace: keyspace.to_string() })
+        Ok(KairosDbKeyspace { session, keyspace: keyspace.to_string() })
     }
 
     async fn rows<T>(&self, cql: String, values: impl scylla::serialize::row::SerializeRow) -> Result<Vec<T>>
@@ -204,9 +195,18 @@ impl KairosDbSource {
         }
         Ok(out)
     }
+}
 
-    /// Every metric name in the keyspace, sorted.
-    pub async fn metric_names(&self) -> Result<Vec<String>> {
+#[async_trait]
+impl KairosDbConnect for CassandraStore {
+    async fn connect(&self, contact_points: &[String], keyspace: &str) -> Result<Box<dyn KairosDbSource>> {
+        Ok(Box::new(KairosDbKeyspace::connect(&self.cfg, contact_points, keyspace).await?))
+    }
+}
+
+#[async_trait]
+impl KairosDbSource for KairosDbKeyspace {
+    async fn metric_names(&self) -> Result<Vec<String>> {
         let cql = format!("SELECT column1 FROM {}.string_index WHERE key = ?", self.keyspace);
         let mut v: Vec<String> =
             self.rows::<(String,)>(cql, (b"metric_names".to_vec(),)).await?.into_iter().map(|r| r.0).collect();
@@ -214,8 +214,7 @@ impl KairosDbSource {
         Ok(v)
     }
 
-    /// The series rows of `metric` that may hold points in `[start, end]`.
-    pub async fn series_rows(&self, metric: &str, start: Timestamp, end: Timestamp) -> Result<Vec<SourceRow>> {
+    async fn series(&self, metric: &str, start: Timestamp, end: Timestamp) -> Result<Vec<SourceSeries>> {
         let ks = &self.keyspace;
         let in_range = |rt: i64| rt <= end && rt.saturating_add(KAIROSDB_ROW_WIDTH) > start;
         let times: Vec<(String, i64)> = self
@@ -245,7 +244,7 @@ impl KairosDbSource {
             for (data_type, tags) in
                 self.rows::<(String, std::collections::BTreeMap<String, String>)>(cql.clone(), (metric, ts)).await?
             {
-                out.push(SourceRow {
+                out.push(SourceSeries {
                     metric: metric.to_string(),
                     row_time: rt,
                     data_type,
@@ -257,15 +256,17 @@ impl KairosDbSource {
         Ok(out)
     }
 
-    /// The points of one series row in `[start, end]`, as a write batch, and
-    /// how many stored values could not be read.
-    pub async fn read(&self, row: &SourceRow, start: Timestamp, end: Timestamp) -> Result<(WriteBatch, u64)> {
+    fn supported(&self, data_type: &str) -> bool {
+        supported(data_type)
+    }
+
+    async fn read(&self, row: &SourceSeries, start: Timestamp, end: Timestamp) -> Result<(WriteBatch, u64)> {
         let cql = format!("SELECT column1, value FROM {}.data_points WHERE key = ?", self.keyspace);
         let mut points = Vec::new();
         let mut bad = 0;
         let mut s = self
             .session
-            .query_iter(cql, (row.key(),))
+            .query_iter(cql, (row_key(row),))
             .await
             .map_err(unavailable)?
             .rows_stream::<(Vec<u8>, Vec<u8>)>()
@@ -301,15 +302,15 @@ mod tests {
         assert_eq!(r.row_time, 1_794_441_600_000);
         assert_eq!(r.data_type, "kairos_double");
         assert_eq!(r.tags, tags(&[("feeder", "main-incomer"), ("meter", "EM-04"), ("site", "plant1")]));
-        assert_eq!(r.key(), k);
+        assert_eq!(row_key(&r), k);
         // Escaped tags and a legacy key (no data type).
-        let odd = SourceRow {
+        let odd = SourceSeries {
             metric: "m".into(),
             row_time: -5,
             data_type: LEGACY.into(),
             tags: tags(&[("a:b", "c=d"), ("x=y", "1:2"), ("e", "")]),
         };
-        assert_eq!(parse_key(&odd.key()).unwrap(), odd);
+        assert_eq!(parse_key(&row_key(&odd)).unwrap(), odd);
     }
 
     #[test]

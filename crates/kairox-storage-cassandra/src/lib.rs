@@ -61,6 +61,7 @@ use tokio::sync::{OnceCell, Semaphore};
 pub mod blocks;
 pub mod kairosdb;
 pub mod pack;
+pub mod records;
 pub mod snapshot;
 pub mod tls;
 
@@ -478,7 +479,7 @@ struct AuditStmts {
     signed: bool,
 }
 
-/// One row of `kairos_security.audit_log` (the auth crate owns the meaning).
+/// One row of `kairos_security.audit_log` (see [`records::CassandraAudit`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AuditRow {
     /// Milliseconds since the epoch.

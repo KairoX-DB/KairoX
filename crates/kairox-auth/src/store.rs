@@ -8,22 +8,10 @@
 
 use async_trait::async_trait;
 use kairox_core::{Error, Result};
+pub use kairox_storage::records::SecretStore;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use tokio::sync::Mutex;
-
-#[async_trait]
-pub trait SecretStore: Send + Sync {
-    /// Every record as `(key, value)`.
-    async fn list(&self) -> Result<Vec<(String, String)>>;
-    /// One record, read from the store now (not a cache). The default
-    /// scans [`SecretStore::list`].
-    async fn get(&self, key: &str) -> Result<Option<String>> {
-        Ok(self.list().await?.into_iter().find(|(k, _)| k == key).map(|(_, v)| v))
-    }
-    async fn put(&self, key: &str, value: &str) -> Result<()>;
-    async fn delete(&self, key: &str) -> Result<()>;
-}
 
 /// Records in memory only (tests).
 #[derive(Default)]

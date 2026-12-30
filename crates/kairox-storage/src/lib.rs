@@ -17,7 +17,9 @@
 
 pub mod buffered;
 pub mod conformance;
+pub mod kairosdb;
 pub mod memory;
+pub mod records;
 pub mod scope;
 pub mod stream;
 

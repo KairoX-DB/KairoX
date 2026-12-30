@@ -93,6 +93,8 @@ off. Dedicated ingest and query nodes (phase 3) separate them fully.
 Four traits in `kairox-storage`: `SeriesIndex`, `PointStore`, `MetaStore` and
 `ServiceKeyStore`, where services keep state that survives a restart.
 Every backend runs `kairox_storage::conformance::run_all` in its tests.
+A backend shared by several nodes also stores the security, job and audit
+records, through `SecretStore` and `AuditStore` in `kairox_storage::records`.
 See [ADR 0002](adr/0002-cassandra-first-storage-abstraction.md) and the schema
 in `crates/kairox-storage-cassandra/src/lib.rs`. Finished hours are packed
 into compressed Gorilla blocks by the `pack_blocks` job; reads merge blocks
