@@ -12,8 +12,8 @@ the numbers. This works through **MCP** (Model Context Protocol), the standard
 way to give AI assistants tools. The MCP server is **part of KairoX**, at
 `/mcp` on the normal port, so there is nothing extra to install or run.
 
-:::note[Coming in the next release]
-Servers up to version 1.0.4 do not have `/mcp` yet. On those, use the
+:::note[Needs KairoX 1.1.0]
+Older servers do not have `/mcp`. On those, use the
 [skill](#the-skill), which works with the REST API.
 :::
 

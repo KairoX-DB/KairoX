@@ -11,8 +11,8 @@ KairoX never raises or acknowledges an alarm in the plant. The control system
 does that, also when KairoX or the network is down. A connector, or any other
 program, reports each step to KairoX.
 
-:::note[Coming in the next release]
-Alarms need the next KairoX release and the first release of the add-on.
+:::note[Needs KairoX 1.2.0]
+Alarms need KairoX 1.2.0 or later and the add-on KairoX Events.
 :::
 
 ![The Alarms page: open alarms with their state, severity, message, time and reading.](../../../assets/alarms/open.jpg)

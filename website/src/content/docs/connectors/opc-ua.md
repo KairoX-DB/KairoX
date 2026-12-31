@@ -8,8 +8,9 @@ them in KairoX. You choose what to record on its own web page, much like in
 UaExpert.
 
 :::note
-The connector is being tested and has no release yet. Follow it at
-[KairoX-DB/OPCUA-Connector](https://github.com/KairoX-DB/OPCUA-Connector).
+Download the connector from its
+[releases](https://github.com/KairoX-DB/OPCUA-Connector/releases). It needs KairoX
+1.2.0 or later to ask for its key and to record alarms.
 :::
 
 ## How it fits together

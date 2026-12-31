@@ -147,8 +147,8 @@ The aggregators are the same as in KairoX; the
 
 ### Total, highest or lowest of many series
 
-:::note[Coming in the next releases]
-This needs connector 1.2.0 or later **and** a KairoX release later than 1.0.4.
+:::note[Needs newer versions]
+This needs connector 1.2.0 or later **and** KairoX 1.1.0 or later.
 With older versions the field **Across series** is missing or does not work.
 :::
 
