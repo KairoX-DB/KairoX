@@ -1255,7 +1255,7 @@ export function JobsPage() {
 export function ExportPage() {
   return (
     <>
-      <SubPageHeader title="Export data" help="jobExport">Write metrics to a file you can download or import elsewhere.</SubPageHeader>
+      <SubPageHeader title="Export data" help="jobExport">Write metrics and events to a file you can download or import elsewhere.</SubPageHeader>
       <ExportForm />
     </>
   )
