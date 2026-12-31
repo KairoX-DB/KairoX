@@ -423,7 +423,14 @@ async fn read(State(api): State<Ctx>, caller: Caller, access: AccessExt, body: B
             let all = readable(e, &access, partial).await?;
             streams = all.iter().filter_map(|s| s["name"].as_str()).map(str::to_string).collect();
             if streams.is_empty() {
-                let empty = json!({"events": [], "alarms": [], "total": 0, "buckets": [], "next": null, "read": 0, "waiting": 0, "partial": false});
+                let mut empty = json!({"events": [], "alarms": [], "total": 0, "buckets": [], "next": null, "read": 0, "waiting": 0, "partial": false});
+                // With the database away, only streams of waiting events have
+                // a name: nothing found does not mean that nothing is there.
+                if partial && !e.status().await.is_some_and(|s| s.cassandra) {
+                    empty["partial"] = true.into();
+                    empty["problem"] =
+                        "Cassandra can't be reached: only events that wait for it could be searched".into();
+                }
                 return Ok(Json(empty).into_response());
             }
         } else {

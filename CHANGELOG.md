@@ -24,6 +24,10 @@ All notable changes to KairoX are recorded here. The format follows
   Values of another type are refused with a message, the others are saved. Off
   unless you set it, under Assets > Type locks or `/api/v1/type-locks`. Update all
   servers of a cluster before using arrays or locks.
+- AI assistants (`/mcp`) can search events, list the open alarms and read the
+  history of an alarm. They also see the data types and the type lock of a
+  metric, and which type each result has
+  ([guide](https://kairox-db.github.io/KairoX/connectors/ai-assistants/)).
 - The roll-up form asks how far back to start and in which time zone days begin.
 - **Events** (optional): save and search operator actions, system messages and
   other events. An administrator installs the KairoX Events add-on on the new
@@ -57,6 +61,8 @@ All notable changes to KairoX are recorded here. The format follows
 
 ### Fixed
 
+- While the database could not be reached, the Alarms and Events pages could show
+  an empty list without saying why, as if no alarm were open.
 - A Cassandra that stops answering (rather than being down) no longer holds up a
   request every 30 seconds for minutes. KairoX waits 2 seconds for the list of
   users and keys and then goes on with the one it has.

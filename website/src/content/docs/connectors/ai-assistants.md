@@ -24,17 +24,26 @@ key that may write.
 
 | Tool | What it answers |
 |---|---|
-| `list_metrics` | Which metrics are there? |
-| `describe_metric` | Which tags does a metric have, and what does it measure? |
+| `list_metrics` | Which metrics are there, and which are [locked to one data type](../../guides/data-types/#lock-a-metric-to-one-type)? |
+| `describe_metric` | Which tags and data types does a metric have, and what does it measure? |
 | `latest_values` | What is it now? |
 | `query_metric` | Averages, peaks, totals and counts over time, per tag if you like |
 | `list_assets` | Which equipment is there, and what is measured on it? |
 | `list_annotations` | Which notes did people leave? |
+| `search_events` | What happened: who changed a setpoint, what did the system report? |
+| `list_open_alarms` | Which alarms are open now, and which has nobody acknowledged? |
+| `alarm_history` | How often and how long was this alarm active, and who acknowledged it? |
 | `list_aggregators`, `run_query` | Anything else the [query API](../../api/query/) can do, except `save_as` |
 
 Each tool calls the same REST API your dashboards use. [Access
 rules](../../security/acl/), query limits and the audit log apply to the
 assistant as to any other client.
+
+The three tools for [events](../../guides/events/) and
+[alarms](../../guides/alarms/), and the data types, come with the first release
+after 1.2.0. Events and alarms also need the add-on KairoX Events. Without it,
+the assistant is told that the add-on is missing. It cannot acknowledge an
+alarm.
 
 **Tell it what your data means.** The assistant sees the units and
 descriptions you enter under **Assets**. With `TT-4711.PV` bound to "Boiler 2,
@@ -45,12 +54,14 @@ outlet temperature, °C", it can answer a question about boiler 2. See
 
 In the KairoX web UI, open **Security → API keys** and create a key with the
 permission `read`. To show the assistant only part of your data, limit the key
-to some metrics, such as `plant1.*`. An open KairoX (access mode
+to some metrics, such as `plant1.*`. For events and alarms, add their streams,
+such as `event:dcs1`, or `event:*` for all. An open KairoX (access mode
 `passwordless`) needs no key: leave the header out below.
 
 :::caution[The data goes to the AI provider]
 What the assistant reads is sent to the company that runs it, for example
-Anthropic for Claude. Limit the key to metrics you may share. Use
+Anthropic for Claude. Limit the key to metrics and event streams you may share.
+Events and alarms can hold the names of your operators. Use
 [HTTPS](../../security/tls/) when the assistant is not on the same machine, or
 the key travels in clear text.
 :::
@@ -119,6 +130,9 @@ reach a server inside your network.
 - "What is the level of every tank right now?"
 - "Compare the daily energy use of line 1 and line 2 for last month."
 - "The temperature of boiler 2 jumped this morning. When, how high, and did anyone leave a note?"
+- "Which alarms are open, and which has nobody acknowledged?"
+- "How often was LIC101.Low active this month, and how long did it take to acknowledge it?"
+- "What did the operators change on boiler 2 in the hour before the level fell?"
 
 Say your time zone, or the assistant may answer in UTC. For numbers that
 matter, ask which query it ran and check it on the **Query** page.
@@ -162,4 +176,6 @@ mcp = false
 | `403`, sent by a web page | An assistant that runs in a browser page needs its address under **Settings → Security → Trusted web addresses** |
 | `404` | MCP is turned off, or the server is older than this feature |
 | `405` when you open `/mcp` in a browser | Normal: assistants send `POST` requests |
+| `503`, KairoX Events is not installed or not running | Install the add-on: [Events](../../guides/events/#install-the-add-on) |
+| `403` for an event stream | The key may not read it. Add `event:<stream>` to the key's metrics |
 | No metrics | The key is limited to metrics that do not exist, or nothing was written yet |

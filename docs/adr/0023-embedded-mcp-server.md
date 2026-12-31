@@ -42,6 +42,10 @@ hold everywhere.
 
 - A change to the REST API can break a tool; `tests/api/mcp.rs` covers each.
 - New protocol revisions need work here: keep the list of versions current.
+- The tools for events and alarms are always listed, also without the KairoX
+  Events add-on: clients may keep the list for an hour. The call then fails
+  with the reason. With the database away, the alarm tools fail as well: an
+  incomplete list would read as "no open alarms".
 - No OAuth: assistants that accept only OAuth sign-in cannot connect to a
   server that requires a key.
 - Tool answers go to the assistant's provider. The docs say so and advise a
