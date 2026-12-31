@@ -12,8 +12,8 @@ never makes events itself: it checks no limits and raises no alarms. That
 stays the job of the control system. It does keep the
 [record of your alarms](../alarms/).
 
-:::note[Coming in the next release]
-Events need the next KairoX release and the first release of the add-on.
+:::note[Needs KairoX 1.2.0]
+Events need KairoX 1.2.0 or later and the add-on.
 :::
 
 ![A chart of a boiler's drum level. Lines with labels mark events: the feed water pump stops, the level falls, an alarm is acknowledged, the level is normal again.](../../../assets/events/chart-on.jpg)

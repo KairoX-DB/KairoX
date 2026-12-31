@@ -120,7 +120,7 @@ reading of quality "bad".
 
 ## Again with the new data types
 
-The next release also has [arrays, metrics with several types and type
+KairoX 1.2.0 also has [arrays, metrics with several types and type
 locks](../../guides/data-types/). We added them to the same build
 ([pull request 115](https://github.com/KairoX-DB/KairoX/pull/115)) and tested
 again.

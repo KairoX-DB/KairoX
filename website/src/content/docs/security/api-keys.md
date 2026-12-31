@@ -36,7 +36,7 @@ curl -u admin:"$ADMIN_PASSWORD" -X POST localhost:8080/api/v1/apikeys \
 ## Connectors that ask
 
 :::note
-Coming in the next release.
+This needs KairoX 1.2.0 or later.
 :::
 
 A connector such as the [OPC UA connector](../../connectors/opc-ua/) can find
