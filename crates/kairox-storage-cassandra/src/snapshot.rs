@@ -27,7 +27,7 @@ const BATCH: usize = 1000;
 /// Saved first, in this order; other tables follow by name.
 const ORDER: &[&str] = &["points", "point_blocks", "series_rows", "series", "tag_index", "string_index"];
 /// Never saved or restored.
-const SKIP: &[&str] = &["jobs"];
+const SKIP: &[&str] = &["jobs", crate::deleted::TABLE];
 
 fn table_ok(t: &str) -> Result<()> {
     if t.is_empty() || !t.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_') {
@@ -117,6 +117,10 @@ impl Snapshots for CassandraStore {
         // Every replica must answer a truncate; it can take a while.
         q.set_request_timeout(Some(Duration::from_secs(120)));
         c.session.query_unpaged(q, ()).await.map_err(unavailable)?;
+        // The other servers must write their index entries again.
+        if ["series", "tag_index", "series_rows", "string_index"].contains(&table) {
+            self.record_deleted(c, crate::deleted::EVERYTHING).await?;
+        }
         Ok(())
     }
 

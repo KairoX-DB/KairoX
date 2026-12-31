@@ -60,6 +60,9 @@ repeat it: [79 million readings and Beast mode](../long-range/).
 That late, corrected and deleted readings reach the roll-ups has a report too:
 [late values in roll-ups](../late-rollups/).
 
+So does using a deleted metric again:
+[deleted metrics in a cluster](../deleted-metric/).
+
 ## Queries (in memory, aggregation only)
 
 | Benchmark | Time | Points/s |
