@@ -54,6 +54,11 @@ All notable changes to KairoX are recorded here. The format follows
   restarted. Before, a crash could lose about the last 0.1 second when only
   one copy was kept. Set it to 10 to cover a power cut too. In a cluster every
   KairoX server needs this version.
+- Clusters: a metric that was deleted and used again could stay invisible for up
+  to 5 minutes, or longer if it got no further reading, because the other servers
+  did not write its index entries again. Every server needs this version. With
+  `create_schema = false`, create the table `deleted_metrics` first
+  ([statement](https://kairox-db.github.io/KairoX/install/cassandra/#schema-in-brief)).
 - Clusters: a schedule made or deleted on one server now counts on the others
   within 30 seconds. Before, the server that runs schedules noticed only after
   a restart.

@@ -28,6 +28,7 @@ follow in V2.
 | `series_rows` | Which time rows exist for a series |
 | `points` | One row per point, partitioned in rows of three weeks per series |
 | `point_blocks` | One compressed (Gorilla) block per series and hour, in the same partitions |
+| `deleted_metrics` | One row with the metrics deleted last, so that every server writes their index entries again |
 | `string_index` | Metric names, tag names and tag values for listings |
 | `metadata` | The KairosDB metadata store: service, service key, key, value |
 | `jobs` | Background job records (export, import, backup), one JSON document per job |

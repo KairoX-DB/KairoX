@@ -53,7 +53,13 @@ with a tag index built on roaring bitmaps for fast series lookup. Finished
 hours can be packed into compressed blocks (Gorilla encoding) by the
 Compress history job, about ten times smaller on disk. See
 [Storage](../../architecture/storage/). With `create_schema = false`, also
-create the `point_blocks` table before upgrading.
+create the `point_blocks` table before upgrading, and this one, which tells
+every KairoX server about deleted metrics:
+
+```sql
+CREATE TABLE kairox.deleted_metrics
+  (id int PRIMARY KEY, version bigint, names frozen<list<text>>);
+```
 
 KairoX does not run on an existing KairosDB keyspace; an
 [import job](../../api/jobs/#import-from-kairosdb) copies the data over.
