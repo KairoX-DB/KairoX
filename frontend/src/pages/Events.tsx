@@ -137,6 +137,7 @@ function EventList() {
   })
   const events = found.data?.pages.flatMap((p) => p.events) ?? []
   const waiting = found.data?.pages[0]?.waiting ?? 0
+  const partial = found.data?.pages.some((p) => p.partial) ?? false
 
   const download = () => {
     const a = document.createElement('a')
@@ -297,7 +298,9 @@ function EventList() {
         <Card.Footer className="d-flex align-items-center gap-2 small text-secondary">
           <span>
             {events.length.toLocaleString()} shown
-            {waiting > 0 && `, ${waiting.toLocaleString()} new ones wait for the database and can’t be found yet`}
+            {partial
+              ? '. The database can’t be reached: only the events that wait for it on this server are shown'
+              : waiting > 0 && `. ${waiting.toLocaleString()} of all events still wait for the database; a search finds them too`}
           </span>
           {found.hasNextPage && (
             <Button

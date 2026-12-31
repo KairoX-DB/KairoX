@@ -40,6 +40,8 @@ pub const ADMIN_USER: &str = "admin";
 pub const MIN_PASSWORD_LEN: usize = 12;
 pub const SESSION_TTL: Duration = Duration::from_secs(12 * 3600);
 pub const RELOAD_EVERY: Duration = Duration::from_secs(30);
+/// Longest a request waits for that.
+const RELOAD_WAIT: Duration = Duration::from_secs(2);
 /// A successful Basic login is remembered this long, so Argon2 does not run
 /// on every request.
 const BASIC_CACHE_TTL: Duration = Duration::from_secs(300);
@@ -581,7 +583,11 @@ impl Security {
 
     /// Reload if the last attempt is older than [`RELOAD_EVERY`]. Only one
     /// caller reloads; the others keep using the cached records.
-    pub async fn reload_if_stale(&self) {
+    ///
+    /// Waits at most [`RELOAD_WAIT`]: a store that hangs must not hold up
+    /// the request. The reload goes on, and the cached records serve
+    /// meanwhile.
+    pub async fn reload_if_stale(self: &Arc<Self>) {
         {
             let mut a = lock(&self.attempted);
             if a.is_some_and(|t| t.elapsed() < RELOAD_EVERY) {
@@ -589,8 +595,14 @@ impl Security {
             }
             *a = Some(Instant::now());
         }
-        if let Err(e) = self.reload().await {
-            tracing::warn!(error = %e, "security: reload failed; keeping cached records");
+        let me = self.clone();
+        let reload = tokio::spawn(async move {
+            if let Err(e) = me.reload().await {
+                tracing::warn!(error = %e, "security: reload failed; keeping cached records");
+            }
+        });
+        if tokio::time::timeout(RELOAD_WAIT, reload).await.is_err() {
+            tracing::warn!("security: the store is slow to answer; using cached records meanwhile");
         }
     }
 
@@ -813,9 +825,9 @@ impl Security {
     }
 
     /// Sign in from the client address `source` (for the account lockout
-    /// and its audit events); returns a session token for the cookie.
+    /// and its audit events); returns a session token for the cookie. The
+    /// server calls [`Security::reload_if_stale`] before it, as for every request.
     pub async fn login_from(&self, user: &str, password: &str, source: &str) -> std::result::Result<String, AuthError> {
-        self.reload_if_stale().await;
         if let Err(e) = self.verify_user(user, password, source).await {
             tokio::time::sleep(Duration::from_millis(500)).await;
             return Err(e);
@@ -1490,6 +1502,46 @@ mod tests {
 
     async fn sec(mode: AccessMode) -> Security {
         Security::open(mode, Arc::new(MemorySecretStore::default())).await
+    }
+
+    /// Hangs once `hang` is set, as a database does that no longer answers.
+    #[derive(Default)]
+    struct Hangs {
+        inner: MemorySecretStore,
+        hang: std::sync::atomic::AtomicBool,
+    }
+
+    #[async_trait::async_trait]
+    impl SecretStore for Hangs {
+        async fn list(&self) -> Result<Vec<(String, String)>> {
+            while self.hang.load(std::sync::atomic::Ordering::Relaxed) {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+            self.inner.list().await
+        }
+        async fn put(&self, key: &str, value: &str) -> Result<()> {
+            self.inner.put(key, value).await
+        }
+        async fn delete(&self, key: &str) -> Result<()> {
+            self.inner.delete(key).await
+        }
+    }
+
+    #[tokio::test]
+    async fn a_store_that_hangs_does_not_hold_up_requests() {
+        let store = Arc::new(Hangs::default());
+        let s = Arc::new(Security::open(AccessMode::Authenticated, store.clone()).await);
+        let other = Security::open(AccessMode::Authenticated, store.clone()).await;
+        let (_, key) = other.create_key("late", Permission::Read, vec![]).await.unwrap();
+        store.hang.store(true, std::sync::atomic::Ordering::Relaxed);
+        *lock(&s.attempted) = None;
+        let t = tokio::time::Instant::now();
+        s.reload_if_stale().await;
+        assert!(t.elapsed() < Duration::from_secs(3), "{:?}", t.elapsed());
+        // The reload was not given up: it ends when the store answers.
+        store.hang.store(false, std::sync::atomic::Ordering::Relaxed);
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        s.authenticate(Some(&format!("Bearer {key}")), None).await.unwrap();
     }
 
     #[tokio::test]

@@ -310,7 +310,11 @@ async fn main() -> ExitCode {
     let api = kairox_api::Api::new(store, limits);
     api.set_mcp_enabled(cfg.http.mcp);
     match events_addon(&cfg) {
-        Ok(e) => api.set_events(e),
+        Ok(e) => {
+            let e = Arc::new(e);
+            jobs.set_events(e.clone());
+            api.set_events(e);
+        }
         Err(e) => tracing::error!("events add-on: {e}"),
     }
 

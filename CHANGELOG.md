@@ -8,6 +8,10 @@ All notable changes to KairoX are recorded here. The format follows
 
 ### Added
 
+- Events that wait for the database are found by searches, and in a cluster
+  another server keeps a copy of them. **Export data** and **Import data** take
+  events and alarms, and connectors can send events over gRPC
+  ([guide](https://kairox-db.github.io/KairoX/guides/events/)).
 - Roll-ups can calculate a period again when readings arrive for it late, or are
   corrected or deleted. A switch on each roll-up, off by default
   ([guide](https://kairox-db.github.io/KairoX/guides/rollups/#values-that-arrive-late)).
@@ -42,6 +46,9 @@ All notable changes to KairoX are recorded here. The format follows
 
 ### Fixed
 
+- A Cassandra that stops answering (rather than being down) no longer holds up a
+  request every 30 seconds for minutes. KairoX waits 2 seconds for the list of
+  users and keys and then goes on with the one it has.
 - Roll-ups: a run starts at a full hour, day or month. Before, the first value
   after making or editing a roll-up could cover only a part of its period.
 - Roll-ups: after a pause longer than the task's start (such as a server that was

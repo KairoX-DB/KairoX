@@ -1,6 +1,7 @@
 //! `/api/v1/events`: what KairoX passes on to the events add-on, and what
 //! it refuses. The add-on here is a small stand-in that says what it got;
-//! the add-on's own repository tests saving and searching.
+//! the add-on's own repository tests saving and searching. Also the two other
+//! ways events travel: over gRPC, and as a copy to another server.
 
 use axum::extract::{Request, State};
 use axum::http::{Method, StatusCode};
@@ -9,7 +10,7 @@ use axum::{Json, Router, body::Body};
 use base64::Engine;
 use kairox_api::{Api, ApiOptions, Limits, events::Events, router_with};
 use kairox_auth::security::random_token;
-use kairox_auth::{AccessMode, Security};
+use kairox_auth::{AccessMode, Permission, Security};
 use kairox_integration_tests::send_full;
 use kairox_storage::memory::MemoryStore;
 use serde_json::{Value, json};
@@ -31,6 +32,7 @@ async fn stand_in(State(seen): State<Seen>, req: Request) -> axum::response::Res
     let b = axum::body::to_bytes(b, 1 << 20).await.unwrap();
     let body = serde_json::from_slice(&b).unwrap_or(Value::Null);
     let path = p.uri.path().to_string();
+    let received = p.headers.get("x-kairox-received").map(|v| v.to_str().unwrap().to_string());
     let answer = match path.as_str() {
         "/events/streams" => json!({"streams": [
             {"name": "boiler01", "retention_days": null}, {"name": "secret", "retention_days": 30}]}),
@@ -38,6 +40,15 @@ async fn stand_in(State(seen): State<Seen>, req: Request) -> axum::response::Res
         // A version from before alarms knows no such address.
         p if p.starts_with("/alarms") && body["old"] == true => {
             return (StatusCode::NOT_FOUND, Json(json!({"errors": ["no such address"]}))).into_response();
+        }
+        "/events" if body.to_string().contains("not now") => {
+            return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"errors": ["the disk is full"]}))).into_response();
+        }
+        // Cassandra is away: the events wait, or this is a copy of such.
+        "/events" | "/alarms" if body.to_string().contains("waits") => {
+            seen.lock().unwrap().push((p.method, format!("{path} {}", received.as_deref().unwrap_or("first")), body));
+            let answer = Json(json!({"saved": 0, "waiting": 1}));
+            return (StatusCode::ACCEPTED, [("x-kairox-received", "1798533000000000")], answer).into_response();
         }
         _ => json!({"ok": true}),
     };
@@ -47,6 +58,8 @@ async fn stand_in(State(seen): State<Seen>, req: Request) -> axum::response::Res
 
 struct T {
     app: Router,
+    api: Arc<Api>,
+    security: Arc<Security>,
     seen: Seen,
 }
 
@@ -56,17 +69,24 @@ async fn start(token: &str) -> T {
     let url = format!("http://{}", l.local_addr().unwrap());
     let addon = Router::new().fallback(stand_in).with_state(seen.clone());
     tokio::spawn(async move { axum::serve(l, addon).await.unwrap() });
-    T { app: app(Some(Events::new(url, token.into(), Err("no helper in tests".into())))).await, seen }
+    let events = Events::new(url, token.into(), Err("no helper in tests".into()));
+    let (app, api, security) = parts(Some(events)).await;
+    T { app, api, security, seen }
 }
 
 async fn app(events: Option<Events>) -> Router {
+    parts(events).await.0
+}
+
+async fn parts(events: Option<Events>) -> (Router, Arc<Api>, Arc<Security>) {
     let security = Arc::new(Security::in_memory(AccessMode::Authenticated));
     let api = Api::new(Arc::new(MemoryStore::new()), Limits::default());
     if let Some(e) = events {
         api.set_events(e);
     }
     security.setup(&security.setup_token().unwrap(), &ADMIN_PW).await.unwrap();
-    router_with(api, ApiOptions { security, secure_cookie: false, ui_dir: None, admin: true, jobs: None })
+    let opts = ApiOptions { security: security.clone(), secure_cookie: false, ui_dir: None, admin: true, jobs: None };
+    (router_with(api.clone(), opts), api, security)
 }
 
 async fn call(app: &Router, who: &str, method: &str, path: &str, body: Value) -> (u16, Value) {
@@ -311,4 +331,130 @@ async fn says_when_the_addon_is_missing() {
     let t = start("another token").await;
     let (s, v) = call(&t.app, "admin", "GET", "/api/v1/events/streams", Value::Null).await;
     assert_eq!(s, 503, "{v}");
+}
+
+/// The answer to a caller who asks for the waiting events only.
+#[tokio::test]
+async fn a_partial_search_asks_for_partial_names() {
+    let t = start(&TOKEN).await;
+    t.user("reader", "event:boiler01", "read").await;
+    let (s, v) = call(&t.app, "reader", "POST", "/api/v1/events/query", json!({"partial": true})).await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(t.last().2, json!({"partial": true, "filter": {"streams": ["boiler01"]}}));
+}
+
+#[tokio::test]
+async fn events_over_grpc() {
+    use kairox_api::connector::{ConnectorOptions, ConnectorService, serve};
+    use kairox_connector_sdk::{Client, ClientConfig, Error, proto};
+    use proto::event_value::Value as V;
+    let t = start(&TOKEN).await;
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", l.local_addr().unwrap());
+    let svc = ConnectorService::new(t.api.clone(), t.security.clone(), ConnectorOptions { max_batch_points: 1000 });
+    tokio::spawn(serve(svc, l, None, std::future::pending()));
+    let key = t.security.create_key("c", Permission::Write, vec!["event:boiler*".into(), "x".into()]);
+    let cfg = ClientConfig::new(url, "test").api_key(Some(key.await.unwrap().1));
+    let client = Client::connect(cfg).await.unwrap();
+
+    let value = |v| Some(proto::EventValue { value: Some(v) });
+    let full = proto::Event {
+        stream: "boiler01".into(),
+        time_us: 1_798_533_000_125_999,
+        id: "a".into(),
+        category: "action".into(),
+        r#type: "Setpoint".into(),
+        source: "TIC101".into(),
+        severity: 300,
+        message: "Setpoint changed".into(),
+        value: value(V::DoubleValue(412.5)),
+        user: "asha".into(),
+        attributes: [
+            ("old".to_string(), proto::EventValue { value: Some(V::LongValue(400)) }),
+            ("tags".to_string(), proto::EventValue { value: Some(V::JsonValue("[1,2]".into())) }),
+        ]
+        .into(),
+        ..Default::default()
+    };
+    client.write_events(vec![full.clone()]).await.unwrap();
+    let want = json!([{"stream": "boiler01", "time": 1_798_533_000_125_999_i64, "id": "a", "category": "action",
+        "type": "Setpoint", "source": "TIC101", "severity": 300, "message": "Setpoint changed", "value": 412.5,
+        "user": "asha", "attributes": {"old": 400, "tags": [1, 2]}}]);
+    assert_eq!(t.last(), (Method::POST, "/events".into(), want));
+
+    let n = t.requests();
+    let refused = async |e: proto::Event| match client.write_events(vec![full.clone(), e]).await {
+        Err(Error::Rejected(why)) => why,
+        r => panic!("{r:?}"),
+    };
+    let why = refused(proto::Event { stream: "secret".into(), ..full.clone() }).await;
+    assert!(why.contains("no permission to write to event stream 'secret'"), "{why}");
+    let why = refused(proto::Event { value: value(V::DoubleValue(f64::NAN)), ..full.clone() }).await;
+    assert!(why.contains("events[1]: value is not a finite number"), "{why}");
+    assert_eq!(t.requests(), n, "nothing refused reaches the add-on");
+
+    // Not saved now: the client keeps them and tries again.
+    let later = client.write_events(vec![proto::Event { message: "not now".into(), ..full }]);
+    assert!(tokio::time::timeout(std::time::Duration::from_millis(300), later).await.is_err());
+    assert_eq!(client.last_error().unwrap(), "the disk is full");
+}
+
+#[tokio::test]
+async fn waiting_events_get_a_copy_on_another_server() {
+    use kairox_cluster::{Cluster, ClusterConfig, DiscoveryConfig, NodeRole, rpc};
+    let secret = random_token(32);
+    let node = async |id: &str, seeds: Vec<String>, replicate_wal: bool| {
+        let t = start(&TOKEN).await;
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = l.local_addr().unwrap().to_string();
+        let cfg = ClusterConfig {
+            enabled: true,
+            node_id: Some(id.into()),
+            secret: Some(secret.clone()),
+            rpc_listen: addr.clone(),
+            rpc_advertise: Some(addr.clone()),
+            http_advertise: Some("127.0.0.1:8080".into()),
+            discovery: DiscoveryConfig { seeds, ..DiscoveryConfig::default() },
+            gossip_interval_ms: 100,
+            replicate_wal,
+            ..ClusterConfig::default()
+        };
+        let c = Cluster::new(cfg, NodeRole::All, "127.0.0.1:8080", "test").unwrap();
+        kairox_api::cluster::attach(&t.api, c.clone());
+        tokio::spawn(rpc::serve(c.clone(), l, std::future::pending()));
+        c.start();
+        (t, addr)
+    };
+    let waits = json!([{"stream": "boiler01", "time": 1_798_533_000_000_000_i64, "message": "waits"}]);
+
+    let (a, seed) = node("a", vec![], true).await;
+    let (s, v) = call(&a.app, "admin", "POST", "/api/v1/events", waits.clone()).await;
+    assert_eq!(s, 202, "saved here all the same");
+    assert!(v["not_copied"].as_str().unwrap().contains("no other server"), "{v}");
+
+    let (b, _) = node("b", vec![seed.clone()], false).await;
+    for _ in 0..100 {
+        if a.api.cluster().unwrap().routing().map.nodes().len() == 2 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    for list in ["events", "alarms"] {
+        let mut one = waits[0].clone();
+        if list == "alarms" {
+            one["alarm"] = "x".into();
+        }
+        let (s, v) = call(&a.app, "admin", "POST", &format!("/api/v1/{list}"), json!([one])).await;
+        assert_eq!((s, &v["copied_to"], &v["waiting"]), (202, &json!("b"), &json!(1)), "{v}");
+        // With the time at which the first server received them.
+        assert_eq!(b.last(), (Method::POST, format!("/{list} 1798533000000000"), json!([one])));
+    }
+    // A copy is not copied on, and saved events need none.
+    let (na, nb) = (a.requests(), b.requests());
+    assert_eq!(call(&a.app, "admin", "POST", "/api/v1/events", json!([event(Some("boiler01"))])).await.0, 200);
+    assert_eq!((a.requests(), b.requests()), (na + 1, nb));
+    // This server keeps no copies of waiting data: nobody else is asked.
+    let (_, v) = call(&b.app, "admin", "POST", "/api/v1/events", waits).await;
+    assert_eq!((&v["copied_to"], &v["not_copied"]), (&Value::Null, &Value::Null));
+    assert_eq!(a.requests(), na + 1);
 }

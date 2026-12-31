@@ -15,7 +15,10 @@
 //! all. Every export also writes `manifest.json` with the points per
 //! metric and the SHA-256 of the data file.
 //!
-//! With a `passphrase`, both files are encrypted after compression
+//! With `events`, the events and alarm steps of those streams go to a file
+//! of their own ([`crate::events`]), always JSON lines.
+//!
+//! With a `passphrase`, all files are encrypted after compression
 //! ([`crate::crypt`]) and get a `.kxenc` suffix (`data.jsonl.zst.kxenc`,
 //! `manifest.json.kxenc`). An import with the same passphrase reads them.
 
@@ -52,10 +55,24 @@ pub enum Compression {
     None,
 }
 
+impl Compression {
+    pub(crate) fn suffix(self) -> &'static str {
+        match self {
+            Compression::Zstd => ".zst",
+            Compression::Gzip => ".gz",
+            Compression::None => "",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ExportSpec {
     /// Metric names, or patterns with `*` (`boiler.*`).
+    #[serde(default)]
     pub metrics: Vec<String>,
+    /// Streams of events, or patterns with `*`. Needs the events add-on.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub events: Vec<String>,
     /// Only series whose tags match: each tag maps to accepted values.
     #[serde(default)]
     pub tags: BTreeMap<String, Vec<String>>,
@@ -80,8 +97,9 @@ pub struct ExportSpec {
 impl ExportSpec {
     pub fn validate(&mut self) -> std::result::Result<(), String> {
         self.metrics.retain(|m| !m.trim().is_empty());
-        if self.metrics.is_empty() {
-            return Err("name at least one metric or pattern".into());
+        self.events = self.events.iter().map(|e| e.trim().to_string()).filter(|e| !e.is_empty()).collect();
+        if self.metrics.is_empty() && self.events.is_empty() {
+            return Err("name at least one metric or pattern, or a stream of events".into());
         }
         let end = *self.end.get_or_insert_with(now_ms);
         if self.start < 0 || self.start > end {
@@ -105,11 +123,7 @@ impl ExportSpec {
             Format::Csv => "csv",
             Format::Parquet => "parquet",
         };
-        let z = match self.compression {
-            Compression::Zstd => ".zst",
-            Compression::Gzip => ".gz",
-            Compression::None => "",
-        };
+        let z = self.compression.suffix();
         let enc = if self.encrypted { crypt::SUFFIX } else { "" };
         format!("data.{ext}{z}{enc}")
     }
@@ -141,12 +155,24 @@ pub(crate) async fn run(ctx: &Ctx, spec: &ExportSpec, passphrase: Option<&str>) 
         (true, None) => return Err(Error::Storage("the passphrase is gone; start the export again".into())),
     };
     let end = spec.end.unwrap_or_else(now_ms);
-    let (names, missing) = resolve(ctx, spec).await?;
+    let (names, mut missing) = resolve(ctx, spec).await?;
+    let mut streams = vec![];
+    if !spec.events.is_empty() {
+        let from = ctx.jobs.events.get().ok_or_else(crate::events::not_available)?;
+        let (found, not) = crate::events::resolve(from.as_ref(), &spec.events).await?;
+        streams = found;
+        missing.extend(not);
+    }
     let filter = TagFilter { tags: spec.tags.clone() };
     let windows = ((end - spec.start) / WINDOW_MS + 1) as u64;
-    let total = names.len() as u64 * windows;
+    let total = names.len() as u64 * windows + streams.len() as u64 * crate::events::windows(spec, end);
+    let mut files: Vec<JobFile> = vec![];
     let path = ctx.dir().join(spec.file_name());
-    let mut sink = Sink::create(&path, spec.format, spec.compression, key.as_ref())?;
+    // Only events: no empty file of points beside them.
+    let mut sink = match spec.metrics.is_empty() {
+        true => None,
+        false => Some(Sink::create(&path, spec.format, spec.compression, key.as_ref())?),
+    };
     let mut progress = Progress { done: 0, total, points: 0 };
     let mut per_metric = Vec::new();
     for name in &names {
@@ -156,7 +182,9 @@ pub(crate) async fn run(ctx: &Ctx, spec: &ExportSpec, passphrase: Option<&str>) 
             ctx.check()?;
             let w_end = (w.saturating_add(WINDOW_MS - 1)).min(end);
             for s in ctx.store().scan(name, w, w_end, &filter).await? {
-                sink.series(name, &s.tags, &s.points)?;
+                if let Some(sink) = &mut sink {
+                    sink.series(name, &s.tags, &s.points)?;
+                }
                 series += 1;
                 points += s.points.len() as u64;
                 progress.points += s.points.len() as u64;
@@ -168,8 +196,16 @@ pub(crate) async fn run(ctx: &Ctx, spec: &ExportSpec, passphrase: Option<&str>) 
         }
         per_metric.push(json!({"name": name, "series_windows": series, "points": points}));
     }
-    sink.finish()?;
-    let data = describe(&path)?;
+    if let Some(sink) = sink {
+        sink.finish()?;
+        files.push(describe(&path)?);
+    }
+    let (mut events, mut per_stream) = (0, vec![]);
+    if !spec.events.is_empty() {
+        let (file, n, list) = crate::events::write_file(ctx, spec, end, &streams, key.as_ref(), &mut progress).await?;
+        files.push(file);
+        (events, per_stream) = (n, list);
+    }
     let manifest = json!({
         "kairox": env!("CARGO_PKG_VERSION"),
         "created": now_ms(),
@@ -181,20 +217,24 @@ pub(crate) async fn run(ctx: &Ctx, spec: &ExportSpec, passphrase: Option<&str>) 
         "metrics": per_metric,
         "missing": missing,
         "points": progress.points,
+        "streams": per_stream,
+        "events": events,
         "encrypted": spec.encrypted,
-        "files": [&data],
+        "files": &files,
     });
     let mname = if spec.encrypted { format!("manifest.json{}", crypt::SUFFIX) } else { "manifest.json".into() };
     let mpath = ctx.dir().join(mname);
     let mut m = Raw::create(&mpath, key.as_ref())?;
     m.write_all(&serde_json::to_vec_pretty(&manifest).expect("json"))?;
     m.finish()?;
-    let files: Vec<JobFile> = vec![data, describe(&mpath)?];
+    files.push(describe(&mpath)?);
     Ok(Outcome {
         files,
         summary: json!({
             "metrics": names.len(),
             "points": progress.points,
+            "streams": streams.len(),
+            "events": events,
             "missing": missing,
             "encrypted": spec.encrypted,
         }),
@@ -244,14 +284,14 @@ impl Write for Raw {
 }
 
 /// A compressed (or plain) output file.
-enum Out {
+pub(crate) enum Out {
     Plain(Raw),
     Gzip(flate2::write::GzEncoder<Raw>),
     Zstd(zstd::Encoder<'static, Raw>),
 }
 
 impl Out {
-    fn create(path: &Path, c: Compression, key: Option<&Key>) -> Result<Out> {
+    pub(crate) fn create(path: &Path, c: Compression, key: Option<&Key>) -> Result<Out> {
         let f = Raw::create(path, key)?;
         Ok(match c {
             Compression::None => Out::Plain(f),
@@ -260,7 +300,7 @@ impl Out {
         })
     }
 
-    fn finish(self) -> Result<()> {
+    pub(crate) fn finish(self) -> Result<()> {
         match self {
             Out::Plain(f) => f,
             Out::Gzip(g) => g.finish()?,

@@ -32,16 +32,21 @@ use axum::extract::{Path, State};
 use axum::http::{Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use kairox_auth::Permission;
-use kairox_core::{Point, Tags, Value as Reading, WriteBatch};
+use kairox_cluster::membership::EventsCopy;
+use kairox_core::{Error, Point, Tags, Value as Reading, WriteBatch};
 use kairox_helper::events::Install;
+use kairox_jobs::events::{EventFiles, Rows};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 use std::time::Duration;
 use utoipa::ToSchema;
 
 /// Where the add-on listens unless configured otherwise.
 pub const DEFAULT_URL: &str = "http://127.0.0.1:8094";
+/// When the events of a request were received (microseconds since 1970).
+const RECEIVED: &str = "x-kairox-received";
 /// What the name of a stream starts with in access rules.
 pub const RULE_PREFIX: &str = "event:";
 pub use kairox_ingest::compression::EVENTS_METRIC as METRIC;
@@ -74,16 +79,39 @@ impl Events {
     }
 
     async fn call(&self, method: Method, path: &str, body: Option<&Value>) -> Result<(StatusCode, Bytes), String> {
+        self.send(method, path, body.map(|b| b.to_string().into()), None).await.map(|(code, _, b)| (code, b))
+    }
+
+    /// Ask the add-on. `received` marks a copy of what another server
+    /// received then; the answer has the same for events that wait.
+    async fn send(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<Bytes>,
+        received: Option<&str>,
+    ) -> Result<(StatusCode, Option<String>, Bytes), String> {
         let mut r = self.http.request(method, format!("{}{path}", self.url)).bearer_auth(&self.token);
         if let Some(b) = body {
-            r = r.header(header::CONTENT_TYPE, "application/json").body(b.to_string());
+            r = r.header(header::CONTENT_TYPE, "application/json").body(b);
+        }
+        if let Some(t) = received {
+            r = r.header(RECEIVED, t);
         }
         let r = r
             .send()
             .await
             .map_err(|e| if e.is_timeout() { "it does not answer in time" } else { "it is not running" })?;
         let status = r.status();
-        Ok((status, r.bytes().await.map_err(|e| e.to_string())?))
+        let received = r.headers().get(RECEIVED).and_then(|v| v.to_str().ok()).map(str::to_string);
+        Ok((status, received, r.bytes().await.map_err(|e| e.to_string())?))
+    }
+
+    /// Save events that another server could not get into Cassandra yet.
+    pub(crate) async fn save_copy(&self, c: EventsCopy) -> Result<(), String> {
+        let path = format!("/{}", c.list);
+        let (code, _, body) = self.send(Method::POST, &path, Some(c.body.into()), Some(&c.received)).await?;
+        if code.is_success() { Ok(()) } else { Err(problem(code, &body)) }
     }
 
     async fn status(&self) -> Option<AddonStatus> {
@@ -93,9 +121,61 @@ impl Events {
     }
 }
 
+/// What an answer of the add-on that is not a success says.
+fn problem(code: StatusCode, body: &[u8]) -> String {
+    let v: Value = serde_json::from_slice(body).unwrap_or_default();
+    let list: Vec<&str> = v["errors"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+    if list.is_empty() { format!("KairoX Events answered {code}") } else { list.join("; ") }
+}
+
+/// Exports and imports of events, page by page.
+#[async_trait::async_trait]
+impl EventFiles for Events {
+    async fn streams(&self) -> kairox_core::Result<Vec<String>> {
+        let v = self.ask(Method::GET, "/events/streams", None).await?;
+        Ok(v["streams"].as_array().into_iter().flatten().filter_map(|s| s["name"].as_str()).map(Into::into).collect())
+    }
+
+    async fn export(&self, stream: &str, start: i64, end: i64, after: Option<&str>) -> kairox_core::Result<Rows> {
+        let filter = json!({"streams": [stream], "from": start * 1000, "to": end * 1000 + 999});
+        let q = json!({"filter": filter, "limit": 2000, "after": after});
+        let mut v = self.ask(Method::POST, "/events/export", Some(&q)).await?;
+        let Value::Array(rows) = v["rows"].take() else {
+            return Err(Error::Storage("KairoX Events sent no rows".into()));
+        };
+        Ok((rows, v["next"].as_str().map(str::to_string)))
+    }
+
+    async fn import(&self, rows: &[Value], dry_run: bool) -> kairox_core::Result<Vec<(usize, String)>> {
+        let v = self.ask(Method::POST, "/events/import", Some(&json!({"rows": rows, "dry_run": dry_run}))).await?;
+        let one = |r: &Value| (r["row"].as_u64().unwrap_or(0) as usize, r["error"].as_str().unwrap_or("").to_string());
+        Ok(v["rejected"].as_array().into_iter().flatten().map(one).collect())
+    }
+}
+
+impl Events {
+    /// [`Events::call`] for jobs: the answer, or an error that says whether
+    /// to try again.
+    async fn ask(&self, method: Method, path: &str, body: Option<&Value>) -> kairox_core::Result<Value> {
+        let (code, b) =
+            self.call(method, path, body).await.map_err(|e| Error::Unavailable(format!("KairoX Events: {e}")))?;
+        match code {
+            c if c.is_success() => {
+                serde_json::from_slice(&b).map_err(|e| Error::Storage(format!("KairoX Events: {e}")))
+            }
+            StatusCode::SERVICE_UNAVAILABLE => Err(Error::Unavailable(problem(code, &b))),
+            StatusCode::NOT_FOUND => Err(Error::Storage(
+                "this version of KairoX Events can't export or import; update it on the Events page, under Add-on"
+                    .into(),
+            )),
+            _ => Err(Error::Storage(problem(code, &b))),
+        }
+    }
+}
+
 /// Is an event add-on set up on this node? `None` in embedded use.
 fn addon(api: &Ctx) -> Result<&Events, Response> {
-    api.events.get().ok_or_else(not_installed)
+    api.events.get().map(Arc::as_ref).ok_or_else(not_installed)
 }
 
 fn not_installed() -> Response {
@@ -109,9 +189,36 @@ fn unavailable(why: &str) -> Response {
     errors(StatusCode::SERVICE_UNAVAILABLE, vec![why.into()])
 }
 
+/// Give events that wait for Cassandra to another server of the cluster, so
+/// that they outlive this one's disk. `None`: there is no cluster, or it
+/// keeps no copies of waiting data.
+async fn copy(api: &Ctx, c: EventsCopy) -> Option<Result<String, String>> {
+    let cluster = api.cluster().filter(|c| c.config().replicate_wal)?;
+    let r = cluster.copy_events(c).await;
+    if let Err(e) = &r {
+        tracing::warn!("events wait for Cassandra on this server only: {e}");
+    }
+    Some(r)
+}
+
+/// The answer "waiting", with the server that has a copy.
+fn with_copy(answer: Bytes, copied: Option<Result<String, String>>) -> Response {
+    let mut v: Value = serde_json::from_slice(&answer).unwrap_or_default();
+    match (v.as_object_mut(), copied) {
+        (Some(o), Some(Ok(node))) => drop(o.insert("copied_to".into(), node.into())),
+        (Some(o), Some(Err(why))) => drop(o.insert("not_copied".into(), why.into())),
+        _ => {}
+    }
+    (StatusCode::ACCEPTED, Json(v)).into_response()
+}
+
 /// Ask the add-on and return its answer as it is.
 async fn forward(e: &Events, method: Method, path: &str, body: Option<&Value>) -> Response {
-    match e.call(method, path, body).await {
+    passed_on(path, e.call(method, path, body).await)
+}
+
+fn passed_on(path: &str, answer: Result<(StatusCode, Bytes), String>) -> Response {
+    match answer {
         Err(why) if why.contains("not running") => not_installed(),
         Err(why) => unavailable(&format!("KairoX Events: {why}")),
         Ok((StatusCode::NOT_FOUND, _)) if path.starts_with("/alarms") => {
@@ -131,8 +238,11 @@ fn check(access: &AccessExt, streams: &BTreeSet<String>, perm: Permission) -> Re
 }
 
 /// The streams the caller may read.
-async fn readable(e: &Events, access: &AccessExt) -> Result<Vec<Value>, Response> {
-    let r = e.call(Method::GET, "/events/streams", None).await;
+///
+/// `partial`: without Cassandra, those with events that wait for it.
+async fn readable(e: &Events, access: &AccessExt, partial: bool) -> Result<Vec<Value>, Response> {
+    let path = if partial { "/events/streams?partial=true" } else { "/events/streams" };
+    let r = e.call(Method::GET, path, None).await;
     let list = match &r {
         Ok((StatusCode::OK, b)) => {
             serde_json::from_slice::<Value>(b).ok().and_then(|v| v["streams"].as_array().cloned())
@@ -140,7 +250,7 @@ async fn readable(e: &Events, access: &AccessExt) -> Result<Vec<Value>, Response
         _ => None,
     };
     // Any other answer explains itself.
-    let Some(list) = list else { return Err(forward(e, Method::GET, "/events/streams", None).await) };
+    let Some(list) = list else { return Err(forward(e, Method::GET, path, None).await) };
     let Some(a) = access else { return Ok(list) };
     let name = |s: &Value| format!("{RULE_PREFIX}{}", s["name"].as_str().unwrap_or_default());
     let allowed: BTreeSet<String> = a.readable(list.iter().map(name).collect()).into_iter().collect();
@@ -204,9 +314,17 @@ async fn save_list(
     body: Bytes,
     list: &'static str,
 ) -> Response {
+    let who = caller.map_or_else(|| "anonymous".into(), |p| p.0.label());
+    match parse_json(&body) {
+        Ok(body) => save_json(&api, &who, &access, &body, list).await,
+        Err(r) => r,
+    }
+}
+
+/// [`save_list`] of a parsed request; also the gRPC connector API's way in.
+pub(crate) async fn save_json(api: &Ctx, who: &str, access: &AccessExt, body: &Value, list: &'static str) -> Response {
     let run = async {
-        let e = addon(&api)?;
-        let body = parse_json(&body)?;
+        let e = addon(api)?;
         let top = body.get("stream").and_then(Value::as_str);
         let events = body.as_array().or_else(|| body.get(list).and_then(Value::as_array));
         let Some(events) = events else {
@@ -217,13 +335,19 @@ async fn save_list(
         };
         // An event that names no stream anywhere is refused by the add-on.
         let streams = events.iter().filter_map(|e| e.get("stream").and_then(Value::as_str).or(top));
-        check(&access, &streams.map(str::to_string).collect(), Permission::Write)?;
-        if let Some(a) = &access {
-            let who = caller.map_or_else(|| "anonymous".into(), |p| p.0.label());
-            api.quotas.ingest(&who, &a.security.limits_of(&a.principal), events.len())?;
+        check(access, &streams.map(str::to_string).collect(), Permission::Write)?;
+        if let Some(a) = access {
+            api.quotas.ingest(who, &a.security.limits_of(&a.principal), events.len())?;
         }
         // Sent on as parsed here, so both sides read the same streams in it.
-        let answer = forward(e, Method::POST, &format!("/{list}"), Some(&body)).await;
+        let sent = Bytes::from(body.to_string());
+        let answer = match e.send(Method::POST, &format!("/{list}"), Some(sent.clone()), None).await {
+            Ok((StatusCode::ACCEPTED, Some(received), answer)) => {
+                let copied = copy(api, EventsCopy { list: list.into(), received, body: sent.to_vec() }).await;
+                with_copy(answer, copied)
+            }
+            r => passed_on(&format!("/{list}"), r.map(|(code, _, b)| (code, b))),
+        };
         // Only what the add-on took. Written again when the sender repeats
         // the request, which replaces the same points.
         if answer.status().is_success() && api.setting("events.metric") != Value::Bool(false) {
@@ -283,6 +407,7 @@ async fn read(State(api): State<Ctx>, caller: Caller, access: AccessExt, body: B
         let e = addon(&api)?;
         let bad = |m: &str| errors(StatusCode::BAD_REQUEST, vec![m.into()]);
         let mut body = parse_json(&body)?;
+        let partial = body["partial"] == true;
         let Some(o) = body.as_object_mut() else { return Err(bad("send {\"filter\": {...}}")) };
         let filter = o.entry("filter").or_insert_with(|| json!({}));
         let Some(filter) = filter.as_object_mut() else { return Err(bad("filter must be an object")) };
@@ -295,10 +420,10 @@ async fn read(State(api): State<Ctx>, caller: Caller, access: AccessExt, body: B
             streams.insert(s.as_str().ok_or_else(|| bad("streams must be a list of names"))?.to_string());
         }
         if streams.is_empty() {
-            let all = readable(e, &access).await?;
+            let all = readable(e, &access, partial).await?;
             streams = all.iter().filter_map(|s| s["name"].as_str()).map(str::to_string).collect();
             if streams.is_empty() {
-                let empty = json!({"events": [], "alarms": [], "total": 0, "buckets": [], "next": null, "read": 0, "waiting": 0});
+                let empty = json!({"events": [], "alarms": [], "total": 0, "buckets": [], "next": null, "read": 0, "waiting": 0, "partial": false});
                 return Ok(Json(empty).into_response());
             }
         } else {
@@ -313,7 +438,7 @@ async fn read(State(api): State<Ctx>, caller: Caller, access: AccessExt, body: B
 }
 
 pub async fn streams(State(api): State<Ctx>, access: AccessExt) -> Response {
-    let run = async { readable(addon(&api)?, &access).await };
+    let run = async { readable(addon(&api)?, &access, false).await };
     match run.await {
         Ok(list) => Json(json!({ "streams": list })).into_response(),
         Err(r) => r,
@@ -344,6 +469,9 @@ pub struct AddonStatus {
     pub problem: Option<String>,
     /// Events on this server's disk that Cassandra does not have yet.
     pub waiting: u64,
+    /// Those that a search does not find: they no longer fit in its memory.
+    #[serde(default)]
+    pub not_searched: u64,
 }
 
 /// The container, as the storage helper sees it.

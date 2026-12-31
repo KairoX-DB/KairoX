@@ -56,6 +56,7 @@ service `Connector`:
 | `Handshake` | Connector name, version, instance, settings JSON schema, capabilities. The node answers with its version, `max_batch_points`, `max_in_flight` and a session id. |
 | `ReportHealth` | The connector's health (shown on the Connectors page); the reply says whether the node can store data now. |
 | `Write` (bidirectional stream) | Numbered `WriteRequest`s of series (metric, tags, points with value, quality and source time). One `WriteAck` per request, in order: `OK`, `RETRY` (storage unavailable, WAL full: send again later) or `REJECTED` (invalid: do not resend). |
+| `WriteEvents` | Up to 10,000 events for the [KairoX Events](https://github.com/KairoX-DB/Kairox-Events) add-on, all or none. `OK`: saved. `RETRY`: not saved, keep them and send them again. `REJECTED`: `message` says what is wrong. Nodes with this RPC list `events` in their capabilities. The key needs write access to `event:<stream>`. Alarms go to `POST /api/v1/alarms`. |
 
 Validation is the same as for `POST /api/v1/datapoints`: a metric name, 1 to
 256 non-empty tags, finite values. An error rejects the whole batch.
@@ -97,6 +98,9 @@ client.close().await?; // flushes first
 - On `RETRY` or a broken connection the SDK waits (500 ms doubling to 30 s)
   and sends again; it handshakes again after a reconnect.
 - `report_health` and `stats` feed the connector's own monitoring.
+- `write_events` saves events and tries again until the node has them. It
+  returns `Error::Rejected` when they are wrong. The SDK does not keep events
+  on disk, so a connector that must not lose any keeps them until it returns.
 
 An example connector that writes simulated sensors:
 

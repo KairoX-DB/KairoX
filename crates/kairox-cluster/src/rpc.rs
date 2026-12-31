@@ -1,11 +1,12 @@
 //! The node-to-node gRPC API: client pool and server.
 
-use crate::membership::HeldQuery;
+use crate::membership::{EventsCopy, HeldQuery};
 use crate::proto::cluster_client::ClusterClient;
 use crate::proto::cluster_server::{Cluster as ClusterApi, ClusterServer};
 use crate::proto::{
-    CommandReply, CommandRequest, ForwardReply, ForwardRequest, GossipReply, GossipRequest, HeldReply, HeldRequest,
-    JobFileChunk, MemberState, ReadJobFileRequest, ReplicateReply, ReplicateRequest,
+    CommandReply, CommandRequest, CopyEventsReply, CopyEventsRequest, ForwardReply, ForwardRequest, GossipReply,
+    GossipRequest, HeldReply, HeldRequest, JobFileChunk, MemberState, ReadJobFileRequest, ReplicateReply,
+    ReplicateRequest,
 };
 use crate::{Cluster, ClusterConfig, ClusterTls};
 use kairox_core::WriteBatch;
@@ -135,6 +136,14 @@ impl Peers {
         let mut c = self.client(addr)?;
         let r = c.replicate(self.request(req)).await.map_err(|s| status_text(&s))?;
         Ok(r.into_inner().held_lsn)
+    }
+}
+
+impl Peers {
+    /// Give events to the add-on of the node at `addr`.
+    pub async fn copy_events(&self, addr: &str, req: CopyEventsRequest) -> Result<(), String> {
+        let mut c = self.client(addr)?;
+        c.copy_events(self.request(req)).await.map(drop).map_err(|s| status_text(&s))
     }
 }
 
@@ -364,6 +373,19 @@ impl ClusterApi for Service {
         };
         let batches = self.cluster.held_here(&q).map_err(|e| Status::unavailable(e.to_string()))?;
         Ok(Response::new(HeldReply { batches: kairox_wal::codec::encode(&batches) }))
+    }
+
+    async fn copy_events(&self, req: Request<CopyEventsRequest>) -> Result<Response<CopyEventsReply>, Status> {
+        self.check(&req)?;
+        let r = req.into_inner();
+        if !matches!(r.list.as_str(), "events" | "alarms") {
+            return Err(Status::invalid_argument("list must be events or alarms"));
+        }
+        let Some(save) = self.cluster.event_copies.get() else {
+            return Err(Status::failed_precondition("this node saves no events"));
+        };
+        save(EventsCopy { list: r.list, received: r.received, body: r.body }).await.map_err(Status::unavailable)?;
+        Ok(Response::new(CopyEventsReply {}))
     }
 
     async fn replicate(&self, req: Request<ReplicateRequest>) -> Result<Response<ReplicateReply>, Status> {

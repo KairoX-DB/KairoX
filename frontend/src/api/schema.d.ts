@@ -2159,6 +2159,11 @@ export interface components {
              * @description Events on this server's disk that Cassandra does not have yet.
              */
             waiting: number;
+            /**
+             * Format: int64
+             * @description Those that a search does not find: they no longer fit in its memory.
+             */
+            not_searched?: number;
         };
         Advice: {
             /** @description `error`, `warning` or `info`. */
@@ -2241,6 +2246,10 @@ export interface components {
             complete: boolean;
             /** Format: int64 */
             waiting: number;
+            /** @description Cassandra can't be reached, so this has only the events that wait for it. */
+            partial?: boolean | null;
+            /** @description Why it is partial. */
+            problem?: string | null;
         };
         AlarmHistoryQuery: {
             stream: string;
@@ -2248,6 +2257,11 @@ export interface components {
             /** @description Default: 30 days before `to`. */
             from?: string | null;
             to?: string | null;
+            /**
+             * @description Rather than fail while Cassandra can't be reached, answer with the
+             *     events that wait on this server's disk.
+             */
+            partial?: boolean | null;
         };
         /** @description One time the alarm was active. */
         AlarmOccurrence: {
@@ -2272,6 +2286,10 @@ export interface components {
             read: number;
             /** Format: int64 */
             waiting: number;
+            /** @description Cassandra can't be reached, so this has only the events that wait for it. */
+            partial?: boolean | null;
+            /** @description Why it is partial. */
+            problem?: string | null;
         };
         /** @description Null means unknown. What is left out stays as it was. */
         AlarmState: {
@@ -3093,6 +3111,10 @@ export interface components {
             read: number;
             /** Format: int64 */
             waiting: number;
+            /** @description Cassandra can't be reached, so this has only the events that wait for it. */
+            partial?: boolean | null;
+            /** @description Why it is partial. */
+            problem?: string | null;
         };
         EventCountQuery: {
             filter?: components["schemas"]["EventFilter"] | null;
@@ -3103,6 +3125,11 @@ export interface components {
             every_seconds?: number | null;
             group_by?: components["schemas"]["EventGroup"] | null;
             after?: string | null;
+            /**
+             * @description Rather than fail while Cassandra can't be reached, answer with the
+             *     events that wait on this server's disk.
+             */
+            partial?: boolean | null;
         };
         /** @description Which events. A list means "any of these"; different fields must all match. */
         EventFilter: {
@@ -3148,9 +3175,13 @@ export interface components {
             read: number;
             /**
              * Format: int64
-             * @description Events on this server's disk that can't be found yet.
+             * @description Events on this server's disk that Cassandra doesn't have yet. They are found too.
              */
             waiting: number;
+            /** @description Cassandra can't be reached, so this has only the events that wait for it. */
+            partial?: boolean | null;
+            /** @description Why it is partial. */
+            problem?: string | null;
         };
         EventQuery: {
             filter?: components["schemas"]["EventFilter"] | null;
@@ -3162,6 +3193,11 @@ export interface components {
             limit?: number | null;
             /** @description `next` of the answer before. */
             after?: string | null;
+            /**
+             * @description Rather than fail while Cassandra can't be reached, answer with the
+             *     events that wait on this server's disk.
+             */
+            partial?: boolean | null;
         };
         EventRetention: {
             /**
@@ -3186,6 +3222,10 @@ export interface components {
             saved: number;
             /** @description The events are on this server's disk until Cassandra is back. */
             waiting?: boolean | null;
+            /** @description The server of the cluster that has a copy of the waiting events. */
+            copied_to?: string | null;
+            /** @description Why no other server has a copy. */
+            not_copied?: string | null;
         };
         /** @enum {string} */
         ExportCompression: "zstd" | "gzip" | "none";
@@ -3664,8 +3704,13 @@ export interface components {
          *     `config_backup` need admin.
          */
         NewJob: {
-            /** @description Metric names or `*` patterns. */
+            /** @description Metric names or `*` patterns. May be missing when `events` is given. */
             metrics: string[];
+            /**
+             * @description Streams of events and alarms, or `*` patterns. They go to a file
+             *     `events.jsonl` of their own. Needs the KairoX Events add-on.
+             */
+            events?: string[] | null;
             /** @description Tag filter: each tag maps to accepted values. */
             tags?: {
                 [key: string]: string[];
@@ -3959,6 +4004,11 @@ export interface components {
              * @description 1 to 10,000. Default 1,000.
              */
             limit?: number | null;
+            /**
+             * @description Rather than fail while Cassandra can't be reached, answer with the
+             *     events that wait on this server's disk.
+             */
+            partial?: boolean | null;
         };
         OpenAlarms: {
             /** @description The most severe first, then the last changed. */
@@ -3970,9 +4020,13 @@ export interface components {
             total: number;
             /**
              * Format: int64
-             * @description Steps on this server's disk that are not counted yet.
+             * @description Steps on this server's disk that Cassandra doesn't have yet. They count too.
              */
             waiting: number;
+            /** @description Cassandra can't be reached, so this has only the events that wait for it. */
+            partial?: boolean | null;
+            /** @description Why it is partial. */
+            problem?: string | null;
         };
         PasswordChange: {
             current: string;
@@ -4260,6 +4314,8 @@ export interface components {
         /** @description What a schedule starts each time. */
         ScheduledJob: {
             metrics: string[];
+            /** @description Streams of events and alarms, or `*` patterns. */
+            events?: string[] | null;
             tags?: {
                 [key: string]: string[];
             } | null;

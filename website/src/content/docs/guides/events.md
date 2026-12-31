@@ -107,12 +107,39 @@ event.
 | Answer | Meaning |
 |---|---|
 | 200 | Saved |
-| 202 | Saved on this server's disk. The database gets it when it is back |
+| 202 | Saved on this server's disk. The database gets it when it is back. In a cluster, `copied_to` names the server that has a copy meanwhile |
 | 400 | At least one event is wrong, and **none** was saved |
 | 503 | Not saved. Send the same events again later |
 
 Sending an event twice is safe. Stream, time and id together identify it, and
 it is stored once. The first version stays.
+
+### Over gRPC
+
+A connector that already sends readings over
+[gRPC](https://github.com/KairoX-DB/KairoX/blob/main/docs/connectors.md) can
+send events on the same connection, with `WriteEvents`. In Rust:
+
+```rust
+use kairox_connector_sdk::proto::Event;
+
+client
+    .write_events(vec![Event {
+        stream: "dcs1".into(),
+        time_us: 1_798_533_000_125_001, // microseconds since 1970, UTC
+        id: "9f3a".into(),
+        source: "Area1.Unit2.TIC101".into(),
+        category: "action".into(),
+        message: "Setpoint changed".into(),
+        user: "asha".into(),
+        ..Default::default()
+    }])
+    .await?;
+```
+
+It returns when the events are saved, and tries again by itself while they
+can't be. The same API key and access rules apply. Alarms are sent with
+[`POST /api/v1/alarms`](../alarms/#send-alarms) only.
 
 ## Find events
 
@@ -150,6 +177,11 @@ curl -X POST http://localhost:8080/api/v1/events/query \
   same request with `"after": "<next>"` for the following ones.
 
 `POST /api/v1/events/count` counts events, for example per hour and source.
+
+Events that still wait for the database are found too, on the server that has
+them. While the database can't be reached, a search answers 503. With
+`"partial": true` in the request it answers with the waiting events instead.
+
 All filters are on the
 [add-on's API page](https://github.com/KairoX-DB/Kairox-Events/blob/main/docs/api.md);
 in KairoX, put `/api/v1` before each address.
@@ -250,18 +282,39 @@ the value `dcs1`.
 For ever, unless you set a number of days under **Events**, **Streams**.
 Older events are deleted within an hour, a whole day (UTC) at a time.
 
+## Move events to another KairoX
+
+Under **Jobs**, **Export data**, name the streams beside or instead of metrics.
+The events and alarm steps go to a file of their own, `events.jsonl`, one per
+line with all their details. **Import data** recognizes such a file by itself.
+
+```sh
+curl -X POST http://localhost:8080/api/v1/jobs \
+  -H "Authorization: Bearer $KAIROX_API_KEY" \
+  -H 'Content-Type: application/json' \
+  -d '{ "type": "export", "events": ["dcs1"], "start": 1798482600000, "end": 1798569000000 }'
+```
+
+Importing the same file twice changes nothing. Imported events are not added to
+the metric `events`; export and import that metric to have it too.
+
 ## When something fails
 
 | What fails | What happens to events |
 |---|---|
-| The database | New events wait on the server's disk, 2 GB unless you change it. Searches wait until it is back |
+| The database | New events wait on the server's disk, 2 GB unless you change it. In a cluster another server has a copy of them. The Events page shows only these events until it is back |
 | The add-on or KairoX | Senders get no answer or 503, and send the events again |
 | Power of the server | Every event that was answered with 200 or 202 is still there |
 | One server of a cluster with 3 copies | Saving and searching go on |
-| **The server's disk while the database is down** | **Events that were waiting on it are lost** |
+| The server's disk while the database is down | In a cluster, the server with the copy saves them. **On a single server, the events that were waiting on it are lost** |
+
+The copy needs a second server with KairoX and the add-on, and the setting
+**Copy unsaved writes to another server**, which is on by default. When no
+other server can take it, the events are still accepted, and the answer says
+why in `not_copied`.
 
 Each event also stays on the server's disk for about half a minute after it
 was saved, until the add-on has seen that the database really kept it.
 
 [Database snapshots](../../api/jobs/) contain the events. The
-configuration backup and **Export data** do not.
+configuration backup does not.

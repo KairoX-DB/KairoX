@@ -180,7 +180,7 @@ pub struct Api {
     /// Background jobs, for what `/metrics` says about them ([`Api::set_jobs`]).
     jobs: std::sync::OnceLock<kairox_jobs::Jobs>,
     /// The events add-on of this server ([`events`]).
-    events: std::sync::OnceLock<events::Events>,
+    events: std::sync::OnceLock<Arc<events::Events>>,
 }
 
 impl Api {
@@ -334,8 +334,8 @@ impl Api {
     }
 
     /// Where the events add-on is, and what to install it with.
-    pub fn set_events(&self, e: events::Events) {
-        let _ = self.events.set(e);
+    pub fn set_events(&self, e: impl Into<Arc<events::Events>>) {
+        let _ = self.events.set(e.into());
     }
 
     /// Serve `POST /mcp` for AI assistants. On at first.

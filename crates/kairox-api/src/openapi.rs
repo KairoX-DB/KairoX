@@ -985,8 +985,11 @@ pub enum ImportFormat {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum NewJob {
     Export {
-        /// Metric names or `*` patterns.
+        /// Metric names or `*` patterns. May be missing when `events` is given.
         metrics: Vec<String>,
+        /// Streams of events and alarms, or `*` patterns. They go to a file
+        /// `events.jsonl` of their own. Needs the KairoX Events add-on.
+        events: Option<Vec<String>>,
         /// Tag filter: each tag maps to accepted values.
         tags: Option<std::collections::BTreeMap<String, Vec<String>>>,
         /// Milliseconds since the epoch, inclusive.
@@ -1170,6 +1173,8 @@ pub struct JobList {
 pub enum ScheduledJob {
     Export {
         metrics: Vec<String>,
+        /// Streams of events and alarms, or `*` patterns.
+        events: Option<Vec<String>>,
         tags: Option<std::collections::BTreeMap<String, Vec<String>>>,
         /// Each run exports the hours before it (1 to 87600).
         lookback_hours: u32,
@@ -1559,6 +1564,10 @@ pub struct EventsSaved {
     pub saved: u64,
     /// The events are on this server's disk until Cassandra is back.
     pub waiting: Option<bool>,
+    /// The server of the cluster that has a copy of the waiting events.
+    pub copied_to: Option<String>,
+    /// Why no other server has a copy.
+    pub not_copied: Option<String>,
 }
 
 /// Which events. A list means "any of these"; different fields must all match.
@@ -1603,6 +1612,9 @@ pub struct EventQuery {
     pub limit: Option<u64>,
     /// `next` of the answer before.
     pub after: Option<String>,
+    /// Rather than fail while Cassandra can't be reached, answer with the
+    /// events that wait on this server's disk.
+    pub partial: Option<bool>,
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -1612,8 +1624,12 @@ pub struct EventPage {
     pub next: Option<String>,
     /// Events read, matching or not.
     pub read: u64,
-    /// Events on this server's disk that can't be found yet.
+    /// Events on this server's disk that Cassandra doesn't have yet. They are found too.
     pub waiting: u64,
+    /// Cassandra can't be reached, so this has only the events that wait for it.
+    pub partial: Option<bool>,
+    /// Why it is partial.
+    pub problem: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -1635,6 +1651,9 @@ pub struct EventCountQuery {
     pub every_seconds: Option<u64>,
     pub group_by: Option<EventGroup>,
     pub after: Option<String>,
+    /// Rather than fail while Cassandra can't be reached, answer with the
+    /// events that wait on this server's disk.
+    pub partial: Option<bool>,
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -1652,6 +1671,10 @@ pub struct EventCount {
     pub next: Option<String>,
     pub read: u64,
     pub waiting: u64,
+    /// Cassandra can't be reached, so this has only the events that wait for it.
+    pub partial: Option<bool>,
+    /// Why it is partial.
+    pub problem: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -1809,6 +1832,9 @@ pub struct OpenAlarmQuery {
     pub filter: Option<OpenAlarmFilter>,
     /// 1 to 10,000. Default 1,000.
     pub limit: Option<u64>,
+    /// Rather than fail while Cassandra can't be reached, answer with the
+    /// events that wait on this server's disk.
+    pub partial: Option<bool>,
 }
 
 /// An alarm as it stands now.
@@ -1853,8 +1879,12 @@ pub struct OpenAlarms {
     pub alarms: Vec<OpenAlarm>,
     /// All that match, also beyond the limit.
     pub total: u64,
-    /// Steps on this server's disk that are not counted yet.
+    /// Steps on this server's disk that Cassandra doesn't have yet. They count too.
     pub waiting: u64,
+    /// Cassandra can't be reached, so this has only the events that wait for it.
+    pub partial: Option<bool>,
+    /// Why it is partial.
+    pub problem: Option<String>,
 }
 
 /// A step as it is returned.
@@ -1892,6 +1922,10 @@ pub struct AlarmPage {
     pub next: Option<String>,
     pub read: u64,
     pub waiting: u64,
+    /// Cassandra can't be reached, so this has only the events that wait for it.
+    pub partial: Option<bool>,
+    /// Why it is partial.
+    pub problem: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -1901,6 +1935,9 @@ pub struct AlarmHistoryQuery {
     /// Default: 30 days before `to`.
     pub from: Option<String>,
     pub to: Option<String>,
+    /// Rather than fail while Cassandra can't be reached, answer with the
+    /// events that wait on this server's disk.
+    pub partial: Option<bool>,
 }
 
 /// One time the alarm was active.
@@ -1927,6 +1964,10 @@ pub struct AlarmHistory {
     /// False: more than 10,000 steps, and the oldest are left out.
     pub complete: bool,
     pub waiting: u64,
+    /// Cassandra can't be reached, so this has only the events that wait for it.
+    pub partial: Option<bool>,
+    /// Why it is partial.
+    pub problem: Option<String>,
 }
 
 /// Save steps of alarms: all of them, or none when one is wrong. Safe to repeat.

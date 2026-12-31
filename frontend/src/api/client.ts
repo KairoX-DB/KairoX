@@ -89,8 +89,10 @@ export interface EventPage {
   next: string | null
   /** Events read to find these. */
   read: number
-  /** Events on the server's disk that a search can't find yet. */
+  /** Events on the server's disk that the database doesn't have yet. They are found too. */
   waiting: number
+  /** The database can't be reached: only the waiting events are here. */
+  partial?: boolean
 }
 
 export type AlarmFlag =
@@ -550,11 +552,11 @@ export const api = {
     request<{ message: string }>('/api/v1/events/addon', post({ version, buffer_mb: bufferMb })),
   removeEvents: () => request<{ message: string }>('/api/v1/events/addon', { method: 'DELETE' }),
   events: (filter: EventFilter, limit: number, after?: string) =>
-    request<EventPage>('/api/v1/events/query', post({ filter, limit, after })),
+    request<EventPage>('/api/v1/events/query', post({ filter, limit, after, partial: true })),
   openAlarms: (filter: OpenAlarmFilter, limit: number) =>
-    request<Schemas['OpenAlarms']>('/api/v1/alarms/active', post({ filter, limit })),
+    request<Schemas['OpenAlarms']>('/api/v1/alarms/active', post({ filter, limit, partial: true })),
   alarmHistory: (stream: string, alarm: string) =>
-    request<Schemas['AlarmHistory']>('/api/v1/alarms/history', post({ stream, alarm })),
+    request<Schemas['AlarmHistory']>('/api/v1/alarms/history', post({ stream, alarm, partial: true })),
   eventStreams: () => request<{ streams: EventStream[] }>('/api/v1/events/streams').then((r) => r.streams),
   keepEvents: (stream: string, days: number | null) =>
     request<void>(`/api/v1/events/streams/${encodeURIComponent(stream)}`, {
