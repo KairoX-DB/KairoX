@@ -14,7 +14,7 @@
 <p align="center">
   <b><a href="https://kairox-db.github.io/KairoX/">Website and docs</a></b> ·
   <b><a href="https://kairox-db.github.io/KairoX/install/one-step/">Install in 5 minutes</a></b> ·
-  <b><a href="https://kairox-db.github.io/KairoX/#benchmarks">Benchmarks</a></b> ·
+  <b><a href="https://kairox-db.github.io/KairoX/benchmarks/">Benchmarks</a></b> ·
   <b><a href="https://github.com/KairoX-DB/KairoX/releases/latest">Download</a></b>
 </p>
 

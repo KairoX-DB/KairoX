@@ -1,157 +1,32 @@
 ---
 import Site from '../layouts/Site.astro';
-import TestResults from '../components/TestResults.astro';
+import FeatureSlides from '../components/FeatureSlides.astro';
 import { Image } from 'astro:assets';
-import eventsChart from '../assets/events/chart-on.jpg';
+import queryPage from '../assets/across-series/query-page.jpg';
+import servers from '../assets/cluster/10-three-servers.jpg';
+import grafana from '../assets/connectors/grafana/05-dashboard.jpg';
 
 const base = import.meta.env.BASE_URL.replace(/\/$/, '');
 const url = (p: string) => `${base}${p}`;
 
-const features: { title: string; body: string; icon: string; href?: string }[] = [
+const explore = [
   {
-    title: 'Never drops a write',
-    body: 'Every node acknowledges writes after a local write-ahead log fsync. If Cassandra goes away, the log keeps filling and replays oldest first when it returns.',
-    icon: 'M12 3v12m0 0-4-4m4 4 4-4M5 21h14',
+    title: 'Features',
+    body: 'Data quality, events, assets, compression and a query explorer for every reading.',
+    href: '/features/',
+    image: queryPage,
   },
   {
-    title: 'Secure by default',
-    body: 'A mandatory admin password, users, groups and API keys, per-metric access rules, an audit log, HTTPS and TLS to Cassandra and between servers.',
-    icon: 'M12 3 5 6v6c0 4.4 3 7.8 7 9 4-1.2 7-4.6 7-9V6l-7-3Z',
+    title: 'How it works',
+    body: 'What happens to a reading, from the moment it arrives, on one server or many.',
+    href: '/how-it-works/',
+    image: servers,
   },
   {
-    title: 'Cassandra 5 first',
-    body: 'A new schema with a real tag index built on roaring bitmaps. All storage sits behind three traits, so Postgres can follow without touching query code.',
-    icon: 'M4 6c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3Zm0 0v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3',
-  },
-  {
-    title: 'An industrial historian',
-    body: 'Good, uncertain and bad quality on every value, source and server timestamps, states and text, audited corrections, and time-weighted, interpolated and time-in-state aggregates.',
-    icon: 'M3 17l5-6 4 4 4-7 5 9M3 21h18',
-    href: '/guides/historian/',
-  },
-  {
-    title: 'Events on your charts',
-    body: 'Save operator actions, alarms and system messages beside the readings with an optional add-on. Search them, count them, and see each one on the chart.',
-    icon: 'M5 21V4h11l-2 4 2 4H5',
-    href: '/guides/events/',
-  },
-  {
-    title: 'ISA-95 asset model',
-    body: 'Model the plant from enterprise to control module, bind each piece of equipment to its series, and browse the latest values by line, area or site.',
-    icon: 'M12 3v4M12 7H6v4M12 7h6v4M6 11v4h-2M6 15h2M18 11v4',
-    href: '/guides/assets/',
-  },
-  {
-    title: 'Deadband and swinging door',
-    body: 'Store the shape of a signal, not every sample, within the error band you set per metric. Try a rule on stored data first, then compress existing data too.',
-    icon: 'M3 12h4l3-7 4 14 3-7h4',
-    href: '/guides/compression/',
-  },
-  {
-    title: 'Per series and across series',
-    body: 'Aggregate each series along time, then combine the series in every time slot: the total of all meters per hour, or the hottest oven. Several results in one query, for any tags.',
-    icon: 'M4 6h10M4 12h10M4 18h10M19 5v14M16 16l3 3 3-3',
-    href: '/guides/across-series/',
-  },
-  {
-    title: 'A modern web UI',
-    body: 'Query explorer with tag filters, group by, an aggregator chain, across-series totals and fast charts. Setup, login and API key pages ship in the same binary.',
-    icon: 'M3 5h18v12H3zM8 21h8M12 17v4',
-  },
-  {
-    title: 'Built to scale out',
-    body: 'Ingest, query and coordinator roles, gossip discovery, 4,096 virtual shards and separate read and write datacenters. Tested on real servers: a server lost, Cassandra down, everything down, no point lost.',
-    href: '/benchmarks/cluster-test-report/',
-    icon: 'M6 6h4v4H6zM14 6h4v4h-4zM6 14h4v4H6zM14 14h4v4h-4z',
-  },
-  {
-    title: 'Works with KairosDB clients',
-    body: 'The same REST endpoints and query JSON as KairosDB 1.3, so existing collectors and dashboards keep working. An import job brings the old data over.',
-    href: '/docs/kairosdb-compatibility/',
-    icon: 'M4 7h16M4 12h10M4 17h7',
-  },
-];
-
-const reports: { title: string; body: string; href: string; when: string; icon: string }[] = [
-  {
-    title: '79 million readings and Beast mode',
-    when: 'KairoX 1.1.0 · Dec 2026',
-    body: 'A four-year chart in 1.4 s, down from 19.4 s in version 1.0.4. With the hardware, the limits, and one script to run the same test on your own server.',
-    href: '/benchmarks/long-range/',
-    icon: 'M13 2L4 14h7l-1 8 9-12h-7z',
-  },
-  {
-    title: 'Cluster and failure tests',
-    when: 'Phases 3 and 4 · Dec 2026',
-    body: '280,000 points/s for 30 minutes with a server killed: 504 million points, all stored, in phase 3 and again on the phase 4 build. Plus joins, failover, network loss, Cassandra outages and the phase 4 hardening tests.',
-    href: '/benchmarks/cluster-test-report/',
-    icon: 'M6 6h4v4H6zM14 6h4v4h-4zM6 14h4v4H6zM14 14h4v4h-4z',
-  },
-  {
-    title: 'Crashing Cassandra',
-    when: 'Dec 2026',
-    body: 'Cassandra crashed 12 times while readings arrived on two servers: none of 24,614 lost. Also what a power cut does, and the scripts to repeat it.',
-    href: '/benchmarks/crash-test/',
-    icon: 'M12 3L2 20h20zM12 9v5M12 17v.5',
-  },
-  {
-    title: 'Everything together',
-    when: 'Dec 2026',
-    body: 'Readings, events, alarms, roll-ups and searches at once while every part was killed in turn, on one and on two servers: nothing lost. With the two faults we found and the scripts.',
-    href: '/benchmarks/everything-together/',
-    icon: 'M12 3l9 5-9 5-9-5zM3 12l9 5 9-5M3 16l9 5 9-5',
-  },
-  {
-    title: 'OPC UA alarms',
-    when: 'Dec 2026',
-    body: 'Every part stopped in turn while alarms arrived, from the OPC UA server to Cassandra: none of 409 alarm steps missing. With the script to repeat it.',
-    href: '/benchmarks/opcua-alarms/',
-    icon: 'M6 16V11a6 6 0 0 1 12 0v5l2 2H4zM10 21h4',
-  },
-  {
-    title: 'Engine baselines',
-    when: 'Dec 2026',
-    body: 'Micro-benchmarks for JSON ingest, auth, the write-ahead log, Cassandra writes and aggregation, used to catch slowdowns in every change.',
-    href: '/benchmarks/baselines/',
-    icon: 'M12 3v4M12 17v4M3 12h4M17 12h4M5.6 5.6l2.8 2.8M15.6 15.6l2.8 2.8M5.6 18.4l2.8-2.8M15.6 8.4l2.8-2.8',
-  },
-];
-
-const phases = [
-  {
-    n: '0',
-    name: 'Foundations',
-    state: 'done',
-    label: 'Done',
-    text: 'Cargo workspace, storage traits, Linux packaging, CI and the UI shell.',
-  },
-  {
-    n: '1',
-    name: 'Compatible core',
-    state: 'done',
-    label: 'Done',
-    text: 'REST ingest, binary WAL, Cassandra backend, tag index, query explorer, TLS, API keys, metrics.',
-  },
-  {
-    n: '2',
-    name: 'Full parity',
-    state: 'done',
-    label: 'Done',
-    text: 'All aggregators, rollups, jobs and backups, users and access rules, audit log, connector SDK, historian features.',
-  },
-  {
-    n: '3',
-    name: 'Scale-out',
-    state: 'done',
-    label: 'Done',
-    text: 'Cluster, sharding, gossip, read/write split, cluster and storage UI, ISA-95 assets, compression, Helm and Kafka, failure-tested on real servers.',
-  },
-  {
-    n: '4',
-    name: 'Hardening',
-    state: 'done',
-    label: 'Done',
-    text: 'WAL replication, compressed point blocks, client certificates, e-signatures, IEC 62443 readiness; 280,000 points/s on real servers.',
+    title: 'Connectors',
+    body: 'Grafana dashboards, OPC UA servers and AI assistants, connected to your data.',
+    href: '/connectors/',
+    image: grafana,
   },
 ];
 
@@ -187,94 +62,52 @@ const jsonLd = {
   jsonLd={jsonLd}
 >
   <section class="hero">
-    <div class="hero-grid-bg" aria-hidden="true"></div>
-    <div class="wrap hero-row">
-      <div class="hero-copy">
-        <p class="eyebrow"><span class="dot"></span> Phases 0 to 4 done · V2 next</p>
-        <h1>The new-generation historian for plants, grids and fleets.</h1>
-        <p class="lead">
-          KairoX Historian keeps every reading from your site for years. It goes on accepting data when the database
-          is down, grows by adding servers, and has the security an industrial site needs. Open source, built in Rust
-          on Cassandra&nbsp;5.
-        </p>
-        <div class="cta">
-          <a class="btn btn-primary" href={url('/docs/quick-start/')}>Get started</a>
-          <a class="btn btn-ghost" href={url('/project/downloads/')}>Downloads</a>
-          <a class="btn btn-link" href="#benchmarks">See the benchmarks →</a>
+    <div class="wrap">
+      <div class="hero-row">
+        <div>
+          <a class="eyebrow" href={url('/guides/events/')}><span class="dot"></span> New: events and alarms</a>
+          <h1>The new-generation historian for plants, grids and fleets.</h1>
         </div>
-        <ul class="hero-meta">
-          <li>Apache-2.0</li>
-          <li>Linux-first</li>
-          <li>Single static binary</li>
-        </ul>
-      </div>
-
-      <div class="term" role="figure" aria-label="Example: write a point and query it">
-        <div class="term-bar">
-          <span></span><span></span><span></span>
-          <em>kairox · localhost:8080</em>
+        <div>
+          <p class="lead">
+            KairoX Historian keeps every reading from your site for years. It goes on accepting data when the database
+            is down, and grows by adding servers. Open source, built in Rust on Cassandra&nbsp;5.
+          </p>
+          <div class="cta">
+            <a class="btn btn-primary" href={url('/get-started/')}>Get started</a>
+            <a class="btn btn-ghost" href={url('/project/downloads/')}>Downloads</a>
+            <a class="btn btn-link" href={url('/benchmarks/')}>See the benchmarks</a>
+          </div>
+          <ul class="hero-meta">
+            <li>Apache-2.0</li>
+            <li>Linux-first</li>
+            <li>Single static binary</li>
+          </ul>
         </div>
-        <pre><code><span class="c"># write a point</span>
-<span class="p">$</span> curl -X POST localhost:8080/api/v1/datapoints -d '[
-  &#123;"name":"boiler.temp","tags":&#123;"site":"north"&#125;,
-   "datapoints":[[1700000000000, 482.6]]&#125;]'
-
-<span class="c"># 5-minute averages over the last hour</span>
-<span class="p">$</span> curl -X POST localhost:8080/api/v1/datapoints/query -d '&#123;
-  "start_relative":&#123;"value":1,"unit":"hours"&#125;,
-  "metrics":[&#123;"name":"boiler.temp",
-    "aggregators":[&#123;"name":"avg",
-      "sampling":&#123;"value":5,"unit":"minutes"&#125;&#125;]&#125;]&#125;'</code></pre>
-        <svg class="spark" viewBox="0 0 400 70" preserveAspectRatio="none" aria-hidden="true">
-          <defs>
-            <linearGradient id="sg" x1="0" x2="0" y1="0" y2="1">
-              <stop offset="0" stop-color="#ff5c8a" stop-opacity=".45"></stop>
-              <stop offset="1" stop-color="#ff5c8a" stop-opacity="0"></stop>
-            </linearGradient>
-            <linearGradient id="sl" x1="0" x2="1" y1="0" y2="0">
-              <stop offset="0" stop-color="#ff5c8a"></stop>
-              <stop offset="1" stop-color="#ffb054"></stop>
-            </linearGradient>
-          </defs>
-          <path d="M0 48 L33 44 L66 46 L100 36 L133 39 L166 28 L200 31 L233 22 L266 26 L300 17 L333 21 L366 12 L400 15 L400 70 L0 70Z" fill="url(#sg)"></path>
-          <path d="M0 48 L33 44 L66 46 L100 36 L133 39 L166 28 L200 31 L233 22 L266 26 L300 17 L333 21 L366 12 L400 15" fill="none" stroke="url(#sl)" stroke-width="2.4" vector-effect="non-scaling-stroke"></path>
-        </svg>
       </div>
+      <FeatureSlides />
     </div>
   </section>
 
-  <section class="stats" aria-label="Project numbers">
+  <section class="stats" id="benchmarks" aria-label="Project numbers">
     <div class="wrap stats-row">
       <div><strong>1<span> billion</span></strong><p>points an hour, tested on three servers</p></div>
       <div><strong>0</strong><p>accepted points lost with a server killed mid-test</p></div>
       <div><strong>1.4<span> s</span></strong><p>for a four-year chart over 79 million readings</p></div>
       <div><strong>10<span> GiB</span></strong><p>default WAL buffer while Cassandra is down</p></div>
     </div>
+    <p class="center stats-more"><a class="btn btn-link" href={url('/benchmarks/')}>All benchmarks and test reports</a></p>
   </section>
 
-  <section class="section" id="benchmarks">
+  <section class="section">
     <div class="wrap">
-      <header class="section-head">
-        <p class="kicker">Benchmarks and test reports</p>
-        <h2>Measured, and repeatable.</h2>
-        <p class="muted">
-          Two results from December 2026. Each report lists the hardware, the method and the limits, and links the test
-          script, so you can check the numbers on your own servers.
-        </p>
-      </header>
-      <TestResults />
-      <h3 class="reports-title">Full reports</h3>
-      <div class="cards">
+      <div class="cards explore">
         {
-          reports.map((r) => (
-            <a class="card report-card" href={url(r.href)}>
-              <svg class="card-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <path d={r.icon} />
-              </svg>
-              <p class="report-when">{r.when}</p>
-              <h3>{r.title}</h3>
-              <p>{r.body}</p>
-              <span class="card-link">Read the report →</span>
+          explore.map((e) => (
+            <a class="card" href={url(e.href)}>
+              <Image src={e.image} alt="" widths={[400, 800]} sizes="(max-width: 640px) 92vw, 370px" />
+              <h2>{e.title}</h2>
+              <p>{e.body}</p>
             </a>
           ))
         }
@@ -282,189 +115,15 @@ const jsonLd = {
     </div>
   </section>
 
-  <section class="section">
-    <div class="wrap">
-      <header class="section-head">
-        <p class="kicker">Why KairoX</p>
-        <h2>A plant historian, built for today.</h2>
-        <p class="muted">
-          Data quality, an asset model, compression, clustering and security in one open-source system, with no paid
-          edition.
-        </p>
-      </header>
-      <div class="cards">
-        {
-          features.map((f) => (
-            <article class="card">
-              <svg class="card-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <path d={f.icon} />
-              </svg>
-              <h3>{f.title}</h3>
-              <p>{f.body}</p>
-              {f.href && <a class="card-link" href={url(f.href)}>How to use it →</a>}
-            </article>
-          ))
-        }
-      </div>
-    </div>
-  </section>
-
-  <section class="section" id="events">
-    <div class="wrap">
-      <header class="section-head">
-        <p class="kicker">New in KairoX 1.2.0</p>
-        <h2>The level fell. Now see why.</h2>
-        <p class="muted">
-          KairoX Events puts what happened on the same chart as your readings: the pump that stopped, the alarm, and
-          who acknowledged it. Turn events on or off with one click.
-        </p>
-      </header>
-      <a class="shot" href={url('/guides/events/')}>
-        <Image
-          src={eventsChart}
-          widths={[720, 1200, 2160]}
-          sizes="(max-width: 1200px) 100vw, 1160px"
-          alt="A drum level chart in KairoX with example events: feed water pump stopped, drum level low, alarm acknowledged, drum level normal"
-        />
-      </a>
-      <a class="card-link" href={url('/guides/events/')}>How events work →</a>
-    </div>
-  </section>
-
-  <section class="section alt">
-    <div class="wrap split">
-      <div>
-        <p class="kicker">Architecture</p>
-        <h2>Ingest and queries never fight over the same disks.</h2>
-        <p class="muted">
-          One binary runs as an ingest, query or coordinator node, or all three on a small install. Ingest nodes
-          write to a Cassandra datacenter of their own; dashboards read from a replica datacenter.
-        </p>
-        <ul class="ticks">
-          <li>Writes acknowledged after a group-committed fsync</li>
-          <li>Circuit breaker and capped-rate replay when Cassandra returns</li>
-          <li>503 backpressure when the disk budget is full, never silent drops</li>
-        </ul>
-        <a class="btn btn-ghost" href={url('/architecture/scaling/')}>How scaling works</a>
-      </div>
-      <figure class="diagram" aria-label="Architecture diagram">
-        <svg viewBox="0 0 520 360" role="img" aria-labelledby="archTitle">
-          <title id="archTitle">Clients send data to ingest nodes, which write to a local WAL and to the Cassandra dc_write datacenter. It replicates to dc_read, which query nodes read from.</title>
-          <g class="d-box d-client"><rect x="20" y="20" width="200" height="54" rx="10"></rect><text x="120" y="44">REST · connectors</text><text class="s" x="120" y="62">collectors, PLC gateways</text></g>
-          <g class="d-box d-client"><rect x="300" y="20" width="200" height="54" rx="10"></rect><text x="400" y="44">Web UI · dashboards</text><text class="s" x="400" y="62">query API</text></g>
-          <g class="d-box d-node"><rect x="20" y="124" width="200" height="74" rx="10"></rect><text x="120" y="152">Ingest nodes</text><text class="s" x="120" y="172">parse · validate · ACL</text><text class="s amber" x="120" y="188">local WAL</text></g>
-          <g class="d-box d-node"><rect x="300" y="124" width="200" height="74" rx="10"></rect><text x="400" y="152">Query nodes</text><text class="s" x="400" y="172">plan · fan out</text><text class="s" x="400" y="188">group by · aggregate</text></g>
-          <g class="d-box d-db"><rect x="20" y="256" width="200" height="74" rx="10"></rect><text x="120" y="286">Cassandra dc_write</text><text class="s" x="120" y="306">LOCAL_QUORUM</text></g>
-          <g class="d-box d-db"><rect x="300" y="256" width="200" height="74" rx="10"></rect><text x="400" y="286">Cassandra dc_read</text><text class="s" x="400" y="306">LOCAL_ONE / QUORUM</text></g>
-          <g class="d-arrows">
-            <path d="M120 74 V122"></path>
-            <path d="M400 74 V122"></path>
-            <path d="M120 198 V254"></path>
-            <path d="M400 254 V200"></path>
-            <path class="rep" d="M222 293 H298"></path>
-            <path class="dash" d="M298 160 H222"></path>
-          </g>
-          <text class="lbl" x="260" y="285">replication</text>
-          <text class="lbl" x="260" y="152">tails</text>
-        </svg>
-      </figure>
-    </div>
-  </section>
-
-  <section class="section">
-    <div class="wrap">
-      <header class="section-head">
-        <p class="kicker">Roadmap</p>
-        <h2>Where KairoX is, and what each phase delivers.</h2>
-        <p class="muted">Each phase starts only when the previous phase's gate holds.</p>
-      </header>
-      <ol class="timeline">
-        {
-          phases.map((p) => (
-            <li class={`tl tl-${p.state}`}>
-              <span class="tl-n">{p.n}</span>
-              <div>
-                <h3>
-                  {p.name} <span class={`pill pill-${p.state}`}>{p.label}</span>
-                </h3>
-                <p>{p.text}</p>
-              </div>
-            </li>
-          ))
-        }
-      </ol>
-      <p class="center"><a class="btn btn-ghost" href={url('/project/roadmap/')}>Full roadmap and gates</a></p>
-    </div>
-  </section>
-
-  <section class="section alt">
-    <div class="wrap">
-      <header class="section-head">
-        <p class="kicker">Install</p>
-        <h2>Running in a minute.</h2>
-      </header>
-      <div class="tabs" data-tabs>
-        <div class="tab-list" role="tablist">
-          <button role="tab" aria-selected="true" aria-controls="t-docker" id="b-docker">Docker</button>
-          <button role="tab" aria-selected="false" aria-controls="t-linux" id="b-linux" tabindex="-1">Linux tarball</button>
-          <button role="tab" aria-selected="false" aria-controls="t-src" id="b-src" tabindex="-1">From source</button>
-        </div>
-        <div role="tabpanel" id="t-docker" aria-labelledby="b-docker">
-          <pre><code><span class="c"># KairoX plus Cassandra 5.0.7 on one machine</span>
-git clone https://github.com/KairoX-DB/KairoX.git && cd KairoX
-docker compose -f deploy/docker-compose.yml up --build
-<span class="c"># UI and API on http://localhost:8080</span></code></pre>
-        </div>
-        <div role="tabpanel" id="t-linux" aria-labelledby="b-linux" hidden>
-          <pre><code><span class="c"># from a GitHub Release (x86_64 or aarch64)</span>
-tar -xzf kairox-&lt;version&gt;-x86_64-unknown-linux-gnu.tar.gz
-cd kairox-&lt;version&gt;-x86_64-unknown-linux-gnu
-sudo install -m 755 kairox /usr/bin/kairox
-sudo install -D -m 644 kairox.toml /etc/kairox/kairox.toml
-sudo cp kairox.service /etc/systemd/system/ && sudo systemctl enable --now kairox</code></pre>
-        </div>
-        <div role="tabpanel" id="t-src" aria-labelledby="b-src" hidden>
-          <pre><code>git clone https://github.com/KairoX-DB/KairoX.git && cd KairoX
-KAIROX_DATA_DIR=./data cargo run --release
-<span class="c"># in-memory store with a local WAL, on http://localhost:8080</span></code></pre>
-        </div>
-      </div>
-      <p class="center"><a class="btn btn-link" href={url('/install/')}>All installation guides →</a></p>
-    </div>
-  </section>
-
   <section class="final">
     <div class="wrap final-box">
       <h2>Keep every reading. Find it in seconds.</h2>
-      <p class="muted">Read the docs, follow the roadmap, or help build the next phase.</p>
+      <p class="muted">Install it in a minute, or read the docs first.</p>
       <div class="cta">
-        <a class="btn btn-primary" href={url('/docs/introduction/')}>Read the docs</a>
+        <a class="btn btn-primary" href={url('/get-started/')}>Get started</a>
+        <a class="btn btn-ghost" href={url('/docs/introduction/')}>Read the docs</a>
         <a class="btn btn-ghost" href="https://github.com/KairoX-DB/KairoX">Star on GitHub</a>
       </div>
     </div>
   </section>
-
-  <script>
-    document.querySelectorAll<HTMLElement>('[data-tabs]').forEach((root) => {
-      const tabs = Array.from(root.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
-      const select = (tab: HTMLButtonElement) => {
-        tabs.forEach((t) => {
-          const on = t === tab;
-          t.setAttribute('aria-selected', String(on));
-          t.tabIndex = on ? 0 : -1;
-          const panel = document.getElementById(t.getAttribute('aria-controls')!);
-          if (panel) panel.hidden = !on;
-        });
-      };
-      tabs.forEach((t, i) => {
-        t.addEventListener('click', () => select(t));
-        t.addEventListener('keydown', (e) => {
-          if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
-          const next = tabs[(i + (e.key === 'ArrowRight' ? 1 : tabs.length - 1)) % tabs.length];
-          select(next);
-          next.focus();
-        });
-      });
-    });
-  </script>
 </Site>

@@ -1,0 +1,127 @@
+---
+import Site from '../layouts/Site.astro';
+import { Image } from 'astro:assets';
+import eventsChart from '../assets/events/chart-detail.jpg';
+
+const base = import.meta.env.BASE_URL.replace(/\/$/, '');
+const url = (p: string) => `${base}${p}`;
+
+const features: { title: string; body: string; icon: string; href?: string }[] = [
+  {
+    title: 'Never drops a write',
+    body: 'Every node acknowledges writes after a local write-ahead log fsync. If Cassandra goes away, the log keeps filling and replays oldest first when it returns.',
+    icon: 'M12 3v12m0 0-4-4m4 4 4-4M5 21h14',
+  },
+  {
+    title: 'Secure by default',
+    body: 'A mandatory admin password, users, groups and API keys, per-metric access rules, an audit log, HTTPS and TLS to Cassandra and between servers.',
+    icon: 'M12 3 5 6v6c0 4.4 3 7.8 7 9 4-1.2 7-4.6 7-9V6l-7-3Z',
+  },
+  {
+    title: 'Cassandra 5 first',
+    body: 'A new schema with a real tag index built on roaring bitmaps. All storage sits behind three traits, so Postgres can follow without touching query code.',
+    icon: 'M4 6c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3Zm0 0v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3',
+  },
+  {
+    title: 'An industrial historian',
+    body: 'Good, uncertain and bad quality on every value, source and server timestamps, states and text, audited corrections, and time-weighted, interpolated and time-in-state aggregates.',
+    icon: 'M3 17l5-6 4 4 4-7 5 9M3 21h18',
+    href: '/guides/historian/',
+  },
+  {
+    title: 'Events on your charts',
+    body: 'Save operator actions, alarms and system messages beside the readings with an optional add-on. Search them, count them, and see each one on the chart.',
+    icon: 'M5 21V4h11l-2 4 2 4H5',
+    href: '/guides/events/',
+  },
+  {
+    title: 'ISA-95 asset model',
+    body: 'Model the plant from enterprise to control module, bind each piece of equipment to its series, and browse the latest values by line, area or site.',
+    icon: 'M12 3v4M12 7H6v4M12 7h6v4M6 11v4h-2M6 15h2M18 11v4',
+    href: '/guides/assets/',
+  },
+  {
+    title: 'Deadband and swinging door',
+    body: 'Store the shape of a signal, not every sample, within the error band you set per metric. Try a rule on stored data first, then compress existing data too.',
+    icon: 'M3 12h4l3-7 4 14 3-7h4',
+    href: '/guides/compression/',
+  },
+  {
+    title: 'Per series and across series',
+    body: 'Aggregate each series along time, then combine the series in every time slot: the total of all meters per hour, or the hottest oven. Several results in one query, for any tags.',
+    icon: 'M4 6h10M4 12h10M4 18h10M19 5v14M16 16l3 3 3-3',
+    href: '/guides/across-series/',
+  },
+  {
+    title: 'A modern web UI',
+    body: 'Query explorer with tag filters, group by, an aggregator chain, across-series totals and fast charts. Setup, login and API key pages ship in the same binary.',
+    icon: 'M3 5h18v12H3zM8 21h8M12 17v4',
+  },
+  {
+    title: 'Built to scale out',
+    body: 'Ingest, query and coordinator roles, gossip discovery, 4,096 virtual shards and separate read and write datacenters. Tested on real servers: a server lost, Cassandra down, everything down, no point lost.',
+    href: '/benchmarks/cluster-test-report/',
+    icon: 'M6 6h4v4H6zM14 6h4v4h-4zM6 14h4v4H6zM14 14h4v4h-4z',
+  },
+  {
+    title: 'Works with KairosDB clients',
+    body: 'The same REST endpoints and query JSON as KairosDB 1.3, so existing collectors and dashboards keep working. An import job brings the old data over.',
+    href: '/docs/kairosdb-compatibility/',
+    icon: 'M4 7h16M4 12h10M4 17h7',
+  },
+];
+---
+
+<Site
+  title="KairoX Historian features: events, compression, assets and more"
+  description="What KairoX Historian does: data quality, events and alarms on charts, an ISA-95 asset model, compression, clustering, security and a web UI, all open source."
+  crumb="Features"
+>
+  <header class="page-head wrap">
+    <h1>A plant historian, built for today.</h1>
+    <p class="lead">
+      Data quality, an asset model, compression, clustering and security in one open-source system, with no paid edition.
+    </p>
+  </header>
+
+  <section class="section section-first">
+    <div class="wrap">
+      <div class="cards">
+        {
+          features.map((f) => (
+            <article class="card">
+              <svg class="card-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d={f.icon} />
+              </svg>
+              <h3>{f.title}</h3>
+              <p>{f.body}</p>
+              {f.href && <a class="card-link" href={url(f.href)}>How to use it →</a>}
+            </article>
+          ))
+        }
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="events">
+    <div class="wrap">
+      <header class="section-head">
+        <p class="kicker">New in KairoX 1.2.0</p>
+        <h2>The level fell. Now see why.</h2>
+        <p class="muted">
+          KairoX Events puts what happened on the same chart as your readings: the pump that stopped, the alarm, and
+          who acknowledged it. Turn events on or off with one click.
+        </p>
+      </header>
+      <a class="shot" href={url('/guides/events/')}>
+        <Image
+          src={eventsChart}
+          widths={[720, 1200, 2160]}
+          sizes="(max-width: 1200px) 100vw, 1160px"
+          alt="A drum level chart in KairoX with example events. One is open beside the chart: feed water pump P7 stopped, with its time, source and severity"
+        />
+      </a>
+      <a class="card-link" href={url('/guides/events/')}>How events work →</a>
+    </div>
+  </section>
+</Site>

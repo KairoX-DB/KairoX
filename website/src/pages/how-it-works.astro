@@ -1,0 +1,89 @@
+---
+import Site from '../layouts/Site.astro';
+
+const base = import.meta.env.BASE_URL.replace(/\/$/, '');
+const url = (p: string) => `${base}${p}`;
+
+const steps = [
+  { title: 'It arrives', text: 'From a connector or your own program, over the REST API. KairoX checks the format and whether the sender may write to that metric.' },
+  { title: 'It is saved locally', text: 'KairoX writes it to a log on its own disk, and only then tells the sender that it has arrived.' },
+  { title: 'It goes to Cassandra', text: 'If Cassandra is down, the log keeps filling. When Cassandra returns, KairoX sends the oldest readings first.' },
+  { title: 'It is on your chart', text: 'A query finds the right series by their tags, reads them from Cassandra, and averages or combines them on the way.' },
+];
+---
+
+<Site
+  title="How KairoX Historian works: ingest, storage and queries"
+  description="How KairoX Historian takes in readings, keeps them safe in a write-ahead log, stores them in Cassandra 5 and answers queries, on one server or many."
+  crumb="How it works"
+>
+  <header class="page-head wrap">
+    <h1>From the sensor to the chart.</h1>
+    <p class="lead">
+      A reading is written to disk before KairoX accepts it, stored in Cassandra 5, and ready for the next chart. The same program runs on one server or on many.
+    </p>
+  </header>
+
+  <section class="section section-first">
+    <div class="wrap split">
+      <div>
+        <h2>Ingest and queries never fight over the same disks.</h2>
+        <p class="muted">
+          One binary runs as an ingest, query or coordinator node, or all three on a small install. Ingest nodes
+          write to a Cassandra datacenter of their own; dashboards read from a replica datacenter.
+        </p>
+        <ul class="ticks">
+          <li>Writes acknowledged after a group-committed fsync</li>
+          <li>Circuit breaker and capped-rate replay when Cassandra returns</li>
+          <li>503 backpressure when the disk budget is full, never silent drops</li>
+        </ul>
+        <div class="cta">
+          <a class="btn btn-ghost" href={url('/architecture/scaling/')}>How scaling works</a>
+          <a class="btn btn-ghost" href={url('/architecture/overview/')}>Architecture in detail</a>
+        </div>
+      </div>
+      <figure class="diagram" aria-label="Architecture diagram">
+        <svg viewBox="0 0 520 360" role="img" aria-labelledby="archTitle">
+          <title id="archTitle">Clients send data to ingest nodes, which write to a local WAL and to the Cassandra dc_write datacenter. It replicates to dc_read, which query nodes read from.</title>
+          <g class="d-box d-client"><rect x="20" y="20" width="200" height="54" rx="10"></rect><text x="120" y="44">REST · connectors</text><text class="s" x="120" y="62">collectors, PLC gateways</text></g>
+          <g class="d-box d-client"><rect x="300" y="20" width="200" height="54" rx="10"></rect><text x="400" y="44">Web UI · dashboards</text><text class="s" x="400" y="62">query API</text></g>
+          <g class="d-box d-node"><rect x="20" y="124" width="200" height="74" rx="10"></rect><text x="120" y="152">Ingest nodes</text><text class="s" x="120" y="172">parse · validate · ACL</text><text class="s amber" x="120" y="188">local WAL</text></g>
+          <g class="d-box d-node"><rect x="300" y="124" width="200" height="74" rx="10"></rect><text x="400" y="152">Query nodes</text><text class="s" x="400" y="172">plan · fan out</text><text class="s" x="400" y="188">group by · aggregate</text></g>
+          <g class="d-box d-db"><rect x="20" y="256" width="200" height="74" rx="10"></rect><text x="120" y="286">Cassandra dc_write</text><text class="s" x="120" y="306">LOCAL_QUORUM</text></g>
+          <g class="d-box d-db"><rect x="300" y="256" width="200" height="74" rx="10"></rect><text x="400" y="286">Cassandra dc_read</text><text class="s" x="400" y="306">LOCAL_ONE / QUORUM</text></g>
+          <g class="d-arrows">
+            <path d="M120 74 V122"></path>
+            <path d="M400 74 V122"></path>
+            <path d="M120 198 V254"></path>
+            <path d="M400 254 V200"></path>
+            <path class="rep" d="M222 293 H298"></path>
+            <path class="dash" d="M298 160 H222"></path>
+          </g>
+          <text class="lbl" x="260" y="285">replication</text>
+          <text class="lbl" x="260" y="152">tails</text>
+        </svg>
+      </figure>
+    </div>
+  </section>
+
+  <section class="section alt">
+    <div class="wrap">
+      <header class="section-head">
+        <h2>What happens to a reading</h2>
+      </header>
+      <ol class="timeline steps">
+        {
+          steps.map((s, i) => (
+            <li class="tl tl-done">
+              <span class="tl-n">{i + 1}</span>
+              <div>
+                <h3>{s.title}</h3>
+                <p>{s.text}</p>
+              </div>
+            </li>
+          ))
+        }
+      </ol>
+    </div>
+  </section>
+</Site>
