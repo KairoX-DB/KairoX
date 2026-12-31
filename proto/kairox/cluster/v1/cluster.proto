@@ -17,6 +17,10 @@ service Cluster {
   // Answered once the copy is on this node's disk. The receiver writes
   // the copy into storage if the sender dies before flushing it.
   rpc Replicate(ReplicateRequest) returns (ReplicateReply);
+  // Save events that the sending node can't get into storage yet (ADR 0025).
+  // Answered once this node's events add-on has them on disk or in storage.
+  // Both nodes save them, and an event is stored once.
+  rpc CopyEvents(CopyEventsRequest) returns (CopyEventsReply);
   // An administrator's change, sent by the node where it was made:
   // "leave" (leave the cluster and work alone), "role" (take `role`), or
   // "forget" (drop member `target` from the member list).
@@ -69,6 +73,20 @@ message JobFileChunk {
   // Lowercase hex SHA-256 of the whole file; set on the last message only.
   string sha256 = 3;
 }
+
+message CopyEventsRequest {
+  // Node that received the events from the client.
+  string from = 1;
+  // "events" or "alarms": what the body lists.
+  string list = 2;
+  // When that node received them, microseconds since the epoch, as its
+  // add-on says. It decides which of two versions of an event stays.
+  string received = 3;
+  // The checked JSON request.
+  bytes body = 4;
+}
+
+message CopyEventsReply {}
 
 message CommandRequest {
   string kind = 1;

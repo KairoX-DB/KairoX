@@ -272,7 +272,7 @@ impl connector_server::Connector for ConnectorService {
             api_version: API_VERSION.into(),
             server_version: crate::VERSION.into(),
             session_id,
-            capabilities: vec!["quality".into()],
+            capabilities: vec!["quality".into(), "events".into()],
             max_batch_points: self.opts.max_batch_points,
             max_in_flight: MAX_IN_FLIGHT,
         }))
@@ -294,6 +294,35 @@ impl connector_server::Connector for ConnectorService {
             Err(e) => (false, e.to_string()),
         };
         Ok(Response::new(proto::HealthResponse { node_healthy, message }))
+    }
+
+    /// Events, with the rules of `POST /api/v1/events`.
+    async fn write_events(&self, req: Request<proto::WriteEventsRequest>) -> Result<Response<proto::WriteAck>, Status> {
+        use proto::write_ack::Status as S;
+        let principal = self.authorize(authorization(&req).as_deref()).await?;
+        let r = req.into_inner();
+        let n = r.events.len() as u64;
+        let ack = |status: S, message: String| {
+            let points = if status == S::Ok { n } else { 0 };
+            Ok(Response::new(proto::WriteAck { sequence: r.sequence, status: status as i32, message, points }))
+        };
+        let events: Result<Vec<_>, String> = r.events.into_iter().enumerate().map(event_json).collect();
+        let body = match events {
+            Ok(e) => serde_json::Value::Array(e),
+            Err(e) => return ack(S::Rejected, e),
+        };
+        let who = principal.label();
+        let access = Some(axum::Extension(crate::auth::Access { security: self.security.clone(), principal }));
+        let answer = crate::events::save_json(&self.api, &who, &access, &body, "events").await;
+        let code = answer.status();
+        if code.is_success() {
+            return ack(S::Ok, String::new());
+        }
+        let text = axum::body::to_bytes(answer.into_body(), 1 << 20).await.unwrap_or_default();
+        let v: serde_json::Value = serde_json::from_slice(&text).unwrap_or_default();
+        let why: Vec<&str> = v["errors"].as_array().into_iter().flatten().filter_map(|e| e.as_str()).collect();
+        let again = code.is_server_error() || code == axum::http::StatusCode::TOO_MANY_REQUESTS;
+        ack(if again { S::Retry } else { S::Rejected }, why.join("; "))
     }
 
     type WriteStream = AckStream;
@@ -339,6 +368,54 @@ impl connector_server::Connector for ConnectorService {
         });
         Ok(Response::new(Box::pin(ReceiverStream::new(rx))))
     }
+}
+
+/// An event as `POST /api/v1/events` takes it.
+fn event_json((i, e): (usize, proto::Event)) -> Result<serde_json::Value, String> {
+    use proto::event_value::Value as V;
+    use serde_json::{Map, Value as J, json};
+    let value = |v: proto::EventValue, name: &str| match v.value {
+        Some(V::LongValue(v)) => Ok(json!(v)),
+        Some(V::DoubleValue(v)) if !v.is_finite() => Err(format!("events[{i}]: {name} is not a finite number")),
+        Some(V::DoubleValue(v)) => Ok(json!(v)),
+        Some(V::BoolValue(v)) => Ok(json!(v)),
+        Some(V::StringValue(v)) => Ok(json!(v)),
+        Some(V::JsonValue(v)) => serde_json::from_str(&v).map_err(|e| format!("events[{i}]: {name}: {e}")),
+        None => Ok(J::Null),
+    };
+    let mut o = Map::new();
+    o.insert("time".into(), e.time_us.into());
+    let texts = [
+        ("stream", e.stream),
+        ("id", e.id),
+        ("category", e.category),
+        ("type", e.r#type),
+        ("source", e.source),
+        ("message", e.message),
+        ("user", e.user),
+        ("station", e.station),
+    ];
+    for (name, text) in texts.into_iter().filter(|(_, t)| !t.is_empty()) {
+        o.insert(name.into(), text.into());
+    }
+    if e.severity != 0 {
+        o.insert("severity".into(), e.severity.into());
+    }
+    if let Some(v) = e.value {
+        o.insert("value".into(), value(v, "value")?);
+    }
+    if !e.attributes.is_empty() {
+        let all: Result<Map<String, J>, String> = e
+            .attributes
+            .into_iter()
+            .map(|(k, v)| {
+                let v = value(v, &k)?;
+                Ok((k, v))
+            })
+            .collect();
+        o.insert("attributes".into(), all?.into());
+    }
+    Ok(o.into())
 }
 
 impl ConnectorService {

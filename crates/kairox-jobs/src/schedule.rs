@@ -40,7 +40,11 @@ const DAILY_COMPRESSION_ID: &str = "daily-compression";
 pub enum ScheduledJob {
     /// Export the `lookback_hours` before each run.
     Export {
+        #[serde(default)]
         metrics: Vec<String>,
+        /// Streams of events, or `*` patterns.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        events: Vec<String>,
         #[serde(default)]
         tags: BTreeMap<String, Vec<String>>,
         lookback_hours: u32,
@@ -147,9 +151,10 @@ impl ScheduledJob {
     /// The job for a run at `now`.
     fn job_at(&self, now: i64, passphrase: Option<String>) -> JobSpec {
         match self {
-            ScheduledJob::Export { metrics, tags, lookback_hours, format, compression, encrypted, .. } => {
+            ScheduledJob::Export { metrics, events, tags, lookback_hours, format, compression, encrypted, .. } => {
                 JobSpec::Export(ExportSpec {
                     metrics: metrics.clone(),
+                    events: events.clone(),
                     tags: tags.clone(),
                     start: (now - *lookback_hours as i64 * HOUR).max(0),
                     end: Some(now),
@@ -198,13 +203,23 @@ impl Jobs {
         let now = now_ms();
         let mut secret = None;
         match &mut s.job {
-            ScheduledJob::Export { metrics, lookback_hours, format, compression, tags, passphrase, encrypted } => {
+            ScheduledJob::Export {
+                metrics,
+                events,
+                lookback_hours,
+                format,
+                compression,
+                tags,
+                passphrase,
+                encrypted,
+            } => {
                 if !(1..=87_600).contains(lookback_hours) {
                     return bad("lookback_hours must be between 1 and 87600");
                 }
                 // Validate the way a one-off export would be.
                 let mut probe = ExportSpec {
                     metrics: metrics.clone(),
+                    events: events.clone(),
                     tags: tags.clone(),
                     start: 0,
                     end: Some(now),
@@ -215,6 +230,7 @@ impl Jobs {
                 };
                 probe.validate().map_err(SubmitError::Invalid)?;
                 *metrics = probe.metrics;
+                *events = probe.events;
                 *compression = probe.compression;
                 *encrypted = probe.encrypted;
                 if *encrypted {

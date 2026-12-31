@@ -985,8 +985,11 @@ pub enum ImportFormat {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum NewJob {
     Export {
-        /// Metric names or `*` patterns.
+        /// Metric names or `*` patterns. May be missing when `events` is given.
         metrics: Vec<String>,
+        /// Streams of events and alarms, or `*` patterns. They go to a file
+        /// `events.jsonl` of their own. Needs the KairoX Events add-on.
+        events: Option<Vec<String>>,
         /// Tag filter: each tag maps to accepted values.
         tags: Option<std::collections::BTreeMap<String, Vec<String>>>,
         /// Milliseconds since the epoch, inclusive.
@@ -1170,6 +1173,8 @@ pub struct JobList {
 pub enum ScheduledJob {
     Export {
         metrics: Vec<String>,
+        /// Streams of events and alarms, or `*` patterns.
+        events: Option<Vec<String>>,
         tags: Option<std::collections::BTreeMap<String, Vec<String>>>,
         /// Each run exports the hours before it (1 to 87600).
         lookback_hours: u32,

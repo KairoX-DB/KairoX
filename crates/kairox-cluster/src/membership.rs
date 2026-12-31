@@ -70,6 +70,26 @@ type JobFiles = Box<dyn Fn(&str, &str) -> Option<std::path::PathBuf> + Send + Sy
 /// Runs an administrator's command on this node: kind (`leave`, `role`) and role.
 type CommandHandler = Box<dyn Fn(&str, &str) -> std::result::Result<String, String> + Send + Sync>;
 
+/// Events another node received and can't get into storage yet.
+#[derive(Debug, Clone)]
+pub struct EventsCopy {
+    /// `events` or `alarms`.
+    pub list: String,
+    /// When that node received them, as its add-on says.
+    pub received: String,
+    /// The JSON request.
+    pub body: Vec<u8>,
+}
+
+/// Saves such events with this node's own add-on.
+type EventCopies =
+    Box<dyn Fn(EventsCopy) -> futures::future::BoxFuture<'static, std::result::Result<(), String>> + Send + Sync>;
+/// Longest wait for one node to take a copy of waiting events, and for all.
+const COPY_TIMEOUT: Duration = Duration::from_secs(2);
+const COPY_TIMEOUT_ALL: Duration = Duration::from_secs(4);
+/// A node that did not take a copy is asked last for this long.
+const COPY_RETRY: Duration = Duration::from_secs(30);
+
 struct Entry {
     state: MemberState,
     /// When its heartbeat last rose here.
@@ -122,6 +142,9 @@ pub struct Cluster {
     writer: OnceLock<Weak<dyn LocalWriter>>,
     stats_source: OnceLock<StatsSource>,
     commands: OnceLock<CommandHandler>,
+    pub(crate) event_copies: OnceLock<EventCopies>,
+    /// Nodes that did not take a copy of events, and until when to ask others first.
+    copy_skip: Mutex<HashMap<String, Instant>>,
     job_files: OnceLock<JobFiles>,
     /// Members removed by an administrator, with the generation removed:
     /// gossip about that generation is ignored; a restart (newer generation) brings it back.
@@ -181,6 +204,8 @@ impl Cluster {
             writer: OnceLock::new(),
             stats_source: OnceLock::new(),
             commands: OnceLock::new(),
+            event_copies: OnceLock::new(),
+            copy_skip: Default::default(),
             job_files: OnceLock::new(),
             forgotten: Mutex::new(HashMap::new()),
             found: Mutex::new(HashSet::new()),
@@ -240,6 +265,60 @@ impl Cluster {
         f: impl Fn(&str, &str) -> std::result::Result<String, String> + Send + Sync + 'static,
     ) {
         let _ = self.commands.set(Box::new(f));
+    }
+
+    /// What saves events other nodes give this one ([`Cluster::copy_events`]).
+    pub fn set_event_copies(
+        &self,
+        f: impl Fn(EventsCopy) -> futures::future::BoxFuture<'static, std::result::Result<(), String>>
+        + Send
+        + Sync
+        + 'static,
+    ) {
+        let _ = self.event_copies.set(Box::new(f));
+    }
+
+    /// Give waiting events to the add-on of another live node, so that they
+    /// outlive this server. Returns the node that has them now, or why none
+    /// took them.
+    pub async fn copy_events(&self, c: EventsCopy) -> std::result::Result<String, String> {
+        let mut nodes: Vec<(String, String)> = {
+            let t = self.table.lock().unwrap_or_else(|e| e.into_inner());
+            let live = t.values().filter(|e| e.state.id != self.id && self.is_alive(e) && !e.state.leaving);
+            live.map(|e| (e.state.id.clone(), e.state.rpc.clone())).collect()
+        };
+        {
+            let skip = self.copy_skip.lock().unwrap_or_else(|e| e.into_inner());
+            let failed = |n: &str| skip.get(n).is_some_and(|t| *t > Instant::now());
+            // Each node has its own favourite, so the copies spread.
+            nodes.sort_by_key(|(n, _)| (failed(n), std::cmp::Reverse(crate::shard::pair_score(&self.id, n))));
+        }
+        let mut why = "there is no other server in the cluster right now".to_string();
+        let until = Instant::now() + COPY_TIMEOUT_ALL;
+        for (node, rpc) in nodes {
+            let left = until.saturating_duration_since(Instant::now()).min(COPY_TIMEOUT);
+            if left.is_zero() {
+                break;
+            }
+            let req = crate::proto::CopyEventsRequest {
+                from: self.id.clone(),
+                list: c.list.clone(),
+                received: c.received.clone(),
+                body: c.body.clone(),
+            };
+            let r = tokio::time::timeout(left, self.peers.copy_events(&rpc, req)).await;
+            let mut skip = self.copy_skip.lock().unwrap_or_else(|e| e.into_inner());
+            match r {
+                Ok(Ok(())) => {
+                    skip.remove(&node);
+                    return Ok(node);
+                }
+                Ok(Err(e)) => why = format!("server {node}: {e}"),
+                Err(_) => why = format!("server {node} did not answer in time"),
+            }
+            skip.insert(node, Instant::now() + COPY_RETRY);
+        }
+        Err(why)
     }
 
     /// What finds a finished job's file on this node's disk, for other

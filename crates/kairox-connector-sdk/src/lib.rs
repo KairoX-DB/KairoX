@@ -237,6 +237,9 @@ pub enum Error {
     Incompatible(String),
     #[error("the client is closed")]
     Closed,
+    /// The node will never save these events.
+    #[error("rejected: {0}")]
+    Rejected(String),
 }
 
 /// Counters of one client, for the connector's own health and logs.
@@ -308,6 +311,8 @@ pub struct Client {
     task: tokio::task::JoinHandle<()>,
     grpc: Grpc,
     shared: Arc<Shared>,
+    /// First and longest wait before trying again.
+    retry: (Duration, Duration),
 }
 
 impl Client {
@@ -335,8 +340,9 @@ impl Client {
         let shared = Arc::new(Shared::default());
         let hs = handshake(&mut grpc, &cfg, &shared).await?;
         let (tx, rx) = mpsc::channel(1024);
+        let retry = (cfg.retry_initial, cfg.retry_max);
         let task = tokio::spawn(Sender::new(cfg, shared.clone(), &hs).run(rx, grpc.clone()));
-        Ok(Client { tx, task, grpc, shared })
+        Ok(Client { tx, task, grpc, shared, retry })
     }
 
     /// Queue one sample. Waits while the SDK's buffer is full.
@@ -350,6 +356,38 @@ impl Client {
             self.send(s).await?;
         }
         Ok(())
+    }
+
+    /// Save events with the node's KairoX Events add-on, at most 10,000 at
+    /// once, all or none. Waits and tries again until the node has them, so
+    /// a connector that must not lose events keeps them until this returns.
+    /// [`Error::Rejected`] means that they are wrong and will never be saved.
+    pub async fn write_events(&self, events: Vec<proto::Event>) -> Result<(), Error> {
+        use proto::write_ack::Status as S;
+        let req = proto::WriteEventsRequest { sequence: 1, events };
+        let mut wait = self.retry.0;
+        loop {
+            let why = match self.grpc.clone().write_events(req.clone()).await {
+                Ok(a) => {
+                    let a = a.into_inner();
+                    match S::try_from(a.status) {
+                        Ok(S::Ok) => return Ok(()),
+                        Ok(S::Retry) => a.message,
+                        _ => return Err(Error::Rejected(a.message)),
+                    }
+                }
+                Err(s)
+                    if matches!(s.code(), tonic::Code::Unavailable | tonic::Code::Cancelled | tonic::Code::Unknown) =>
+                {
+                    s.message().to_string()
+                }
+                Err(s) => return Err(s.into()),
+            };
+            tracing::debug!("events are not saved yet: {why}");
+            self.shared.set_error(why);
+            tokio::time::sleep(wait).await;
+            wait = (wait * 2).min(self.retry.1);
+        }
     }
 
     /// Send what is buffered and wait until the node has acknowledged (or

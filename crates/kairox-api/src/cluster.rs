@@ -102,6 +102,16 @@ pub fn attach(api: &Arc<Api>, cluster: Arc<kairox_cluster::Cluster>) {
         Some(a) => crate::join::run_command(&a, kind, role),
         None => Err("shutting down".into()),
     });
+    let weak = Arc::downgrade(api);
+    cluster.set_event_copies(move |c| {
+        let events = weak.upgrade().and_then(|a| a.events.get().cloned());
+        Box::pin(async move {
+            match events {
+                Some(e) => e.save_copy(c).await.map_err(|e| format!("KairoX Events there: {e}")),
+                None => Err("KairoX Events is not set up there".into()),
+            }
+        })
+    });
     let _ = api.cluster.set(cluster);
 }
 
