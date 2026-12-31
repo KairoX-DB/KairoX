@@ -182,6 +182,9 @@ impl ConnectorService {
 
     async fn authorize(&self, authz: Option<&str>) -> Result<Principal, Status> {
         self.security.reload_if_stale().await;
+        if authz.is_some() && !self.security.ready() {
+            return Err(Status::unavailable(kairox_auth::security::NOT_READY));
+        }
         let p = self.security.authenticate(authz, None).await.map_err(auth_status)?;
         self.security.authorize(&p, Need::Write).map_err(auth_status)?;
         Ok(p)

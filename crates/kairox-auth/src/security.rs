@@ -40,6 +40,11 @@ pub const ADMIN_USER: &str = "admin";
 pub const MIN_PASSWORD_LEN: usize = 12;
 pub const SESSION_TTL: Duration = Duration::from_secs(12 * 3600);
 pub const RELOAD_EVERY: Duration = Duration::from_secs(30);
+/// The same until the records have been read once: nobody can sign in before.
+const FIRST_LOAD_EVERY: Duration = Duration::from_secs(2);
+/// What callers with credentials are told until then (HTTP 503).
+pub const NOT_READY: &str =
+    "KairoX has just started and has not read its users and API keys from the database yet; try again in a few seconds";
 /// A successful Basic login is remembered this long, so Argon2 does not run
 /// on every request.
 const BASIC_CACHE_TTL: Duration = Duration::from_secs(300);
@@ -584,7 +589,7 @@ impl Security {
     pub async fn reload_if_stale(&self) {
         {
             let mut a = lock(&self.attempted);
-            if a.is_some_and(|t| t.elapsed() < RELOAD_EVERY) {
+            if a.is_some_and(|t| t.elapsed() < if self.ready() { RELOAD_EVERY } else { FIRST_LOAD_EVERY }) {
                 return;
             }
             *a = Some(Instant::now());
