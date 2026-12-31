@@ -1,0 +1,245 @@
+The new data types together with everything else, 31 December 2026. One cloud VM, 4 vCPU, 16 GB. Three simulated servers, 6 GB each.
+KairoX 8114755 (main plus pull request 115); Events add-on d26ae25; OPC UA connector a656829; Cassandra 5.0.9; Grafana data source 1f326ea
+'import: manifest.json failed' is the script's own mistake: that file describes the export and holds no data. The published script leaves it out.
+
+=== 1. Rolling upgrade of two servers from 1.1.0 (0.1.0 is the build with the new types); MIXED = one server new, one old
+[{'version': 'KairoX 1.1.0'}, {'version': 'KairoX 1.1.0'}] [200, 200]
+srv2 upgraded in 13 s [{'version': 'KairoX 0.1.0'}, {'version': 'KairoX 1.1.0'}]
+MIXED lock while srv3 is old: (503, {'errors': ['not every server confirmed the lock, so it was not set (srv3: unknown command type-lock)']})
+MIXED array to the old server: (400, {'errors': ['metric[0](name=rolling.6b35de7b.arrold).tags count must be greater than or equal to 1.']})
+MIXED read arrays at 0 [40, 40]
+MIXED read arrays at 1 [40]
+srv3 upgraded in 12 s [{'version': 'KairoX 0.1.0'}, {'version': 'KairoX 0.1.0'}]
+PASS asked server 1: 49150 readings saved, 0 missing or wrong
+PASS asked server 2: 49150 readings saved, 0 missing or wrong
+writes sent again: {'ConnectionRefusedError': 52}  searches: {200: 107, 'ConnectionRefusedError': 10}
+[('srv2', '0.1.0', True), ('srv3', '0.1.0', True)]
+AFTER arrays and numbers of the mixed time: [40, 40] expected [40, 40]
+AFTER mixed: [40, 40] expected [40, 40]
+AFTER lock: (200, {'metric': 'rolling.6b35de7b.lock', 'type': 'number'}) (400, {'errors': ['metric[0](name=rolling.6b35de7b.lock).tags count must be greater than or equal to 1.']})
+
+=== 2. New data types, one server, 3 crashes
+   25 s  docker exec srv1 docker kill kairox-kairox-1
+   50 s  docker exec srv1 docker kill kairox-cassandra-1
+   75 s  docker exec srv1 docker kill kairox-kairox-1 kairox-cassandra-1
+PASS  array, server 1: 40,160 values, 0 missing, 0 wrong, 0 too many, one type per result: True
+PASS  mixed, server 1: 41,920 values, 0 missing, 0 wrong, 0 too many, one type per result: True
+PASS  locked, server 1: 41,920 values, 0 missing, 0 wrong, 0 too many, one type per result: True
+PASS  late, server 1: 23,108 values, 0 missing, 0 wrong, 0 too many, one type per result: True
+PASS  locked metric: 131 requests with a wrong value refused and their good values saved, 0 let through
+PASS  roll-up of late readings with texts among them: 168 hours, 0 wrong
+PASS  sum of the mixed metric: only its numbers
+PASS  count of the mixed metric: [16768, 8384, 16768] for number, bool, string
+      compress history: succeeded {'before': 1798689512108, 'block_bytes': 385295209, 'dry_run': False, 'hours': 44144, 'kept_rows': 91399, 'metrics': [{'kept_rows': 1, 'name': '_kairox.annotations', 'points': 0, 'ratio': None}, {'kept_rows': 11766, 'name': '_kairox.corrections', 'points': 0, 'ratio': None}, {'kept_rows': 0, 'name':
+PASS  array after compressing, server 1: 40,160 values, 0 missing, 0 wrong, 0 too many, one type per result: True
+PASS  mixed after compressing, server 1: 41,920 values, 0 missing, 0 wrong, 0 too many, one type per result: True
+PASS  locked after compressing, server 1: 41,920 values, 0 missing, 0 wrong, 0 too many, one type per result: True
+PASS  late after compressing, server 1: 23,108 values, 0 missing, 0 wrong, 0 too many, one type per result: True
+PASS  export: succeeded, ['data.jsonl.zst', 'manifest.json']
+PASS  deleted: nothing comes back
+PASS  deleting the locked metric removed its lock
+      import: data.jsonl.zst succeeded {'dry_run': False, 'errors': [], 'events': 0, 'metrics': 4, 'points': 147108, 'rejected': 0}
+      import: manifest.json failed storage error: nothing imported; 1 invalid records, first: line 1: metric[0].name may not be empty.
+PASS  array after export, delete and import, server 1: 40,160 values, 0 missing, 0 wrong, 0 too many, one type per result: True
+PASS  mixed after export, delete and import, server 1: 41,920 values, 0 missing, 0 wrong, 0 too many, one type per result: True
+PASS  locked after export, delete and import, server 1: 41,920 values, 0 missing, 0 wrong, 0 too many, one type per result: True
+PASS  late after export, delete and import, server 1: 23,108 values, 0 missing, 0 wrong, 0 too many, one type per result: True
+PASS  a metric with data cannot be locked: 409
+sent again: {'no answer': 412, 503: 518}
+PASSED
+
+=== 3. New data types, two servers, 3 crashes
+   30 s  docker exec srv3 docker kill kairox-kairox-1
+   60 s  docker exec srv2 docker kill kairox-cassandra-1
+   90 s  docker kill srv3
+PASS  array, server 1: 53,600 values, 0 missing, 0 wrong, 0 too many, one type per result: True
+PASS  array, server 2: 53,600 values, 0 missing, 0 wrong, 0 too many, one type per result: True
+PASS  mixed, server 1: 59,680 values, 0 missing, 0 wrong, 0 too many, one type per result: True
+PASS  mixed, server 2: 59,680 values, 0 missing, 0 wrong, 0 too many, one type per result: True
+PASS  locked, server 1: 60,480 values, 0 missing, 0 wrong, 0 too many, one type per result: True
+PASS  locked, server 2: 60,480 values, 0 missing, 0 wrong, 0 too many, one type per result: True
+PASS  late, server 1: 33,378 values, 0 missing, 0 wrong, 0 too many, one type per result: True
+PASS  late, server 2: 33,378 values, 0 missing, 0 wrong, 0 too many, one type per result: True
+PASS  locked metric: 189 requests with a wrong value refused and their good values saved, 0 let through
+PASS  roll-up of late readings with texts among them: 217 hours, 0 wrong
+PASS  sum of the mixed metric: only its numbers
+PASS  count of the mixed metric: [23872, 11936, 23872] for number, bool, string
+      compress history: succeeded {'before': 1798689536826, 'block_bytes': 84898, 'dry_run': False, 'hours': 263, 'kept_rows': 111812, 'metrics': [{'kept_rows': 0, 'name': '_kairox.annotations', 'points': 0, 'ratio': None}, {'kept_rows': 0, 'name': 'energy.meter.active_power', 'points': 0, 'ratio': None}, {'kept_rows': 0, 'name': 'e
+PASS  array after compressing, server 1: 53,600 values, 0 missing, 0 wrong, 0 too many, one type per result: True
+PASS  array after compressing, server 2: 53,600 values, 0 missing, 0 wrong, 0 too many, one type per result: True
+PASS  mixed after compressing, server 1: 59,680 values, 0 missing, 0 wrong, 0 too many, one type per result: True
+PASS  mixed after compressing, server 2: 59,680 values, 0 missing, 0 wrong, 0 too many, one type per result: True
+PASS  locked after compressing, server 1: 60,480 values, 0 missing, 0 wrong, 0 too many, one type per result: True
+PASS  locked after compressing, server 2: 60,480 values, 0 missing, 0 wrong, 0 too many, one type per result: True
+PASS  late after compressing, server 1: 33,378 values, 0 missing, 0 wrong, 0 too many, one type per result: True
+PASS  late after compressing, server 2: 33,378 values, 0 missing, 0 wrong, 0 too many, one type per result: True
+PASS  export: succeeded, ['data.jsonl.zst', 'manifest.json']
+PASS  deleted: nothing comes back
+PASS  deleting the locked metric removed its lock
+      import: data.jsonl.zst succeeded {'dry_run': False, 'errors': [], 'events': 0, 'metrics': 4, 'points': 207138, 'rejected': 0}
+      import: manifest.json failed storage error: nothing imported; 1 invalid records, first: line 1: metric[0].name may not be empty.
+PASS  array after export, delete and import, server 1: 53,600 values, 0 missing, 0 wrong, 0 too many, one type per result: True
+PASS  array after export, delete and import, server 2: 53,600 values, 0 missing, 0 wrong, 0 too many, one type per result: True
+PASS  mixed after export, delete and import, server 1: 59,680 values, 0 missing, 0 wrong, 0 too many, one type per result: True
+PASS  mixed after export, delete and import, server 2: 59,680 values, 0 missing, 0 wrong, 0 too many, one type per result: True
+PASS  locked after export, delete and import, server 1: 60,480 values, 0 missing, 0 wrong, 0 too many, one type per result: True
+PASS  locked after export, delete and import, server 2: 60,480 values, 0 missing, 0 wrong, 0 too many, one type per result: True
+PASS  late after export, delete and import, server 1: 33,378 values, 0 missing, 0 wrong, 0 too many, one type per result: True
+PASS  late after export, delete and import, server 2: 33,378 values, 0 missing, 0 wrong, 0 too many, one type per result: True
+PASS  a metric with data cannot be locked: 409
+sent again: {'no answer': 52, 503: 92}
+PASSED
+
+=== 4. Everything at once, one server, 4 crashes
+   48 s  docker exec srv1 docker kill kairox-events
+   96 s  docker exec srv1 docker kill kairox-kairox-1
+  144 s  docker exec srv1 docker kill kairox-cassandra-1
+  192 s  docker exec srv1 docker kill kairox-opcua
+sent for 240 s; reading everything back
+PASS  readings: 480,400 saved, 0 missing, 0 wrong, 0 too many (1 s after the first look)
+PASS  late readings and corrections: 63,643 saved, 0 missing or wrong, 0 too many (0 s after the first look)
+PASS  roll-up that follows late readings: 48 hours, 0 wrong (61 s after the first look)
+PASS  events, by time: 31,213 saved, 0 missing, 0 double (0 s after the first look)
+PASS  events, by source: 31,213 saved, 0 missing, 0 double (0 s after the first look)
+PASS  events as readings: 31,213 expected, 0 missing (0 s after the first look)
+PASS  alarms: 5,120 steps saved, 0 missing or double; 34 open, 0 wrong (0 s after the first look)
+      the same roll-up with the switch off: 0 of 48 hours right
+events answered 200 (in the database): 26416  202 (on this server's disk): 4797
+sent again or failed: {'events: 503': 41, 'alarm steps: 503': 41, 'searches: 503': 284, 'events: no answer': 42, 'alarm steps: no answer': 42, 'readings: no answer': 165, 'searches: no answer': 136, 'late readings: no answer': 41}
+                                            number   median     95 %  slowest
+readings                                      4804   0.003s   0.010s    8.45s
+late readings                                  858   0.002s   0.005s    8.25s
+events                                        2401   0.006s   0.068s    8.58s
+average of 40 sensors, 10 minutes              630   0.132s   0.578s    2.03s
+alarm steps                                   1024   0.006s   0.080s    8.45s
+one sensor, last minute, every reading         630   0.010s   0.050s    0.26s
+events of one source                           488   0.007s   0.024s    0.24s
+open alarms                                    488   0.005s   0.015s    0.13s
+corrections                                    143   0.042s   0.470s    0.70s
+PASSED
+PASS plant1.plc.Telemetry.Basic.StepUp 295 readings in 303 s, gaps over 2.5 s: [(8.9, 193)], 1 out of order
+PASS plant1.plc.Telemetry.Fast.FastUInt1 294 readings in 303 s, gaps over 2.5 s: [(8.8, 193)]
+PASS plant1.plc.Telemetry.Basic.RandomSignedInt32 295 readings in 303 s, gaps over 2.5 s: [(8.9, 193)]
+
+=== 5. Everything at once, two servers, 4 crashes
+   60 s  docker exec srv2 docker kill kairox-events
+  120 s  docker exec srv3 docker kill kairox-kairox-1
+  180 s  docker exec srv2 docker kill kairox-cassandra-1
+  240 s  docker kill srv3
+sent for 301 s; reading everything back
+PASS  readings: 600,400 saved, 0 missing, 0 wrong, 0 too many (2 s after the first look)
+PASS  late readings and corrections: 62,440 saved, 0 missing or wrong, 0 too many (0 s after the first look)
+PASS  roll-up that follows late readings: 47 hours, 0 wrong (58 s after the first look)
+PASS  events, by time: 38,207 saved, 0 missing, 0 double (0 s after the first look)
+PASS  events, by source: 38,207 saved, 0 missing, 0 double (1 s after the first look)
+PASS  events as readings: 38,207 expected, 0 missing (0 s after the first look)
+PASS  alarms: 5,390 steps saved, 0 missing or double; 32 open, 0 wrong (0 s after the first look)
+      the same roll-up with the switch off: 0 of 47 hours right
+events answered 200 (in the database): 30784  202 (on this server's disk): 7423
+sent again or failed: {'events: 503': 131, 'alarm steps: 503': 52, 'searches: 503': 274, 'events: no answer': 42, 'readings: no answer': 86, 'searches: no answer': 72, 'alarm steps: no answer': 12, 'searches: 504': 6, 'corrections: 504': 5, 'corrections: 503': 3, 'readings: 503': 217}
+                                            number   median     95 %  slowest
+average of 40 sensors, 10 minutes              583   0.189s   0.906s    5.01s
+one sensor, last minute, every reading         583   0.015s   0.050s    3.06s
+late readings                                  840   0.007s   0.057s    0.23s
+readings                                      6004   0.041s   0.202s   11.48s
+events of one source                           563   0.008s   0.034s    1.20s
+open alarms                                    535   0.007s   0.021s    0.09s
+events                                        2939   0.051s   0.217s    4.61s
+alarm steps                                   1078   0.038s   0.230s    4.64s
+corrections                                    139   0.085s   1.055s   20.59s
+PASSED
+
+=== 6. OPC UA alarm test ...
+PASS  running: 18 alarms open, same as the server ; 30 steps seen, 0 missing
+PASS  acknowledged on the server: saved with who and the comment
+PASS  connector killed for 8 s: 18 alarms open, same as the server ; 11 steps seen, 0 missing
+PASS  kairox-kairox-1 killed for 10 s: 20 alarms open, same as the server ; 34 steps seen, 0 missing
+PASS  kairox-events killed for 10 s: 18 alarms open, same as the server ; 37 steps seen, 0 missing
+PASS  kairox-cassandra-1 killed for 10 s: 16 alarms open, same as the server ; 50 steps seen, 0 missing
+PASS  OPC UA server restarted: 12 alarms open, same as the server ; 14 steps seen, 0 missing
+steps saved: 281 {'changed': 193, 'raised': 21, 'lost': 17, 'state only': 33, 'cleared': 16, 'acknowledged': 1}
+alarms open before the server restart: 18
+
+=== ... while this ran on the same server
+sent for 420 s; reading everything back
+PASS  readings: 840,400 saved, 0 missing, 0 wrong, 0 too many (2 s after the first look)
+PASS  late readings and corrections: 107,710 saved, 0 missing or wrong, 0 too many (0 s after the first look)
+PASS  roll-up that follows late readings: 48 hours, 0 wrong (61 s after the first look)
+PASS  events, by time: 54,613 saved, 0 missing, 0 double (1 s after the first look)
+PASS  events, by source: 54,613 saved, 0 missing, 0 double (1 s after the first look)
+PASS  events as readings: 54,613 expected, 0 missing (0 s after the first look)
+PASS  alarms: 9,065 steps saved, 0 missing or double; 34 open, 0 wrong (0 s after the first look)
+      the same roll-up with the switch off: 0 of 48 hours right
+events answered 200 (in the database): 50492  202 (on this server's disk): 4121
+sent again or failed: {'events: no answer': 52, 'searches: no answer': 168, 'alarm steps: no answer': 52, 'late readings: no answer': 51, 'readings: no answer': 204, 'events: 503': 51, 'alarm steps: 503': 50, 'searches: 503': 240}
+                                            number   median     95 %  slowest
+readings                                      8404   0.003s   0.009s   10.34s
+late readings                                 1420   0.002s   0.005s   10.28s
+events                                        4201   0.006s   0.077s   10.50s
+alarm steps                                   1813   0.006s   0.094s   10.48s
+average of 40 sensors, 10 minutes              906   0.314s   0.891s    3.81s
+one sensor, last minute, every reading         906   0.010s   0.075s    0.21s
+events of one source                           786   0.009s   0.019s    0.11s
+open alarms                                    786   0.004s   0.009s    0.06s
+corrections                                    234   0.103s   0.740s    2.38s
+PASSED
+
+=== 7. 15 minutes at 130 events and 1,000 readings per second, no crashes
+sent for 900 s; reading everything back
+PASS  readings: 900,200 saved, 0 missing, 0 wrong, 0 too many (2 s after the first look)
+PASS  late readings and corrections: 224,076 saved, 0 missing or wrong, 0 too many (1 s after the first look)
+PASS  roll-up that follows late readings: 48 hours, 0 wrong (58 s after the first look)
+PASS  events, by time: 117,013 saved, 0 missing, 0 double (1 s after the first look)
+PASS  events, by source: 117,013 saved, 0 missing, 0 double (2 s after the first look)
+PASS  events as readings: 117,013 expected, 0 missing (0 s after the first look)
+PASS  alarms: 20,425 steps saved, 0 missing or double; 34 open, 0 wrong (0 s after the first look)
+      the same roll-up with the switch off: 0 of 48 hours right
+events answered 200 (in the database): 117013  202 (on this server's disk): 0
+sent again or failed: {}
+                                            number   median     95 %  slowest
+readings                                     18004   0.003s   0.009s    0.21s
+late readings                                 2994   0.002s   0.005s    0.10s
+events                                        9001   0.006s   0.081s    0.30s
+alarm steps                                   4085   0.006s   0.095s    0.28s
+average of 40 sensors, 10 minutes             1996   0.351s   0.748s    0.92s
+one sensor, last minute, every reading        1996   0.007s   0.069s    0.24s
+events of one source                          1996   0.009s   0.017s    0.12s
+open alarms                                   1996   0.003s   0.008s    0.06s
+corrections                                    475   0.199s   0.800s    1.05s
+PASSED
+
+=== 8. gRPC, export and import of events
+api_version: "v1" server_version: "KairoX 0.1.0" session_id: "1a2caa3669a-0" capabilities: "quality" capabilities: "arrays" capabilities: "events" max_batch_points: 50000 max_in_flight: 8 
+last ack: sequence: 4500 points: 500  0.9 s for 10000
+PASS  gRPC: 5000 events sent twice, 5000 stored, 0 wrong
+PASS  gRPC: another stream is refused: (2, "no permission to write to event stream 'other-stream'")
+succeeded {'encrypted': False, 'events': 9399, 'metrics': 0, 'missing': [], 'points': 0, 'streams': 2} ['events.jsonl.zst', 'manifest.json']
+events.jsonl.zst 80621 bytes
+import succeeded {'dry_run': False, 'errors': [], 'events': 9399, 'metrics': 0, 'points': 0, 'rejected': 0}
+PASS  events moved, round 1: 9000 and 9000, the same
+PASS  open alarms: 134 and 134, the same
+import succeeded {'dry_run': False, 'errors': [], 'events': 9399, 'metrics': 0, 'points': 0, 'rejected': 0}
+PASS  events moved, round 2: 9000 and 9000, the same
+PASS  open alarms: 134 and 134, the same
+succeeded {'encrypted': False, 'events': 1000, 'metrics': 1, 'missing': [], 'points': 4000, 'streams': 1}
+data.jsonl.zst succeeded {'dry_run': False, 'errors': [], 'events': 0, 'metrics': 1, 'points': 4000, 'rejected': 0}
+events.jsonl.zst succeeded {'dry_run': False, 'errors': [], 'events': 1000, 'metrics': 0, 'points': 0, 'rejected': 0}
+PASS mixed metric and events in one export, imported elsewhere: 4000 of 4000 values the same, 1000 of 1000 events
+
+=== 9. Write speed: fin = without pull request 115, dt = with it
+fin: 500 per request: 15,999,000 readings, accepted in 23.7 s (675,552/s), in Cassandra after 36.1 s (443,140/s), 0 missing
+fin: 10 per request: 499,980 readings, accepted in 15.4 s (32,373/s), in Cassandra after 15.5 s (32,361/s), 0 missing
+dt: 500 per request: 15,999,000 readings, accepted in 24.9 s (642,271/s), in Cassandra after 36.4 s (440,052/s), 0 missing
+dt: 10 per request: 499,980 readings, accepted in 15.7 s (31,943/s), in Cassandra after 15.8 s (31,723/s), 0 missing
+dt: 500 per request: 15,999,000 readings, accepted in 24.9 s (641,626/s), in Cassandra after 36.0 s (444,136/s), 0 missing
+dt: 10 per request: 499,980 readings, accepted in 16.6 s (30,042/s), in Cassandra after 16.8 s (29,849/s), 0 missing
+fin: 500 per request: 15,999,000 readings, accepted in 23.4 s (684,548/s), in Cassandra after 36.2 s (441,952/s), 0 missing
+fin: 10 per request: 499,980 readings, accepted in 16.1 s (30,962/s), in Cassandra after 16.2 s (30,955/s), 0 missing
+fin: 500 per request: 15,999,000 readings, accepted in 24.1 s (663,032/s), in Cassandra after 39.5 s (405,427/s), 0 missing
+fin: 10 per request: 499,980 readings, accepted in 17.3 s (28,820/s), in Cassandra after 17.4 s (28,813/s), 0 missing
+dt: 500 per request: 15,999,000 readings, accepted in 22.4 s (715,424/s), in Cassandra after 34.4 s (465,526/s), 0 missing
+dt: 10 per request: 499,980 readings, accepted in 15.4 s (32,487/s), in Cassandra after 15.4 s (32,480/s), 0 missing
+dt: 500 per request: 15,999,000 readings, accepted in 24.0 s (665,822/s), in Cassandra after 37.7 s (424,510/s), 0 missing
+dt: 10 per request: 499,980 readings, accepted in 16.4 s (30,458/s), in Cassandra after 16.4 s (30,451/s), 0 missing
+fin: 500 per request: 15,999,000 readings, accepted in 22.6 s (708,831/s), in Cassandra after 36.0 s (444,318/s), 0 missing
+fin: 10 per request: 499,980 readings, accepted in 15.7 s (31,763/s), in Cassandra after 15.7 s (31,754/s), 0 missing
