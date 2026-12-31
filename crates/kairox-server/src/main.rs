@@ -312,7 +312,11 @@ async fn main() -> ExitCode {
     api.type_locks().keep_copy(cfg.node.data_dir.join("type-locks.json"));
     jobs.set_type_locks(api.type_locks().clone());
     match events_addon(&cfg) {
-        Ok(e) => api.set_events(e),
+        Ok(e) => {
+            let e = Arc::new(e);
+            jobs.set_events(e.clone());
+            api.set_events(e);
+        }
         Err(e) => tracing::error!("events add-on: {e}"),
     }
 

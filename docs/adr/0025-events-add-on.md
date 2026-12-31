@@ -48,4 +48,16 @@ one more thing to run and don't copy themselves to other servers.
 - The add-on has its own releases. On a server without internet its image file
   is loaded by hand first.
 - In a cluster it is installed on each server that takes events.
-- Events are not in **Export data**, nor in the configuration backup.
+- **Export data** writes events and alarm steps to a file of their own, page by
+  page through the add-on, and **Import data** gives them back to it. Importing
+  adds no points to the metric `events`. The configuration backup has no events.
+- While Cassandra can't be reached, events wait in the add-on's log on one
+  disk. So KairoX gives the same checked request to another server of the
+  cluster (`CopyEvents`, on the authenticated cluster port, when
+  `cluster.replicate_wal` is on), and that server's add-on saves it as well. An
+  event is stored once, so nothing has to be matched or cleaned up later, and a
+  dead server's events reach Cassandra without it. When no other server takes
+  the copy, the events are still accepted, and the answer says so.
+- A search finds waiting events only on the servers that have them.
+- Connectors can send events over gRPC (`WriteEvents`), with the same rules.
+  Alarm steps go over REST only.

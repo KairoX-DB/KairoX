@@ -3,7 +3,7 @@
 //! Set `KAIROX_TEST_CASSANDRA=host:9042` to run; skipped otherwise. Each
 //! run uses a fresh keyspace that is dropped afterwards.
 
-use kairox_storage::{PointStore, TagFilter, conformance};
+use kairox_storage::{PointStore, SeriesIndex, Snapshots, TagFilter, conformance};
 use kairox_storage_cassandra::records::{CassandraAudit, CassandraJobs, CassandraSecrets};
 use kairox_storage_cassandra::{CassandraConfig, CassandraStore};
 use std::sync::Arc;
@@ -44,6 +44,99 @@ async fn cassandra_conformance() {
     let store = CassandraStore::connect(config(cp, "conf")).await.expect("connect");
     conformance::run_all(&store).await;
     drop_keyspace(&store).await;
+}
+
+fn reading(metric: &str, ts: i64) -> Vec<kairox_core::WriteBatch> {
+    vec![kairox_core::WriteBatch {
+        name: metric.into(),
+        tags: [("host".to_string(), "h1".to_string())].into(),
+        points: vec![kairox_core::Point::new(ts, kairox_core::Value::Long(ts))],
+    }]
+}
+
+/// Issue 113: two servers on one Cassandra. A metric deleted on one of them
+/// and written again through the other is found on both at once. The two
+/// stores share nothing but Cassandra, so there is no message to miss.
+#[tokio::test]
+async fn deleted_on_one_server_written_through_the_other() {
+    let Some(cp) = contact() else { return };
+    let cfg = config(cp, "two");
+    let one = CassandraStore::connect(cfg.clone()).await.expect("connect");
+    let two = CassandraStore::connect(cfg).await.expect("connect");
+    let times = async |metric: &str| {
+        let mut out = vec![];
+        for s in [&one, &two] {
+            // By tag (tag index) and without (series table).
+            for f in [TagFilter::all(), TagFilter::all().with("host", &["h1"])] {
+                let got = s.scan(metric, 0, 1_000_000, &f).await.unwrap();
+                out.push(got.iter().flat_map(|s| s.points.iter().map(|p| p.ts)).collect::<Vec<_>>());
+            }
+            assert!(s.metric_names().await.unwrap().contains(&metric.to_string()));
+        }
+        out
+    };
+    for round in 0..3 {
+        one.write(reading("two.m", 1)).await.unwrap();
+        two.write(reading("two.m", 2)).await.unwrap();
+        two.write(reading("two.other", round)).await.unwrap();
+        one.delete_metric("two.m").await.unwrap();
+        two.write(reading("two.m", 3)).await.unwrap();
+        assert_eq!(times("two.m").await, vec![vec![3]; 4], "round {round}");
+        two.delete_metric("two.m").await.unwrap();
+        one.write(reading("two.m", 4)).await.unwrap();
+        assert_eq!(times("two.m").await, vec![vec![4]; 4], "round {round}");
+    }
+    assert_eq!(times("two.other").await, vec![vec![0, 1, 2]; 4], "other metrics are not touched");
+
+    // More deletes than the servers keep a list of, from both at once.
+    two.write(reading("two.first", 1)).await.unwrap();
+    one.delete_metric("two.first").await.unwrap();
+    let many = async |s: &CassandraStore| {
+        for i in 0..130 {
+            s.delete_metric(&format!("two.none{i}")).await.unwrap();
+        }
+    };
+    tokio::join!(many(&one), many(&one), many(&two));
+    two.write(reading("two.first", 5)).await.unwrap();
+    assert_eq!(times("two.first").await, vec![vec![5]; 4]);
+
+    // Index tables emptied for a restore on the other server.
+    for t in ["series", "tag_index", "series_rows", "string_index", "points"] {
+        one.truncate_table(t).await.unwrap();
+    }
+    two.write(reading("two.first", 6)).await.unwrap();
+    assert_eq!(times("two.first").await, vec![vec![6]; 4]);
+    drop_keyspace(&one).await;
+}
+
+/// Readings written while the metric is being deleted may go with it, but the
+/// ones written after the delete are always found.
+#[tokio::test]
+async fn deletes_during_writes() {
+    let Some(cp) = contact() else { return };
+    let cfg = config(cp, "race");
+    let one = CassandraStore::connect(cfg.clone()).await.expect("connect");
+    let two = CassandraStore::connect(cfg).await.expect("connect");
+    for round in 0..15 {
+        let writes = async |s: &CassandraStore, from: i64| {
+            for i in 0..20 {
+                s.write(reading("race.m", from + i)).await.unwrap();
+            }
+        };
+        let deletes = async {
+            for _ in 0..3 {
+                one.delete_metric("race.m").await.unwrap();
+            }
+        };
+        tokio::join!(writes(&one, 0), writes(&two, 100), deletes);
+        one.write(reading("race.m", 500)).await.unwrap();
+        two.write(reading("race.m", 600)).await.unwrap();
+        for s in [&one, &two] {
+            let got = s.scan("race.m", 500, 600, &TagFilter::all()).await.unwrap();
+            assert_eq!(got.first().map_or(0, |s| s.points.len()), 2, "round {round}");
+        }
+    }
+    drop_keyspace(&one).await;
 }
 
 #[tokio::test]

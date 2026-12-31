@@ -107,8 +107,8 @@ description: Every planned KairoX feature with its phase and current status.
 | ISA-95 asset hierarchy | 3 | <span class="kx-ok">Done</span> ([guide](../../guides/assets/)) |
 | Clock drift warnings | 1 | <span class="kx-ok">Done</span> |
 | Roll-ups that recalculate after late values, a switch on each ([guide](../../guides/rollups/#values-that-arrive-late)) | V2 | <span class="kx-ok">Done</span> |
-| Events add-on: event store for alarms, operator actions and system messages ([Kairox-Events #2](https://github.com/KairoX-DB/Kairox-Events/issues/2)) | V2 | <span class="kx-plan">Being built</span> |
-| Events add-on: alarm records pushed by connectors, and a list of what is still active ([Kairox-Events #3](https://github.com/KairoX-DB/Kairox-Events/issues/3)) | V2 | <span class="kx-plan">Planned</span> |
+| Events add-on: event store for alarms, operator actions and system messages ([Kairox-Events #2](https://github.com/KairoX-DB/Kairox-Events/issues/2)) | V2 | <span class="kx-ok">Done</span> ([guide](../../guides/events/)) |
+| Events add-on: alarm records pushed by connectors, and a list of what is still active ([Kairox-Events #3](https://github.com/KairoX-DB/Kairox-Events/issues/3)) | V2 | <span class="kx-ok">Done</span> ([guide](../../guides/alarms/)) |
 | API changes for a SQL Server connector ([#87](https://github.com/KairoX-DB/KairoX/issues/87)) | V2 | <span class="kx-plan">Planned</span> |
 | Retention per data set, for example audit events for years and fast data for months ([#97](https://github.com/KairoX-DB/KairoX/issues/97)) | V2 | <span class="kx-plan">Planned</span> |
 | Calculated tags add-on: a formula over other tags, saved as its own tag | V2 | <span class="kx-plan">Planned</span> |

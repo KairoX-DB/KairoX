@@ -55,14 +55,17 @@ use serde::Deserialize;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::future::Future;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use tokio::sync::{OnceCell, Semaphore};
 
 pub mod blocks;
+mod deleted;
 pub mod pack;
 pub mod records;
 pub mod snapshot;
 pub mod tls;
+
+use deleted::Caches;
 
 /// Partitions of the `series` table per metric.
 pub const SHARDS: i32 = 64;
@@ -505,26 +508,12 @@ pub struct AuditRow {
 pub fn audit_day(time_ms: i64) -> i64 {
     time_ms.div_euclid(86_400_000)
 }
-#[derive(Default)]
-struct Caches {
-    since: Option<Instant>,
-    series: HashSet<i64>,
-    rows: HashSet<(i64, i64)>,
-    strings: HashSet<(&'static str, String)>,
-}
-
-impl Caches {
-    fn maybe_reset(&mut self) {
-        let size = self.series.len() + self.rows.len() + self.strings.len();
-        if self.since.is_none_or(|t| t.elapsed() > CACHE_TTL) || size > CACHE_MAX {
-            *self = Caches { since: Some(Instant::now()), ..Default::default() };
-        }
-    }
-}
 
 struct Connected {
     session: Session,
     st: Stmts,
+    /// `None`: the table is missing (`create_schema = false`).
+    deleted: Option<deleted::DeletedStmts>,
     write: ExecutionProfileHandle,
 }
 
@@ -541,6 +530,8 @@ pub struct CassandraStore {
     /// Audit log (`<security keyspace>.audit_log`), prepared on first use.
     audit: OnceCell<AuditStmts>,
     caches: Mutex<Caches>,
+    /// One recorded delete at a time from this server.
+    recording: tokio::sync::Mutex<()>,
     /// Pieces all streamed reads together may have in flight: bounds their memory.
     stream_slots: Arc<Semaphore>,
     /// See [`pack::CLOCK_MARGIN_MICROS`]; tests set 0.
@@ -560,6 +551,7 @@ impl CassandraStore {
             meta: OnceCell::new(),
             audit: OnceCell::new(),
             caches: Mutex::new(Caches::default()),
+            recording: tokio::sync::Mutex::default(),
             stream_slots: Arc::new(Semaphore::new(
                 (4 * std::thread::available_parallelism().map_or(4, |n| n.get())).max(2 * STREAM_PIECES),
             )),
@@ -833,7 +825,7 @@ impl CassandraStore {
     }
 
     fn reset_caches(&self) {
-        *self.caches.lock().unwrap_or_else(|e| e.into_inner()) = Caches::default();
+        self.caches.lock().unwrap_or_else(|e| e.into_inner()).reset();
     }
 
     /// Run futures with at most `concurrency` in flight; first error wins.
@@ -1020,6 +1012,13 @@ impl CassandraStore {
         }
         Ok(out)
     }
+}
+
+/// Whether a lightweight transaction took effect.
+fn applied(r: scylla::response::query_result::QueryResult) -> Result<bool> {
+    let rows = r.into_rows_result().map_err(err)?;
+    let row = rows.maybe_first_row::<scylla::value::Row>().map_err(err)?;
+    Ok(matches!(row.and_then(|r| r.columns.into_iter().next().flatten()), Some(scylla::value::CqlValue::Boolean(true))))
 }
 
 /// Width of a compressed block: one hour. Divides [`ROW_WIDTH`], so a
@@ -1323,7 +1322,8 @@ async fn connect(cfg: &CassandraConfig) -> Result<Connected> {
         .await?,
     };
     tracing::info!(contact_points = ?cfg.contact_points, keyspace = %ks, "connected to cassandra");
-    Ok(Connected { session, st, write })
+    let deleted = deleted::prepare(&session, ks, &write).await;
+    Ok(Connected { session, st, deleted, write })
 }
 
 async fn create_schema(session: &Session, cfg: &CassandraConfig) -> Result<()> {
@@ -1363,6 +1363,7 @@ async fn create_schema(session: &Session, cfg: &CassandraConfig) -> Result<()> {
             "CREATE TABLE IF NOT EXISTS {ks}.point_blocks (series_id bigint, row_time bigint, block_start bigint, \
              data blob, PRIMARY KEY ((series_id, row_time), block_start)) WITH CLUSTERING ORDER BY (block_start ASC)"
         ),
+        deleted::table(ks),
         format!("CREATE TABLE IF NOT EXISTS {ks}.jobs (k text PRIMARY KEY, v text)"),
         format!(
             "CREATE TABLE IF NOT EXISTS {ks}.metadata (service text, service_key text, key text, value text, \
@@ -1426,76 +1427,22 @@ impl SeriesIndex for CassandraStore {
 impl PointStore for CassandraStore {
     async fn write(&self, batches: Vec<WriteBatch>) -> Result<()> {
         let c = self.conn().await?;
-        // Stage 1: index entries this node has not written recently.
-        let mut new_series: HashMap<i64, (&str, &Tags)> = HashMap::new();
-        let mut new_rows: HashSet<(i64, i64)> = HashSet::new();
-        let mut new_strings: HashSet<(&'static str, String)> = HashSet::new();
+        let mut seen = self.write_index(c, &batches).await?;
         let mut parts: HashMap<(i64, i64), Vec<Point>> = HashMap::new();
-        {
-            let caches = self.caches();
-            for b in &batches {
-                let id = series_id(&b.name, &b.tags);
-                if !caches.series.contains(&id) {
-                    new_series.insert(id, (&b.name, &b.tags));
-                    for s in std::iter::once((KIND_METRIC, b.name.as_str()))
-                        .chain(b.tags.keys().map(|k| (KIND_TAG_NAME, k.as_str())))
-                        .chain(b.tags.values().map(|v| (KIND_TAG_VALUE, v.as_str())))
-                    {
-                        let key = (s.0, s.1.to_string());
-                        if !caches.strings.contains(&key) {
-                            new_strings.insert(key);
-                        }
-                    }
-                }
-                for p in &b.points {
-                    let row = row_time(p.ts);
-                    if !caches.rows.contains(&(id, row)) {
-                        new_rows.insert((id, row));
-                    }
-                    parts.entry((id, row)).or_default().push(p.clone());
-                }
+        for b in &batches {
+            let id = series_id(&b.name, &b.tags);
+            for p in &b.points {
+                parts.entry((id, row_time(p.ts))).or_default().push(p.clone());
             }
         }
-
         let st = &c.st;
         let s = &c.session;
-        let mut index: Vec<std::pin::Pin<Box<dyn Future<Output = Result<()>> + Send + '_>>> = Vec::new();
-        for (&id, &(metric, tags)) in &new_series {
-            index.push(Box::pin(async move {
-                s.execute_unpaged(&st.ins_series, (metric, shard_of(id), id, tags)).await.map_err(unavailable)?;
-                Ok(())
-            }));
-            for (k, v) in tags {
-                index.push(Box::pin(async move {
-                    s.execute_unpaged(&st.ins_tag_index, (metric, k.as_str(), v.as_str(), id))
-                        .await
-                        .map_err(unavailable)?;
-                    Ok(())
-                }));
-            }
-        }
-        for &(id, row) in &new_rows {
-            index.push(Box::pin(async move {
-                s.execute_unpaged(&st.ins_series_row, (id, row)).await.map_err(unavailable)?;
-                Ok(())
-            }));
-        }
-        for (kind, value) in &new_strings {
-            index.push(Box::pin(async move {
-                s.execute_unpaged(&st.ins_string, (*kind, value.as_str())).await.map_err(unavailable)?;
-                Ok(())
-            }));
-        }
-        self.run(index).await?;
-        {
-            let mut caches = self.caches();
-            caches.series.extend(new_series.keys());
-            caches.rows.extend(new_rows);
-            caches.strings.extend(new_strings);
-        }
 
         // Stage 2: points, as unlogged batches within one partition.
         let mut writes: Vec<std::pin::Pin<Box<dyn Future<Output = Result<()>> + Send + '_>>> = Vec::new();
+        for pts in parts.values_mut() {
+            keep_newest(pts);
+        }
         for ((id, row), pts) in &parts {
             for chunk in pts.chunks(POINTS_PER_BATCH) {
                 let (id, row) = (*id, *row);
@@ -1519,7 +1466,17 @@ impl PointStore for CassandraStore {
             }
         }
         self.run(writes).await?;
-        Ok(())
+
+        // Stage 3: a server may have deleted one of these metrics since the
+        // index entries were written, and the entries with it. Without them
+        // the points would be stored but never found.
+        loop {
+            let deleted = self.sync_deleted(c).await?;
+            if !deleted.any_since(seen, batches.iter().map(|b| b.name.as_str())) {
+                return Ok(());
+            }
+            seen = self.write_index(c, &batches).await?;
+        }
     }
 
     async fn scan(
@@ -1646,6 +1603,89 @@ impl PointStore for CassandraStore {
 
     async fn delete_metric(&self, metric: &str) -> Result<()> {
         let c = self.conn().await?;
+        let removed = self.remove_metric(c, metric).await;
+        // Also after a failure: part of the index may be gone already.
+        self.record_deleted(c, metric).await?;
+        removed
+    }
+}
+
+impl CassandraStore {
+    /// Stage 1 of a write: index entries this server has not written recently.
+    /// Returns the version of the deleted metrics (see [`deleted`]) they are good for.
+    async fn write_index(&self, c: &Connected, batches: &[WriteBatch]) -> Result<i64> {
+        let mut new_series: HashMap<i64, (&str, &Tags)> = HashMap::new();
+        let mut new_rows: HashSet<(i64, i64)> = HashSet::new();
+        let mut new_strings: HashSet<(&'static str, String)> = HashSet::new();
+        let (version, resets) = {
+            let caches = self.caches();
+            for b in batches {
+                let id = series_id(&b.name, &b.tags);
+                if !caches.series.contains_key(&id) {
+                    new_series.insert(id, (&b.name, &b.tags));
+                    for s in std::iter::once((KIND_METRIC, b.name.as_str()))
+                        .chain(b.tags.keys().map(|k| (KIND_TAG_NAME, k.as_str())))
+                        .chain(b.tags.values().map(|v| (KIND_TAG_VALUE, v.as_str())))
+                    {
+                        let key = (s.0, s.1.to_string());
+                        if !caches.strings.contains(&key) {
+                            new_strings.insert(key);
+                        }
+                    }
+                }
+                for p in &b.points {
+                    let row = row_time(p.ts);
+                    if !caches.rows.contains(&(id, row)) {
+                        new_rows.insert((id, row));
+                    }
+                }
+            }
+            (caches.deleted.version, caches.resets)
+        };
+
+        let st = &c.st;
+        let s = &c.session;
+        let mut index: Vec<std::pin::Pin<Box<dyn Future<Output = Result<()>> + Send + '_>>> = Vec::new();
+        for (&id, &(metric, tags)) in &new_series {
+            index.push(Box::pin(async move {
+                s.execute_unpaged(&st.ins_series, (metric, shard_of(id), id, tags)).await.map_err(unavailable)?;
+                Ok(())
+            }));
+            for (k, v) in tags {
+                index.push(Box::pin(async move {
+                    s.execute_unpaged(&st.ins_tag_index, (metric, k.as_str(), v.as_str(), id))
+                        .await
+                        .map_err(unavailable)?;
+                    Ok(())
+                }));
+            }
+        }
+        for &(id, row) in &new_rows {
+            index.push(Box::pin(async move {
+                s.execute_unpaged(&st.ins_series_row, (id, row)).await.map_err(unavailable)?;
+                Ok(())
+            }));
+        }
+        for (kind, value) in &new_strings {
+            index.push(Box::pin(async move {
+                s.execute_unpaged(&st.ins_string, (*kind, value.as_str())).await.map_err(unavailable)?;
+                Ok(())
+            }));
+        }
+        self.run(index).await?;
+        {
+            let mut caches = self.caches();
+            // Forgotten meanwhile: the entries may be gone again.
+            if (caches.deleted.version, caches.resets) == (version, resets) {
+                caches.series.extend(new_series.iter().map(|(&id, (metric, _))| (id, deleted::name_hash(metric))));
+                caches.rows.extend(new_rows);
+                caches.strings.extend(new_strings);
+            }
+        }
+        Ok(version)
+    }
+
+    async fn remove_metric(&self, c: &Connected, metric: &str) -> Result<()> {
         let series = self.all_series(c, metric, None).await?;
         let futs: Vec<_> = series
             .iter()
@@ -1685,7 +1725,6 @@ impl PointStore for CassandraStore {
             .collect();
         self.run(shards).await?;
         c.session.execute_unpaged(&c.st.del_string, (KIND_METRIC, metric)).await.map_err(unavailable)?;
-        self.reset_caches();
         Ok(())
     }
 }
@@ -1840,14 +1879,6 @@ impl MetaStore for CassandraStore {
             s.set_execution_profile_handle(Some(c.write.clone()));
             s
         };
-        let applied = |r: scylla::response::query_result::QueryResult| -> Result<bool> {
-            let rows = r.into_rows_result().map_err(err)?;
-            let row = rows.maybe_first_row::<scylla::value::Row>().map_err(err)?;
-            Ok(matches!(
-                row.and_then(|r| r.columns.into_iter().next().flatten()),
-                Some(scylla::value::CqlValue::Boolean(true))
-            ))
-        };
         let insert = lwt(format!("INSERT INTO {sks}.leases (name, holder) VALUES (?, ?) IF NOT EXISTS USING TTL ?"));
         let r = c.session.query_unpaged(insert, (name, holder, ttl)).await.map_err(unavailable)?;
         if applied(r)? {
@@ -1917,6 +1948,17 @@ impl ServiceKeyStore for CassandraStore {
         c.session.execute_unpaged(st, (service, service_key, key)).await.map_err(unavailable)?;
         Ok(())
     }
+}
+
+/// Keep the last of several points with the same time. Cassandra gets them at
+/// once, and would keep the one with the larger bytes, not the newest.
+fn keep_newest(points: &mut Vec<Point>) {
+    if points.is_sorted_by(|a, b| a.ts < b.ts) {
+        return;
+    }
+    points.reverse();
+    points.sort_by_key(|p| p.ts); // stable: the newest comes first
+    points.dedup_by_key(|p| p.ts);
 }
 
 #[cfg(test)]

@@ -48,7 +48,7 @@ Send one of:
 | `400` | Invalid JSON or request; the body lists the problems |
 | `401` / `403` | Missing or insufficient credentials |
 | `404` | Unknown `/api/...` path (JSON body) |
-| `503` | The write-ahead log is full or the backend is unavailable. Retry with backoff. |
+| `503` | The write-ahead log is full, the backend is unavailable, or KairoX has just started and has not read its users and keys yet. Retry with backoff. |
 
 Errors use KairosDB's shape:
 

@@ -11,6 +11,9 @@
 //! Invalid records are skipped and reported (the first 20 with their line
 //! or row number). A dry run reads and checks everything and writes nothing.
 //!
+//! Events and alarm steps ([`crate::events`]) are recognised by their
+//! `stream` and `time`, and go to the events add-on.
+//!
 //! The file is uploaded with the request, or (`source`) read from the job
 //! storage location ([`crate::storage`]). Files encrypted by an export
 //! ([`crate::crypt`]) are recognised and decrypted with `passphrase`; a
@@ -149,11 +152,27 @@ struct Acc<'a> {
     metrics: BTreeSet<String>,
     rejected: u64,
     errors: Vec<String>,
+    /// Events to save, where each came from, and their size.
+    rows: Vec<J>,
+    places: Vec<String>,
+    rows_bytes: usize,
+    events: u64,
 }
 
 impl Acc<'_> {
     /// Parse one KairosDB metric object (or array) and queue its points.
     async fn add(&mut self, where_: &str, obj: &J) -> Result<()> {
+        if let J::Array(l) = obj
+            && l.iter().any(crate::events::is_event)
+        {
+            for (i, v) in l.iter().enumerate() {
+                Box::pin(self.add(&format!("{where_}[{i}]"), v)).await?;
+            }
+            return Ok(());
+        }
+        if crate::events::is_event(obj) {
+            return self.add_event(where_, obj).await;
+        }
         let locks = self.ctx.jobs.type_locks.get();
         if let Some(l) = locks {
             l.learn(kairox_ingest::json::names(obj)).await;
@@ -187,6 +206,45 @@ impl Acc<'_> {
                 }
             }
         }
+        Ok(())
+    }
+
+    async fn add_event(&mut self, where_: &str, v: &J) -> Result<()> {
+        let bytes = v.to_string().len();
+        if self.rows.len() >= crate::events::CHUNK_ROWS || self.rows_bytes + bytes > crate::events::CHUNK_BYTES {
+            self.flush_events().await?;
+        }
+        self.rows.push(v.clone());
+        self.places.push(where_.to_string());
+        self.rows_bytes += bytes;
+        Ok(())
+    }
+
+    async fn flush_events(&mut self) -> Result<()> {
+        if self.rows.is_empty() {
+            return Ok(());
+        }
+        let to = self.ctx.jobs.events.get().ok_or_else(crate::events::not_available)?;
+        let (rows, places) = (std::mem::take(&mut self.rows), std::mem::take(&mut self.places));
+        self.rows_bytes = 0;
+        let mut tries = 0;
+        // Safe to repeat: an event is stored once.
+        let refused = loop {
+            self.ctx.check()?;
+            match to.import(&rows, self.dry_run).await {
+                Err(e) if e.is_transient() && tries < 10 => {
+                    tries += 1;
+                    tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+                }
+                r => break r?,
+            }
+        };
+        self.events += (rows.len() - refused.len()) as u64;
+        for (i, why) in refused {
+            let place = places.get(i).map(String::as_str).unwrap_or("?");
+            self.reject(format!("{place}: {why}"));
+        }
+        self.ctx.pace(self.points + self.events).await;
         Ok(())
     }
 
@@ -240,6 +298,10 @@ pub(crate) async fn run(ctx: &Ctx, spec: &ImportSpec, passphrase: Option<&str>) 
         metrics: BTreeSet::new(),
         rejected: 0,
         errors: Vec::new(),
+        rows: Vec::new(),
+        places: Vec::new(),
+        rows_bytes: 0,
+        events: 0,
     };
     let format =
         if spec.format == ImportFormat::Auto && magic == b"PAR1" { ImportFormat::Parquet } else { spec.format };
@@ -296,8 +358,9 @@ pub(crate) async fn run(ctx: &Ctx, spec: &ImportSpec, passphrase: Option<&str>) 
         ctx.progress(progress(acc.points + acc.pending_points as u64)).await;
     }
     acc.flush().await?;
+    acc.flush_events().await?;
     let _ = std::fs::remove_file(&path);
-    if !spec.dry_run && acc.points == 0 && acc.rejected > 0 {
+    if !spec.dry_run && acc.points == 0 && acc.events == 0 && acc.rejected > 0 {
         return Err(Error::Storage(format!(
             "nothing imported; {} invalid records, first: {}",
             acc.rejected,
@@ -310,6 +373,7 @@ pub(crate) async fn run(ctx: &Ctx, spec: &ImportSpec, passphrase: Option<&str>) 
             "dry_run": spec.dry_run,
             "points": acc.points,
             "metrics": acc.metrics.len(),
+            "events": acc.events,
             "rejected": acc.rejected,
             "errors": acc.errors,
         }),

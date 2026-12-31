@@ -29,6 +29,7 @@
 pub mod backup;
 pub mod compress;
 pub mod crypt;
+pub mod events;
 pub mod export;
 pub mod import;
 pub mod kairosdb;
@@ -380,6 +381,8 @@ pub(crate) struct Inner {
     cfg: JobsConfig,
     jobs: Mutex<BTreeMap<String, Job>>,
     cancel: Mutex<HashMap<String, Arc<AtomicBool>>>,
+    /// The events add-on, when this server knows one.
+    events: std::sync::OnceLock<Arc<dyn events::EventFiles>>,
     /// Secrets of queued jobs (backup and export passphrases), never written to disk.
     secrets: Mutex<HashMap<String, String>>,
     /// Object storage for finished job files, when configured.
@@ -470,6 +473,7 @@ impl Jobs {
                 kairosdb: Default::default(),
                 packer: Default::default(),
                 type_locks: Default::default(),
+                events: Default::default(),
                 snapshots: Default::default(),
                 leader: Default::default(),
                 node: Default::default(),
@@ -620,6 +624,11 @@ impl Jobs {
         let _ = self.inner.type_locks.set(l);
     }
 
+    /// Enable events in exports and imports.
+    pub fn set_events(&self, e: Arc<dyn events::EventFiles>) {
+        let _ = self.inner.events.set(e);
+    }
+
     /// Enable `pack_blocks` jobs.
     pub fn set_packer(&self, p: Arc<dyn kairox_storage::BlockPacking>) {
         let _ = self.inner.packer.set(p);
@@ -666,6 +675,9 @@ impl Jobs {
         match &mut spec {
             JobSpec::Export(e) => {
                 e.validate().map_err(SubmitError::Invalid)?;
+                if !e.events.is_empty() && self.inner.events.get().is_none() {
+                    return Err(SubmitError::Invalid(events::not_available().to_string()));
+                }
                 if e.encrypted {
                     secret = Some(std::mem::take(&mut e.passphrase));
                 }

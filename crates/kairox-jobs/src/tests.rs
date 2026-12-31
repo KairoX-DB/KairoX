@@ -5,6 +5,8 @@ use kairox_auth::MemorySecretStore;
 use kairox_core::{Point, Quality, Tags, Value, WriteBatch};
 use kairox_storage::TagFilter;
 use kairox_storage::memory::MemoryStore;
+use serde_json::{Value as J, json};
+use std::sync::Mutex;
 
 const T0: i64 = 1_700_000_000_000;
 const DAY: i64 = 24 * 3600 * 1000;
@@ -365,6 +367,7 @@ async fn schedules() {
     };
     let jobs = open().await;
     let export = ScheduledJob::Export {
+        events: vec![],
         metrics: vec!["boiler.*".into()],
         tags: Default::default(),
         lookback_hours: 24,
@@ -1086,4 +1089,146 @@ async fn every_data_type_survives_export_and_import() {
             assert_eq!(job.summary.as_ref().unwrap()["rejected"], 5 - n, "{:?}", job.summary);
         }
     }
+}
+
+/// Events in memory, by stream; pages of two.
+#[derive(Default)]
+struct Shelf {
+    rows: Mutex<Vec<J>>,
+    /// Refuse the next call as "not now" when over 0.
+    away: std::sync::atomic::AtomicUsize,
+}
+
+#[async_trait::async_trait]
+impl crate::events::EventFiles for Shelf {
+    async fn streams(&self) -> Result<Vec<String>> {
+        let rows = self.rows.lock().unwrap();
+        Ok(rows.iter().map(|r| r["stream"].as_str().unwrap().to_string()).collect())
+    }
+    async fn export(&self, stream: &str, start: i64, end: i64, after: Option<&str>) -> Result<crate::events::Rows> {
+        let skip: usize = after.map_or(0, |a| a.parse().unwrap());
+        let rows = self.rows.lock().unwrap();
+        let mine =
+            |r: &&J| r["stream"] == stream && (start * 1000..end * 1000 + 1000).contains(&r["time"].as_i64().unwrap());
+        let all: Vec<J> = rows.iter().filter(mine).cloned().collect();
+        let page: Vec<J> = all.iter().skip(skip).take(2).cloned().collect();
+        Ok((page, (all.len() > skip + 2).then(|| (skip + 2).to_string())))
+    }
+    async fn import(&self, rows: &[J], dry_run: bool) -> Result<Vec<(usize, String)>> {
+        use std::sync::atomic::Ordering::SeqCst;
+        if self.away.swap(0, SeqCst) > 0 {
+            return Err(Error::Unavailable("not now".into()));
+        }
+        let mut refused = vec![];
+        for (i, r) in rows.iter().enumerate() {
+            if r["severity"].as_i64().unwrap_or(1) > 1000 {
+                refused.push((i, "severity must be 1 to 1000".to_string()));
+            } else if !dry_run {
+                self.rows.lock().unwrap().push(r.clone());
+            }
+        }
+        Ok(refused)
+    }
+}
+
+/// Five events over two days in `boiler01`, one in `secret`.
+fn shelf() -> Shelf {
+    let row =
+        |s: &str, us: i64| json!({"stream": s, "time": us, "id": us.to_string(), "message": "Set, \"changed\"\n"});
+    let t = T0 * 1000;
+    let day = DAY * 1000;
+    let rows = vec![
+        row("boiler01", t),
+        row("boiler01", t + 1),
+        row("boiler01", t + 2),
+        row("boiler01", t + day),
+        row("secret", t),
+    ];
+    Shelf { rows: Mutex::new(rows), ..Default::default() }
+}
+
+#[tokio::test]
+async fn events_go_out_and_come_back() {
+    for (format, compression, pass) in [
+        (Format::Jsonl, Compression::Gzip, None),
+        (Format::Parquet, Compression::None, None),
+        (Format::Csv, Compression::None, Some("a passphrase for tests")),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let jobs = jobs_on(sample().await, dir.path()).await;
+        let from = Arc::new(shelf());
+        jobs.set_events(from.clone());
+        let spec = |metrics: &[&str]| ExportSpec {
+            metrics: metrics.iter().map(|m| m.to_string()).collect(),
+            events: vec!["boiler*".into(), "nothing".into()],
+            start: T0 - DAY,
+            end: Some(T0 + DAY),
+            format,
+            compression,
+            passphrase: pass.map(Into::into).unwrap_or_default(),
+            ..Default::default()
+        };
+        // With points: a file of each kind.
+        let job = jobs.submit(JobSpec::Export(spec(&["other"])), "admin").await.unwrap();
+        let job = finish(&jobs, &job.id).await;
+        let s = job.summary.clone().unwrap();
+        assert_eq!((job.files.len(), &s["points"], &s["events"]), (3, &json!(1), &json!(4)), "{:?}", job.error);
+        // Alone: no empty file of points.
+        let job = jobs.submit(JobSpec::Export(spec(&[])), "admin").await.unwrap();
+        let job = finish(&jobs, &job.id).await;
+        assert_eq!(job.status, Status::Succeeded, "{:?}", job.error);
+        assert_eq!(job.files.len(), 2, "{:?}", job.files);
+        assert!(job.files[0].name.starts_with("events.jsonl"));
+        assert_eq!(job.summary.as_ref().unwrap()["missing"], json!(["nothing"]));
+        let file = jobs.file(&job.id, &job.files[0].name).unwrap();
+
+        let jobs2 = jobs_on(Arc::new(MemoryStore::new()), &dir.path().join("dst")).await;
+        let to = Arc::new(Shelf { away: 1.into(), ..Default::default() });
+        jobs2.set_events(to.clone());
+        for dry_run in [true, false] {
+            let (id, d) = jobs2.new_id().unwrap();
+            std::fs::copy(&file, d.join(UPLOAD)).unwrap();
+            let spec =
+                ImportSpec { dry_run, passphrase: pass.map(Into::into).unwrap_or_default(), ..Default::default() };
+            jobs2.submit_with_id(id.clone(), JobSpec::Import(spec), "admin").await.unwrap();
+            let job = finish(&jobs2, &id).await;
+            assert_eq!(job.status, Status::Succeeded, "{:?}", job.error);
+            assert_eq!(job.summary.unwrap()["events"], 4);
+            if dry_run {
+                assert!(to.rows.lock().unwrap().is_empty(), "a check saves nothing");
+            }
+        }
+        assert_eq!(*to.rows.lock().unwrap(), from.rows.lock().unwrap()[..4]);
+    }
+}
+
+#[tokio::test]
+async fn an_import_says_which_events_are_wrong() {
+    let dir = tempfile::tempdir().unwrap();
+    let store: Arc<dyn Storage> = Arc::new(MemoryStore::new());
+    let text = format!(
+        "{}\n{}\n{}\n",
+        json!({"stream": "a", "time": 1, "severity": 5}),
+        json!({"stream": "a", "time": 2, "severity": 5000}),
+        json!({"name": "m", "tags": {"h": "x"}, "datapoints": [[T0, 1]]}),
+    );
+    let run = async |jobs: &Jobs| {
+        let (id, d) = jobs.new_id().unwrap();
+        std::fs::write(d.join(UPLOAD), &text).unwrap();
+        jobs.submit_with_id(id.clone(), JobSpec::Import(ImportSpec::default()), "admin").await.unwrap();
+        finish(jobs, &id).await
+    };
+    let jobs = jobs_on(store.clone(), &dir.path().join("a")).await;
+    jobs.set_events(Arc::new(Shelf::default()));
+    let s = run(&jobs).await.summary.unwrap();
+    assert_eq!((&s["events"], &s["points"], &s["rejected"]), (&json!(1), &json!(1), &json!(1)), "{s}");
+    let e = s["errors"][0].as_str().unwrap();
+    assert!(e.contains('2') && e.contains("severity"), "{e}");
+    // Without the add-on: a clear failure.
+    let jobs = jobs_on(store, &dir.path().join("b")).await;
+    let job = run(&jobs).await;
+    assert_eq!(job.status, Status::Failed);
+    assert!(job.error.unwrap().contains("KairoX Events"));
+    let spec = ExportSpec { events: vec!["a".into()], ..Default::default() };
+    assert!(jobs.submit(JobSpec::Export(spec), "admin").await.is_err());
 }

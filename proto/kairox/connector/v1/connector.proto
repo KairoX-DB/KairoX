@@ -33,6 +33,15 @@ service Connector {
   // when the stream breaks must be sent again; writes are idempotent (same
   // series and timestamp overwrite).
   rpc Write(stream WriteRequest) returns (stream WriteAck);
+
+  // Save events, such as operator actions, with the KairoX Events add-on.
+  // Nodes that can do this list "events" in their handshake capabilities.
+  // All events of a request are saved or none. OK: they are on the node's
+  // disk or in Cassandra. RETRY: not saved, the connector keeps them and
+  // sends them again. REJECTED: `message` says what is wrong. Repeating is
+  // safe: the same stream, id and time are stored once. The key needs write
+  // access to `event:<stream>`. `points` in the ack counts the events.
+  rpc WriteEvents(WriteEventsRequest) returns (WriteAck);
 }
 
 message HandshakeRequest {
@@ -124,6 +133,44 @@ message WriteRequest {
   // Chosen by the connector, increasing within a stream; echoed in the ack.
   uint64 sequence = 1;
   repeated Series series = 2;
+}
+
+message EventValue {
+  oneof value {
+    int64 long_value = 1;
+    double double_value = 2;
+    bool bool_value = 3;
+    string string_value = 4;
+    // Attributes only: a list or an object, as JSON text.
+    string json_value = 5;
+  }
+}
+
+message Event {
+  // 1 to 100 letters, digits, '_', '-' and '.'.
+  string stream = 1;
+  // The source's own time, MICROseconds since the Unix epoch.
+  int64 time_us = 2;
+  // The source's id of the event. Without one it is made from the content.
+  string id = 3;
+  string category = 4;
+  string type = 5;
+  string source = 6;
+  // 1 to 1000; 0 means none.
+  uint32 severity = 7;
+  string message = 8;
+  EventValue value = 9;
+  string user = 10;
+  string station = 11;
+  // Anything else worth keeping, at most 100.
+  map<string, EventValue> attributes = 12;
+}
+
+message WriteEventsRequest {
+  // Chosen by the connector; echoed in the ack.
+  uint64 sequence = 1;
+  // At most 10,000.
+  repeated Event events = 2;
 }
 
 message WriteAck {

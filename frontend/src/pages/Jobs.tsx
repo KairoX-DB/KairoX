@@ -60,6 +60,7 @@ function Summary({ job }: { job: Job }) {
             `Tables this version does not have were skipped: ${(s.skipped_tables as string[]).join(', ')}. `}
         </span>
       )}
+      {Number(s.events) > 0 && <span>{Number(s.events).toLocaleString()} events. </span>}
       {Number(s.rejected) > 0 && <span className="text-warning">{Number(s.rejected)} invalid records skipped. </span>}
       {Number(s.skipped_rows) > 0 && (
         <span className="text-warning">
@@ -187,6 +188,7 @@ function ExportForm() {
   const invalidate = useInvalidate()
   const navigate = useNavigate()
   const [metrics, setMetrics] = useState('')
+  const [events, setEvents] = useState('')
   const [tags, setTags] = useState('')
   const [start, setStart] = useState(() => localInput(Date.now() - DAY))
   const [end, setEnd] = useState('')
@@ -201,6 +203,7 @@ function ExportForm() {
       api.startJob({
         type: 'export',
         metrics: parseMetrics(metrics),
+        events: parseMetrics(events),
         tags: parseTags(tags),
         start: new Date(start).getTime(),
         end: end ? new Date(end).getTime() : undefined,
@@ -234,9 +237,19 @@ function ExportForm() {
               value={metrics}
               onChange={(e) => setMetrics(e.target.value)}
               placeholder="boiler.temp, line1.*"
-              required
+              required={!events.trim()}
             />
             <Form.Text>Names or patterns with *, separated by commas.</Form.Text>
+          </Form.Group>
+          <Form.Group className="mb-2">
+            <Form.Label htmlFor="export-events">Streams of events and alarms (optional)</Form.Label>
+            <Form.Control
+              id="export-events"
+              value={events}
+              onChange={(e) => setEvents(e.target.value)}
+              placeholder="boiler01, line*"
+            />
+            <Form.Text>They go to a file of their own, always as JSON lines.</Form.Text>
           </Form.Group>
           <Form.Group className="mb-2">
             <Form.Label>Tag filter (optional)</Form.Label>
@@ -1040,13 +1053,14 @@ function Schedules() {
   const [kind, setKind] = useState<'export' | 'config_backup' | 'pack_blocks' | 'db_snapshot'>('config_backup')
   const [every, setEvery] = useState(24)
   const [metrics, setMetrics] = useState('')
+  const [events, setEvents] = useState('')
   const [format, setFormat] = useState<'jsonl' | 'csv' | 'parquet'>('jsonl')
   const [pass, setPass] = useState('')
   const create = useMutation({
     mutationFn: () => {
       const job: NewSchedule['job'] =
         kind === 'export'
-          ? { type: 'export', metrics: parseMetrics(metrics), lookback_hours: every, format }
+          ? { type: 'export', metrics: parseMetrics(metrics), events: parseMetrics(events), lookback_hours: every, format }
           : kind === 'pack_blocks'
             ? { type: 'pack_blocks', min_age_hours: 24 }
             : kind === 'db_snapshot'
@@ -1112,7 +1126,7 @@ function Schedules() {
                     {s.name}
                     <div className="small text-secondary">
                       {s.job.type === 'export'
-                        ? `Export ${s.job.metrics.join(', ')}`
+                        ? `Export ${[...s.job.metrics, ...(s.job.events ?? []).map((e) => `events of ${e}`)].join(', ')}`
                         : s.job.type === 'pack_blocks'
                           ? 'Compress stored history'
                           : s.job.type === 'db_snapshot'
@@ -1174,8 +1188,20 @@ function Schedules() {
           </Row>
           {kind === 'export' ? (
             <Row className="g-2 mb-2">
-              <Col md={8}>
-                <Form.Control value={metrics} onChange={(e) => setMetrics(e.target.value)} placeholder="Metrics: boiler.temp, line1.*" required />
+              <Col md={4}>
+                <Form.Control
+                  value={metrics}
+                  onChange={(e) => setMetrics(e.target.value)}
+                  placeholder="Metrics: boiler.temp, line1.*"
+                  required={!events.trim()}
+                />
+              </Col>
+              <Col md={4}>
+                <Form.Control
+                  value={events}
+                  onChange={(e) => setEvents(e.target.value)}
+                  placeholder="Event streams: boiler01, line*"
+                />
               </Col>
               <Col md={4}>
                 <Select value={format} onChange={(e) => setFormat(e.target.value as typeof format)}>
@@ -1229,7 +1255,7 @@ export function JobsPage() {
 export function ExportPage() {
   return (
     <>
-      <SubPageHeader title="Export data" help="jobExport">Write metrics to a file you can download or import elsewhere.</SubPageHeader>
+      <SubPageHeader title="Export data" help="jobExport">Write metrics and events to a file you can download or import elsewhere.</SubPageHeader>
       <ExportForm />
     </>
   )

@@ -1,0 +1,228 @@
+Everything together, 31 December 2026. One cloud VM, 4 vCPU, 16 GB. Three simulated servers, 6 GB each.
+KairoX f947eaf plus pull requests 110, 111 and 114; Events add-on d26ae25; OPC UA connector a656829; Cassandra 5.0.9
+Simulator opc-plc sha256:a06cd75498679c8b9d7e3ecfdabe9f62c7f142c848027adbdd5123439b45d495
+Runs 1 and 8a used KairoX f947eaf without the pull requests; 7 used it with 110 and 111; the add-on was f42b9b2 in run 1.
+
+=== 1. One server, 4 crashes, before the pull requests: the run that found the first fault
+   48 s  docker exec srv1 docker kill kairox-events
+   96 s  docker exec srv1 docker kill kairox-kairox-1
+  144 s  docker exec srv1 docker kill kairox-cassandra-1
+  192 s  docker exec srv1 docker kill kairox-opcua
+sent for 241 s; reading everything back
+PASS  readings: 480,400 saved, 0 missing, 0 wrong, 0 too many (1 s after the first look)
+FAIL  roll-up that follows late readings: 48 hours, 1 wrong (242 s after the first look)
+PASS  events, by time: 31,213 saved, 0 missing, 0 double (0 s after the first look)
+PASS  events, by source: 31,213 saved, 0 missing, 0 double (0 s after the first look)
+PASS  events as readings: 31,213 expected, 0 missing (0 s after the first look)
+PASS  alarms: 4,970 steps saved, 0 missing or double; 34 open, 0 wrong (0 s after the first look)
+      the same roll-up with the switch off: 0 of 48 hours right
+events answered 200 (in the database): 27287  202 (on this server's disk): 3926
+sent again or failed: {'events: 503': 40, 'alarm steps: 503': 40, 'searches: 503': 220, 'events: no answer': 42, 'readings: no answer': 168, 'alarm steps: no answer': 42, 'late readings: no answer': 41, 'searches: no answer': 136}
+                                            number   median     95 %  slowest
+readings                                      4804   0.004s   0.011s    8.46s
+late readings                                  804   0.002s   0.006s    8.22s
+events                                        2401   0.008s   0.095s    8.47s
+alarm steps                                    994   0.007s   0.125s    8.47s
+average of 40 sensors, 10 minutes              578   0.137s   0.847s    4.97s
+one sensor, last minute, every reading         578   0.011s   0.080s    1.54s
+events of one source                           468   0.008s   0.032s    0.29s
+open alarms                                    468   0.005s   0.020s    0.10s
+corrections                                    135   0.046s   0.777s    4.98s
+FAILED
+
+=== 2. One server, 4 crashes, final build
+   48 s  docker exec srv1 docker kill kairox-events
+   96 s  docker exec srv1 docker kill kairox-kairox-1
+  144 s  docker exec srv1 docker kill kairox-cassandra-1
+  192 s  docker exec srv1 docker kill kairox-opcua
+sent for 241 s; reading everything back
+PASS  readings: 480,400 saved, 0 missing, 0 wrong, 0 too many (2 s after the first look)
+PASS  late readings and corrections: 60,452 saved, 0 missing or wrong, 0 too many (0 s after the first look)
+PASS  roll-up that follows late readings: 48 hours, 0 wrong (58 s after the first look)
+PASS  events, by time: 31,187 saved, 0 missing, 0 double (0 s after the first look)
+PASS  events, by source: 31,187 saved, 0 missing, 0 double (0 s after the first look)
+PASS  events as readings: 31,187 expected, 0 missing (0 s after the first look)
+PASS  alarms: 5,080 steps saved, 0 missing or double; 33 open, 0 wrong (0 s after the first look)
+      the same roll-up with the switch off: 0 of 48 hours right
+events answered 200 (in the database): 19097  202 (on this server's disk): 12090
+sent again or failed: {'events: 503': 41, 'alarm steps: 503': 41, 'searches: 503': 534, 'readings: no answer': 168, 'events: no answer': 42, 'searches: no answer': 136, 'alarm steps: no answer': 42, 'late readings: no answer': 41}
+                                            number   median     95 %  slowest
+readings                                      4804   0.004s   0.018s    8.55s
+late readings                                  812   0.002s   0.008s    8.31s
+average of 40 sensors, 10 minutes              616   0.100s   0.580s    4.62s
+events                                        2399   0.008s   0.075s    8.73s
+alarm steps                                   1016   0.006s   0.093s    8.70s
+one sensor, last minute, every reading         616   0.010s   0.071s    1.24s
+events of one source                           349   0.008s   0.030s    0.41s
+open alarms                                    349   0.006s   0.024s    0.32s
+corrections                                    136   0.027s   1.064s    3.53s
+PASSED
+OPC UA readings around the crash of the connector (second, value, quality), counter +10 per second:
+StepUp [(188.1, 20714, 'good'), (188.2, 20715, 'good'), (189.1, 20724, 'good'), (189.2, 20725, 'good'), (190.1, 20734, 'good'), (190.2, 20735, 'good'), (191.1, 20744, 'good'), (191.2, 20745, 'good'), (193.8, 20715, 'bad'), (201.7, 20850, 'good'), (202.7, 20860, 'good'), (203.7, 20870, 'good'), (204.7, 20880, 'good')]
+
+=== 3. Two servers, one copy of the data, 4 crashes, final build
+   60 s  docker exec srv2 docker kill kairox-events
+  120 s  docker exec srv3 docker kill kairox-kairox-1
+  180 s  docker exec srv2 docker kill kairox-cassandra-1
+  240 s  docker kill srv3
+sent for 301 s; reading everything back
+PASS  readings: 600,400 saved, 0 missing, 0 wrong, 0 too many (2 s after the first look)
+PASS  late readings and corrections: 64,879 saved, 0 missing or wrong, 0 too many (0 s after the first look)
+PASS  roll-up that follows late readings: 48 hours, 0 wrong (58 s after the first look)
+PASS  events, by time: 39,000 saved, 0 missing, 0 double (0 s after the first look)
+PASS  events, by source: 39,000 saved, 0 missing, 0 double (1 s after the first look)
+PASS  events as readings: 39,000 expected, 0 missing (0 s after the first look)
+PASS  alarms: 5,370 steps saved, 0 missing or double; 33 open, 0 wrong (0 s after the first look)
+      the same roll-up with the switch off: 0 of 48 hours right
+events answered 200 (in the database): 31096  202 (on this server's disk): 7904
+sent again or failed: {'alarm steps: 503': 46, 'events: 503': 111, 'searches: 503': 303, 'events: no answer': 39, 'readings: no answer': 87, 'searches: no answer': 72, 'alarm steps: no answer': 13, 'searches: 504': 6, 'corrections: 504': 6, 'corrections: no answer': 1, 'readings: 503': 177, 'corrections: 503': 2}
+                                            number   median     95 %  slowest
+late readings                                  868   0.005s   0.046s    2.01s
+readings                                      6004   0.039s   0.173s   11.53s
+events                                        3000   0.051s   0.215s    7.34s
+average of 40 sensors, 10 minutes              597   0.165s   1.085s    3.48s
+one sensor, last minute, every reading         597   0.016s   0.052s    4.32s
+alarm steps                                   1074   0.038s   0.230s    4.38s
+events of one source                           533   0.010s   0.035s    0.43s
+open alarms                                    528   0.007s   0.031s    0.12s
+corrections                                    144   0.078s   1.274s   19.66s
+PASSED
+
+=== 4. OPC UA alarm test, final build ...
+PASS  running: 16 alarms open, same as the server ; 27 steps seen, 0 missing
+PASS  acknowledged on the server: saved with who and the comment
+PASS  connector killed for 8 s: 18 alarms open, same as the server ; 8 steps seen, 0 missing
+PASS  kairox-kairox-1 killed for 10 s: 18 alarms open, same as the server ; 32 steps seen, 0 missing
+PASS  kairox-events killed for 10 s: 20 alarms open, same as the server ; 34 steps seen, 0 missing
+PASS  kairox-cassandra-1 killed for 10 s: 20 alarms open, same as the server ; 51 steps seen, 0 missing
+PASS  OPC UA server restarted: 12 alarms open, same as the server ; 16 steps seen, 0 missing
+steps saved: 281 {'changed': 193, 'raised': 23, 'lost': 19, 'state only': 31, 'cleared': 14, 'acknowledged': 1}
+alarms open before the server restart: 20
+
+=== ... while this ran on the same server
+sent for 420 s; reading everything back
+PASS  readings: 840,400 saved, 0 missing, 0 wrong, 0 too many (2 s after the first look)
+PASS  late readings and corrections: 107,280 saved, 0 missing or wrong, 0 too many (0 s after the first look)
+PASS  roll-up that follows late readings: 48 hours, 0 wrong (61 s after the first look)
+PASS  events, by time: 54,613 saved, 0 missing, 0 double (0 s after the first look)
+PASS  events, by source: 54,613 saved, 0 missing, 0 double (1 s after the first look)
+PASS  events as readings: 54,613 expected, 0 missing (0 s after the first look)
+PASS  alarms: 9,060 steps saved, 0 missing or double; 34 open, 0 wrong (0 s after the first look)
+      the same roll-up with the switch off: 0 of 48 hours right
+events answered 200 (in the database): 50349  202 (on this server's disk): 4264
+sent again or failed: {'searches: no answer': 167, 'events: no answer': 52, 'alarm steps: no answer': 52, 'readings: no answer': 208, 'late readings: no answer': 52, 'events: 503': 51, 'alarm steps: 503': 50, 'searches: 503': 236}
+                                            number   median     95 %  slowest
+readings                                      8404   0.003s   0.009s   10.47s
+late readings                                 1416   0.002s   0.005s   10.44s
+alarm steps                                   1812   0.006s   0.099s   10.44s
+events                                        4201   0.006s   0.079s   10.47s
+average of 40 sensors, 10 minutes              919   0.307s   0.793s    5.24s
+one sensor, last minute, every reading         918   0.009s   0.061s    0.61s
+events of one source                           800   0.008s   0.020s    0.14s
+open alarms                                    800   0.004s   0.010s    0.06s
+corrections                                    234   0.083s   0.732s    3.92s
+PASSED
+
+=== 5. 30 minutes at 130 events and 1,000 readings per second, no crashes, the other two servers off, final build
+sent for 1800 s; reading everything back
+PASS  readings: 1,800,200 saved, 0 missing, 0 wrong, 0 too many (4 s after the first look)
+PASS  late readings and corrections: 425,950 saved, 0 missing or wrong, 0 too many (1 s after the first look)
+PASS  roll-up that follows late readings: 50 hours, 0 wrong (56 s after the first look)
+PASS  events, by time: 234,013 saved, 0 missing, 0 double (2 s after the first look)
+PASS  events, by source: 234,013 saved, 0 missing, 0 double (4 s after the first look)
+PASS  events as readings: 234,013 expected, 0 missing (1 s after the first look)
+PASS  alarms: 40,540 steps saved, 0 missing or double; 34 open, 0 wrong (1 s after the first look)
+      the same roll-up with the switch off: 1 of 50 hours right
+events answered 200 (in the database): 234013  202 (on this server's disk): 0
+sent again or failed: {}
+                                            number   median     95 %  slowest
+readings                                     36004   0.003s   0.010s    0.27s
+late readings                                 5708   0.001s   0.005s    0.11s
+alarm steps                                   8108   0.006s   0.095s    0.33s
+events                                       18001   0.006s   0.083s    0.32s
+average of 40 sensors, 10 minutes             3656   0.549s   0.690s    0.91s
+one sensor, last minute, every reading        3656   0.007s   0.107s    0.19s
+events of one source                          3656   0.009s   0.016s    0.12s
+open alarms                                   3656   0.004s   0.008s    0.12s
+corrections                                    857   0.354s   0.919s    1.33s
+PASSED
+
+=== 6. Right credentials after Cassandra and KairoX were killed and started, final build
+  0.0 s  password, api key, sign in: connection refused
+  0.5 s  password and api key: 503 KairoX has just started and has not read its users and API keys from the database yet; try again in a few seconds
+  1.0 s  sign in: 503
+ 22.8 s  password 200, api key write 204, sign in 204
+
+=== 7. gRPC, moving events, and a lost disk of the add-on
+PASS  gRPC: 5,000 events sent twice, 5,000 stored, 0 wrong
+PASS  gRPC: another stream is refused: no permission to write to event stream 'other'
+exported 9,399 events and alarm steps, 86,220 bytes
+PASS  import 1: 9,000 and 9,000 events, the same
+PASS  import 1: 134 and 134 open alarms, the same
+PASS  import 2: 9,000 and 9,000 events, the same
+PASS  import 2: 134 and 134 open alarms, the same
+Cassandra of both servers paused for 40 s: answers {200: 100, 202: 304} copies {'srv3': 304} slowest answer 3.0 s
+PASS  database away: a search answers 503, with partial 200 and 3952 waiting events (3952 sent meanwhile)
+PASS  add-on's disk of the first server lost: 5252 events, 0 missing, 0 double
+
+=== 8a. Newest value wins, before pull request 110: 20,000 readings sent again and again while Cassandra is off for 8 s
+1.1.0:
+1 | 1.1.0 8 | FAIL 20000 readings, 5700 do not have the newest value [(1798595231285, 130,
+main (a further failed run had 3,600):
+1 | 1.2.0-test 8 | PASS 20000 readings, 0 do not have the newest value []
+1 | 1.2.0-test 8 | FAIL 20000 readings, 5800 do not have the newest value [(1798595354851,
+8, outage: PASS 20000 readings, 0 do not have the newest value []
+
+=== 8b. The same with pull request 110 (up = values rise, down = values fall)
+outage 1 up: PASS 20000 readings, 0 do not have the newest value
+outage 1 down: PASS 20000 readings, 0 do not have the newest value
+outage 2 up: PASS 20000 readings, 0 do not have the newest value
+outage 2 down: PASS 20000 readings, 0 do not have the newest value
+outage 3 up: PASS 20000 readings, 0 do not have the newest value
+outage 3 down: PASS 20000 readings, 0 do not have the newest value
+outage 4 up: PASS 20000 readings, 0 do not have the newest value
+outage 4 down: PASS 20000 readings, 0 do not have the newest value
+outage 5 up: PASS 20000 readings, 0 do not have the newest value
+outage 5 down: PASS 20000 readings, 0 do not have the newest value
+outage 6 up: PASS 20000 readings, 0 do not have the newest value
+outage 6 down: PASS 20000 readings, 0 do not have the newest value
+round 1: 20,000 readings sent 141 times, 0 without the newest value
+round 2: 20,000 readings sent 154 times, 0 without the newest value
+round 3: 20,000 readings sent 164 times, 0 without the newest value
+PASSED
+round 1: 20,000 readings sent 129 times, 0 without the newest value
+round 2: 20,000 readings sent 154 times, 0 without the newest value
+round 3: 20,000 readings sent 147 times, 0 without the newest value
+PASSED
+
+=== 9. Write speed: all = without pull request 114, fin = with it
+all: 500 per request: 15,999,000 readings, accepted in 23.1 s (691,815/s), in Cassandra after 32.7 s (489,414/s), 0 missing
+all: 10 per request: 499,980 readings, accepted in 15.8 s (31,583/s), in Cassandra after 15.8 s (31,574/s), 0 missing
+fin: 500 per request: 15,999,000 readings, accepted in 23.7 s (675,457/s), in Cassandra after 34.3 s (466,923/s), 0 missing
+fin: 10 per request: 499,980 readings, accepted in 15.0 s (33,353/s), in Cassandra after 15.0 s (33,339/s), 0 missing
+fin: 500 per request: 15,999,000 readings, accepted in 23.0 s (694,927/s), in Cassandra after 34.3 s (465,789/s), 0 missing
+fin: 10 per request: 499,980 readings, accepted in 14.2 s (35,292/s), in Cassandra after 14.2 s (35,282/s), 0 missing
+all: 500 per request: 15,999,000 readings, accepted in 22.4 s (714,094/s), in Cassandra after 34.5 s (463,568/s), 0 missing
+all: 10 per request: 499,980 readings, accepted in 13.8 s (36,200/s), in Cassandra after 13.8 s (36,180/s), 0 missing
+all: 500 per request: 15,999,000 readings, accepted in 22.4 s (715,463/s), in Cassandra after 35.7 s (448,261/s), 0 missing
+all: 10 per request: 499,980 readings, accepted in 15.9 s (31,438/s), in Cassandra after 15.9 s (31,418/s), 0 missing
+fin: 500 per request: 15,999,000 readings, accepted in 22.5 s (710,402/s), in Cassandra after 40.5 s (394,593/s), 0 missing
+fin: 10 per request: 499,980 readings, accepted in 15.4 s (32,539/s), in Cassandra after 15.4 s (32,530/s), 0 missing
+fin: 500 per request: 15,999,000 readings, accepted in 21.7 s (737,495/s), in Cassandra after 35.8 s (446,359/s), 0 missing
+fin: 10 per request: 499,980 readings, accepted in 15.4 s (32,416/s), in Cassandra after 15.4 s (32,406/s), 0 missing
+all: 500 per request: 15,999,000 readings, accepted in 22.2 s (720,803/s), in Cassandra after 34.5 s (463,687/s), 0 missing
+all: 10 per request: 499,980 readings, accepted in 14.5 s (34,440/s), in Cassandra after 14.5 s (34,431/s), 0 missing
+
+=== 10. Rolling upgrade of two servers from 1.1.0 under writes, final build
+srv2 upgraded in 9 s
+srv3 upgraded in 35 s
+PASS asked server 1: 38900 readings saved, 0 missing or wrong
+PASS asked server 2: 38900 readings saved, 0 missing or wrong
+Data and settings from before (430,350 imported readings, 59,400 others, users, keys, access rule, schedules, roll-up, note): all kept
+
+=== 11. Deleted metric on two servers, final build
+                                                               right on server 1 and 2
+Delete on server 1, write on server 1                          20 and 20 of 20
+Delete on server 1, write on server 2                          20 and 20 of 20
+Delete on server 2, write on server 1                          20 and 20 of 20
+Delete on server 1 while 2 is frozen, then write on server 2   20 and 20 of 20

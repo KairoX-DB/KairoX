@@ -44,7 +44,8 @@ curl -X POST http://localhost:8080/api/v1/jobs -H 'Content-Type: application/jso
 
 | Field | Default | |
 |---|---|---|
-| `metrics` | required | Names, or patterns with `*` |
+| `metrics` | required, unless `events` is given | Names, or patterns with `*` |
+| `events` | none | Streams of [events and alarms](../../guides/events/), or patterns with `*`. Needs the KairoX Events add-on |
 | `tags` | all series | Each tag maps to the accepted values |
 | `start`, `end` | `end`: now | Milliseconds since the epoch, inclusive |
 | `format` | `jsonl` | `jsonl`, `csv` or `parquet` |
@@ -54,8 +55,10 @@ The answer is the job (`202`). Poll `GET /api/v1/jobs/{id}` until `status`
 is `succeeded`, then download the files it lists:
 
 - `data.jsonl.zst` (or `.csv`, `.parquet`, ...): the data.
+- `events.jsonl.zst`, when `events` was given: one event or alarm step per
+  line. It is JSON lines in every format.
 - `manifest.json`: KairoX version, time range, points per metric, metric
-  names that were not found, and the SHA-256 of the data file.
+  and stream names that were not found, and the SHA-256 of each file.
 
 | Format | Layout |
 |---|---|
@@ -80,7 +83,8 @@ curl -X POST --data-binary @data.jsonl.zst \
 
 KairoX reads its own exports, KairosDB export files and write bodies, CSV
 with at least the columns `metric`, `timestamp` and `value`, and Parquet,
-plain or compressed with gzip or zstd. Every record goes through the same
+plain or compressed with gzip or zstd. Lines with a `stream` and a `time` are
+events and go to the KairoX Events add-on. Every other record goes through the same
 checks as [`POST /api/v1/datapoints`](../write/). A point with the same
 series and timestamp replaces the stored one.
 

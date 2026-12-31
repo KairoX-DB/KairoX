@@ -8,6 +8,10 @@ All notable changes to KairoX are recorded here. The format follows
 
 ### Added
 
+- Events that wait for the database are found by searches, and in a cluster
+  another server keeps a copy of them. **Export data** and **Import data** take
+  events and alarms, and connectors can send events over gRPC
+  ([guide](https://kairox-db.github.io/KairoX/guides/events/)).
 - Roll-ups can calculate a period again when readings arrive for it late, or are
   corrected or deleted. A switch on each roll-up, off by default
   ([guide](https://kairox-db.github.io/KairoX/guides/rollups/#values-that-arrive-late)).
@@ -49,18 +53,33 @@ All notable changes to KairoX are recorded here. The format follows
 
 ### Fixed
 
+- A Cassandra that stops answering (rather than being down) no longer holds up a
+  request every 30 seconds for minutes. KairoX waits 2 seconds for the list of
+  users and keys and then goes on with the one it has.
 - Roll-ups: a run starts at a full hour, day or month. Before, the first value
   after making or editing a roll-up could cover only a part of its period.
 - Roll-ups: after a pause longer than the task's start (such as a server that was
   off for two days), the time in between is calculated too.
 - Roll-ups: a run while the database cannot be reached fails and is repeated
   instead of storing values from only a part of the readings.
+- A reading sent twice with different values, such as a correction, could keep
+  the **older** value when both waited in the write-ahead log, above all after
+  Cassandra was away. The newest value now always wins.
+- After a start, KairoX answers `503` with `Retry-After` until it has read its
+  users and API keys from the database, and reads them within 2 seconds of the
+  database being ready. Before, right passwords and keys got `401` for up to 30
+  seconds, and some senders give up on that.
 - Readings are no longer lost when Cassandra crashes just after it confirmed
   them. KairoX keeps them in its write-ahead log for 1 more second
   (`wal.confirm_hold_secs`) and writes them again if a Cassandra server
   restarted. Before, a crash could lose about the last 0.1 second when only
   one copy was kept. Set it to 10 to cover a power cut too. In a cluster every
   KairoX server needs this version.
+- Clusters: a metric that was deleted and used again could stay invisible for up
+  to 5 minutes, or longer if it got no further reading, because the other servers
+  did not write its index entries again. Every server needs this version. With
+  `create_schema = false`, create the table `deleted_metrics` first
+  ([statement](https://kairox-db.github.io/KairoX/install/cassandra/#schema-in-brief)).
 - Clusters: a schedule made or deleted on one server now counts on the others
   within 30 seconds. Before, the server that runs schedules noticed only after
   a restart.

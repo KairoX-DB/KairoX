@@ -493,12 +493,14 @@ const topics = {
     body: (
       <p>
         Writes metrics to a file. <strong>JSON lines</strong> to move data to another KairoX or KairosDB,{' '}
-        <strong>CSV</strong> for a spreadsheet, <strong>Parquet</strong> for analysis tools such as Python or Spark.
+        <strong>CSV</strong> for a spreadsheet, <strong>Parquet</strong> for analysis tools such as Python or Spark. Events and alarms go to a second file, with all
+        their details. They need the KairoX Events add-on.
       </p>
     ),
     example: (
       <p>
-        <code>boiler.*</code> exports every metric that starts with “boiler.”
+        <code>boiler.*</code> exports every metric that starts with “boiler.”, and <code>boiler01</code> under streams
+        every event and alarm step of that stream.
       </p>
     ),
     doc: 'api/jobs/#export',
@@ -508,7 +510,8 @@ const topics = {
     body: (
       <p>
         Loads values from a file. A <strong>dry run</strong> checks the file and counts the values without storing
-        anything, so start with that. Importing the same file twice does not make duplicates.
+        anything, so start with that. Importing the same file twice does not make duplicates. Files of events are
+        recognized by themselves.
       </p>
     ),
     example: (

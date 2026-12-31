@@ -144,17 +144,20 @@ fn import_allowed(st: &JobsState, p: &Principal) -> Result<(), Response> {
 
 /// An export by a caller limited to some metrics may name only metrics it
 /// may read, and no patterns (they could match more later).
-fn export_allowed(st: &JobsState, p: &Principal, metrics: &[String]) -> Result<(), Response> {
+fn export_allowed(st: &JobsState, p: &Principal, e: &kairox_jobs::export::ExportSpec) -> Result<(), Response> {
     if st.security.unrestricted(p, Permission::Read) {
         return Ok(());
     }
-    if let Some(m) = metrics.iter().find(|m| m.contains('*')) {
+    if let Some(m) = e.metrics.iter().chain(&e.events).find(|m| m.contains('*')) {
         return Err(err(
             StatusCode::FORBIDDEN,
-            format!("'{m}': your access covers only some metrics, so list metric names instead of patterns"),
+            format!("'{m}': your access covers only some metrics, so list names instead of patterns"),
         ));
     }
-    st.security.check_metrics(p, metrics.iter().map(|m| m.trim()), Permission::Read).map_err(|e| match e {
+    // Streams of events have rules under names of their own.
+    let streams = e.events.iter().map(|s| format!("{}{}", crate::events::RULE_PREFIX, s.trim()));
+    let names: Vec<String> = e.metrics.iter().map(|m| m.trim().to_string()).chain(streams).collect();
+    st.security.check_metrics(p, names.iter().map(String::as_str), Permission::Read).map_err(|e| match e {
         kairox_auth::AuthError::Unauthenticated(m) => err(StatusCode::UNAUTHORIZED, m),
         kairox_auth::AuthError::Forbidden(m) => err(StatusCode::FORBIDDEN, m),
     })
@@ -271,7 +274,7 @@ async fn submit(State(st): State<JobsState>, req: Request) -> Response {
     }
     let mut spec = spec;
     if let JobSpec::Export(e) = &mut spec
-        && let Err(r) = export_allowed(&st, &p, &e.metrics).and_then(|()| export_tags(&st, &p, e))
+        && let Err(r) = export_allowed(&st, &p, e).and_then(|()| export_tags(&st, &p, e))
     {
         return r;
     }

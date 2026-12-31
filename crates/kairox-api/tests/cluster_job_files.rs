@@ -175,6 +175,9 @@ async fn snapshot_on_one_node_downloads_and_restores_on_another() {
     let other = Principal::User { name: "bob".into(), admin: false };
     let res = tower::ServiceExt::oneshot(app.clone(), get_as(other)).await.unwrap();
     assert_eq!(res.status(), StatusCode::NOT_FOUND);
+    // Making the snapshot can keep a busy machine from gossiping for longer
+    // than `dead_after_ms`; the nodes find each other again by themselves.
+    until("node B sees node A", || b.cluster.member_alive("node-a") == Some(true)).await;
     let res = tower::ServiceExt::oneshot(app.clone(), get()).await.unwrap();
     assert_eq!(res.status(), StatusCode::OK);
     assert_eq!(res.headers()["content-length"], on_a.len().to_string().as_str());
@@ -182,6 +185,7 @@ async fn snapshot_on_one_node_downloads_and_restores_on_another() {
     assert!(body[..] == on_a[..], "same bytes as on node A");
 
     // Restore on node B from node A's file.
+    until("node B sees node A", || b.cluster.member_alive("node-a") == Some(true)).await;
     let restore =
         serde_json::json!({"type": "db_restore", "snapshot": snap.id, "confirm": "RESTORE", "mode": "replace"});
     let r = finish(&b.jobs, &b.jobs.submit(spec(restore.clone()), "admin").await.unwrap().id).await;
