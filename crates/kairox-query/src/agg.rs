@@ -394,13 +394,12 @@ impl Aggregator {
         })
     }
 
-    /// Start of the range bucket holding `t`, for a query that starts in
-    /// the same bucket. `None` for aggregators without buckets.
-    pub fn bucket_start(&self, t: i64) -> Option<i64> {
+    /// How the aggregator cuts time into buckets, if it does.
+    pub fn buckets(&self) -> Option<(&Step, CalUnit, &Tz)> {
         match self {
-            Aggregator::Range { step, anchor, tz, .. } => {
-                Some(Buckets::new(step.clone(), floor_to(*anchor, tz, t)).bucket(t).0)
-            }
+            Aggregator::Range { step, anchor, tz, .. }
+            | Aggregator::Historian { step, anchor, tz, .. }
+            | Aggregator::Gaps { step, anchor, tz, .. } => Some((step, *anchor, tz)),
             _ => None,
         }
     }

@@ -105,7 +105,7 @@ description: Every planned KairoX feature with its phase and current status.
 | Deadband and swinging-door compression, also of stored data | 3 | <span class="kx-ok">Done</span> ([guide](../../guides/compression/)) |
 | ISA-95 asset hierarchy | 3 | <span class="kx-ok">Done</span> ([guide](../../guides/assets/)) |
 | Clock drift warnings | 1 | <span class="kx-ok">Done</span> |
-| Roll-ups that stay correct after late values ([#91](https://github.com/KairoX-DB/KairoX/issues/91)) | V2 | <span class="kx-plan">Planned</span> |
+| Roll-ups that recalculate after late values, a switch on each ([guide](../../guides/rollups/#values-that-arrive-late)) | V2 | <span class="kx-ok">Done</span> |
 | Events add-on: event store for alarms, operator actions and system messages ([Kairox-Events #2](https://github.com/KairoX-DB/Kairox-Events/issues/2)) | V2 | <span class="kx-plan">Being built</span> |
 | Events add-on: alarm records pushed by connectors, and a list of what is still active ([Kairox-Events #3](https://github.com/KairoX-DB/Kairox-Events/issues/3)) | V2 | <span class="kx-plan">Planned</span> |
 | API changes for a SQL Server connector ([#87](https://github.com/KairoX-DB/KairoX/issues/87)) | V2 | <span class="kx-plan">Planned</span> |

@@ -6,6 +6,13 @@ All notable changes to KairoX are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Roll-ups can calculate a period again when readings arrive for it late, or are
+  corrected or deleted. A switch on each roll-up, off by default
+  ([guide](https://kairox-db.github.io/KairoX/guides/rollups/#values-that-arrive-late)).
+- The roll-up form asks how far back to start and in which time zone days begin.
+
 ### Security
 
 - Access checks look at names in a request's path the way the server reads them.
@@ -35,6 +42,12 @@ All notable changes to KairoX are recorded here. The format follows
 
 ### Fixed
 
+- Roll-ups: a run starts at a full hour, day or month. Before, the first value
+  after making or editing a roll-up could cover only a part of its period.
+- Roll-ups: after a pause longer than the task's start (such as a server that was
+  off for two days), the time in between is calculated too.
+- Roll-ups: a run while the database cannot be reached fails and is repeated
+  instead of storing values from only a part of the readings.
 - Readings are no longer lost when Cassandra crashes just after it confirmed
   them. KairoX keeps them in its write-ahead log for 1 more second
   (`wal.confirm_hold_secs`) and writes them again if a Cassandra server

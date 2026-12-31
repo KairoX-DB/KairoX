@@ -5,13 +5,14 @@ use async_trait::async_trait;
 use axum::{Router, body::Body, http::Request};
 use http_body_util::BodyExt;
 use kairox_api::{Api, ApiOptions, Limits, router_with};
+use kairox_auth::security::random_token;
 use kairox_auth::{AccessMode, Security};
 use kairox_core::{Result, Tags, Timestamp, WriteBatch};
 use kairox_integration_tests::{delete, get, post_json};
 use kairox_storage::memory::MemoryStore;
 use kairox_storage::{MetaStore, PointStore, SeriesData, SeriesIndex, ServiceKeyStore, Storage, TagFilter};
 use serde_json::json;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tower::ServiceExt;
 
@@ -175,9 +176,12 @@ async fn metadata_and_features() {
 }
 
 /// A JSON request as the admin (basic auth).
+// Made anew for every run, so that no password is written in the code.
+static ADMIN_PW: LazyLock<String> = LazyLock::new(|| random_token(16));
+
 fn admin_req(method: &str, path: &str, body: Option<serde_json::Value>) -> Request<Body> {
     use base64::Engine;
-    let auth = base64::engine::general_purpose::STANDARD.encode("admin:rollup-test-pass");
+    let auth = base64::engine::general_purpose::STANDARD.encode(format!("admin:{}", *ADMIN_PW));
     let b = Request::builder().method(method).uri(path).header("authorization", format!("Basic {auth}"));
     match body {
         Some(v) => b.header("content-type", "application/json").body(Body::from(v.to_string())),
@@ -190,7 +194,7 @@ fn admin_req(method: &str, path: &str, body: Option<serde_json::Value>) -> Reque
 async fn rollups_api() {
     use kairox_integration_tests::send_full;
     let security = Arc::new(Security::in_memory(AccessMode::Passwordless));
-    security.setup(&security.setup_token().unwrap(), "rollup-test-pass").await.unwrap();
+    security.setup(&security.setup_token().unwrap(), &ADMIN_PW).await.unwrap();
     let store: Arc<dyn Storage> = Arc::new(MemoryStore::new());
     let opts = ApiOptions { security, secure_cookie: false, ui_dir: None, admin: true, jobs: None };
     let app = router_with(Api::new(store, Limits::default()), opts);
@@ -242,12 +246,93 @@ async fn rollups_api() {
     assert_eq!((s, e), (404, json!({"errors": [format!("Resource not found for id {id}")]})));
 }
 
+/// Late, corrected and deleted readings with `recalculate_late`, which is off by default.
+#[tokio::test]
+async fn rollups_recalculate_late_values() {
+    use kairox_integration_tests::send_full;
+    use kairox_storage::late::{LateNotes, Watches};
+    let security = Arc::new(Security::in_memory(AccessMode::Passwordless));
+    security.setup(&security.setup_token().unwrap(), &ADMIN_PW).await.unwrap();
+    let watches = Arc::new(Watches::default());
+    watches.set(Default::default());
+    let store = Arc::new(LateNotes::new(Arc::new(MemoryStore::new()), watches.clone(), "n".into()));
+    let opts = ApiOptions { security, secure_cookie: false, ui_dir: None, admin: true, jobs: None };
+    let app = router_with(Api::new(store.clone(), Limits::default()), opts);
+    let call = |m: &'static str, p: String, b: Option<serde_json::Value>| {
+        let app = app.clone();
+        async move {
+            let (s, _, j) = send_full(&app, admin_req(m, &p, b)).await;
+            (s, j)
+        }
+    };
+    let h = 3_600_000;
+    let hour = now_ms() / h * h; // the open one
+    let write = |pts: serde_json::Value| {
+        let body = json!([{"name": "cpu", "tags": {"host": "a"}, "datapoints": pts}]);
+        call("POST", "/api/v1/datapoints".into(), Some(body))
+    };
+    // The roll-up's values as (hours before the open one, value).
+    let values = || async {
+        let q = json!({"start_absolute": 0, "metrics": [{"name": "cpu.1h"}]});
+        let (_, got) = post_json(&app, "/api/v1/datapoints/query", q).await;
+        let v = got["queries"][0]["results"][0]["values"].as_array().unwrap().clone();
+        v.iter().map(|v| ((hour - v[0].as_i64().unwrap()) / h, v[1].as_f64().unwrap())).collect::<Vec<_>>()
+    };
+    let mut task = json!({"name": "hourly", "execution_interval": {"value": 1, "unit": "hours"},
+        "rollups": [{"save_as": "cpu.1h", "query": {"start_relative": {"value": 1, "unit": "days"},
+            "metrics": [{"name": "cpu", "aggregators": [{"name": "sum", "sampling": {"value": 1, "unit": "hours"}}]}]}}]});
+    let (_, made) = call("POST", "/api/v1/rollups".into(), Some(task.clone())).await;
+    let id = made["id"].as_str().unwrap().to_string();
+    let run = || call("POST", format!("/api/v1/rollups/{id}/run"), None);
+    let notes = || async { kairox_storage::late::notes(store.as_ref(), &id).await.unwrap().len() };
+
+    // Off: a late reading is not added, and nothing is noted.
+    write(json!([[hour - 2 * h, 1]])).await;
+    assert_eq!(run().await.0, 200);
+    kairox_api::rollups::watch(store.as_ref(), &watches).await.unwrap();
+    write(json!([[hour - 2 * h + 1, 5]])).await;
+    run().await;
+    assert_eq!((values().await, notes().await), (vec![(2, 1.0)], 0));
+
+    // On: it starts again from the task's start, which finds that reading.
+    task["recalculate_late"] = json!(true);
+    assert_eq!(call("PUT", format!("/api/v1/rollups/{id}"), Some(task.clone())).await.0, 200);
+    kairox_api::rollups::watch(store.as_ref(), &watches).await.unwrap();
+    let (_, st) = run().await;
+    assert_eq!(values().await, [(2, 6.0)]);
+    assert!(st.get("saved").is_none() && st.get("window_end").is_none(), "{st}");
+
+    // Older than the task's start, a correction, and a delete.
+    write(json!([[hour - 90 * h, 7], [hour - 5 * h, 3], [hour - 5 * h + 9, 3]])).await;
+    let fix = json!([{"name": "cpu", "tags": {"host": "a"}, "datapoints": [[hour - 2 * h, 10]]}]);
+    let (s, e) = call("POST", "/api/v1/datapoints/corrections".into(), Some(fix)).await;
+    assert_eq!(s, 200, "{e}");
+    assert!(notes().await >= 3);
+    let (s, st) = run().await;
+    assert_eq!(s, 200, "{st}");
+    assert!(st["recalculated"]["values"].as_u64().unwrap() >= 3, "{st}");
+    assert_eq!(values().await, [(90, 7.0), (5, 6.0), (2, 15.0)]);
+    let gone = json!({"start_absolute": hour - 5 * h, "end_absolute": hour - 4 * h - 1, "metrics": [{"name": "cpu"}]});
+    assert_eq!(call("POST", "/api/v1/datapoints/delete".into(), Some(gone)).await.0, 204);
+    run().await;
+    assert_eq!(values().await, [(90, 7.0), (2, 15.0)]);
+    assert!(notes().await > 0, "notes stay until no reading can rely on them");
+
+    // A second task must not write the same values; turning it off keeps the status.
+    let (s, e) = call("POST", "/api/v1/rollups".into(), Some(task.clone())).await;
+    assert_eq!(s, 400);
+    assert!(e["errors"][0].as_str().unwrap().contains("save_as of its own"), "{e}");
+    task["recalculate_late"] = json!(false);
+    assert_eq!(call("PUT", format!("/api/v1/rollups/{id}"), Some(task)).await.0, 200);
+    assert_eq!(get(&app, &format!("/api/v1/rollups/status/{id}")).await.0, 200);
+}
+
 /// Roll-ups keep their tasks and status in the service keystore.
 #[tokio::test]
 async fn rollups_survive_restart() {
     let dir = tempfile::tempdir().unwrap();
     let security = Arc::new(Security::in_memory(AccessMode::Passwordless));
-    security.setup(&security.setup_token().unwrap(), "rollup-test-pass").await.unwrap();
+    security.setup(&security.setup_token().unwrap(), &ADMIN_PW).await.unwrap();
     let start = || {
         let store = Arc::new(MemoryStore::open(dir.path()).unwrap());
         let opts =
@@ -318,7 +403,7 @@ async fn query_cache_follows_cache_time() {
 async fn running_queries_can_be_listed_and_killed() {
     use kairox_integration_tests::send_full;
     let security = Arc::new(Security::in_memory(AccessMode::Passwordless));
-    security.setup(&security.setup_token().unwrap(), "rollup-test-pass").await.unwrap();
+    security.setup(&security.setup_token().unwrap(), &ADMIN_PW).await.unwrap();
     let opts = ApiOptions { security, secure_cookie: false, ui_dir: None, admin: true, jobs: None };
     let app = router_with(Api::new(Arc::new(Slow(MemoryStore::new())), Limits::default()), opts);
     // The first admin call checks the password (slow in debug builds); later ones are cached.

@@ -172,14 +172,13 @@ Today KairoX Historian stores readings. V2 adds what else a plant records.
 KairoX saves what connectors push. It never raises or acknowledges plant alarms:
 that stays in the control system.
 
-| Item | Issue |
-|---|---|
-| Roll-ups that stay correct after late values | [#91](https://github.com/KairoX-DB/KairoX/issues/91) |
-| API changes for a SQL Server connector | [#87](https://github.com/KairoX-DB/KairoX/issues/87) |
-| Retention per data set, for example audit events for years and fast data for months | [#97](https://github.com/KairoX-DB/KairoX/issues/97) |
+| Item | Issue | Status |
+|---|---|---|
+| Roll-ups that recalculate after late values, a switch on each ([guide](../../guides/rollups/#values-that-arrive-late)) | [#91](https://github.com/KairoX-DB/KairoX/issues/91) | <span class="kx-ok">Done</span> |
+| API changes for a SQL Server connector | [#87](https://github.com/KairoX-DB/KairoX/issues/87) | Planned |
+| Retention per data set, for example audit events for years and fast data for months | [#97](https://github.com/KairoX-DB/KairoX/issues/97) | Planned |
 
-Planned order in KairoX itself: correct roll-ups, then the API changes, then retention.
-Nothing in this table is built yet.
+Planned order in KairoX itself: the API changes, then retention.
 
 #### Add-ons
 

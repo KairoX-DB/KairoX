@@ -188,7 +188,7 @@ async fn main() -> ExitCode {
     let store: kairox_api::AppState = match cfg.storage.backend {
         Backend::Memory => match MemoryStore::open(&cfg.node.data_dir) {
             Ok(s) => {
-                let s: kairox_api::AppState = Arc::new(s);
+                let s: kairox_api::AppState = Arc::new(noting_late(Arc::new(s)));
                 backend = s.clone();
                 s
             }
@@ -209,7 +209,9 @@ async fn main() -> ExitCode {
                 return ExitCode::FAILURE;
             }
             let cassandra = Arc::new(CassandraStore::new(ccfg));
-            backend = cassandra.clone();
+            // Below the log, so that every write passes it, also after a crash.
+            let noting = Arc::new(noting_late(cassandra.clone()));
+            backend = noting.clone();
             cassandra_store = Some(cassandra.clone());
             secrets = Arc::new(CassandraSecrets(cassandra.clone()));
             job_records = Arc::new(CassandraJobs(cassandra.clone()));
@@ -231,7 +233,7 @@ async fn main() -> ExitCode {
             bcfg.tail_max_points = cfg.wal.tail_max_points.min(usize::MAX as u64) as usize;
             bcfg.flush_concurrency = cfg.wal.flush_concurrency.max(1) as usize;
             bcfg.confirm_hold = Duration::from_secs(cfg.wal.confirm_hold_secs);
-            match BufferedStore::open(cassandra, bcfg) {
+            match BufferedStore::open(noting, bcfg) {
                 Ok(s) => {
                     let s = Arc::new(s);
                     wal_store = Some(s.clone());
@@ -627,6 +629,13 @@ fn restart_process() {
     }
     #[cfg(not(unix))]
     let _ = (exe, args);
+}
+
+/// `db`, noting late changes of the metrics that roll-ups want recalculated.
+fn noting_late<S: kairox_storage::Storage + 'static>(db: Arc<S>) -> kairox_storage::late::LateNotes<S> {
+    let watches = Arc::new(kairox_storage::late::Watches::default());
+    kairox_api::rollups::spawn_watcher(db.clone(), watches.clone());
+    kairox_storage::late::LateNotes::new(db, watches, kairox_jobs::random_hex(8))
 }
 
 /// Put the Kafka tier in front of the store (ADR 0015). Consumers write into

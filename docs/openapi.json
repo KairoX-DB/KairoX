@@ -11345,6 +11345,26 @@
           }
         }
       },
+      "RollupRecalculated": {
+        "type": "object",
+        "required": [
+          "at",
+          "values"
+        ],
+        "properties": {
+          "at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Milliseconds since the epoch."
+          },
+          "values": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Values in the periods calculated again.",
+            "minimum": 0
+          }
+        }
+      },
       "RollupRunStatus": {
         "type": "object",
         "required": [
@@ -11407,6 +11427,17 @@
               "null"
             ],
             "description": "RFC 3339; absent after a run started by hand."
+          },
+          "recalculated": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RollupRecalculated",
+                "description": "The last time late values made it calculate periods again."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -11438,6 +11469,13 @@
             "items": {
               "$ref": "#/components/schemas/Rollup"
             }
+          },
+          "recalculate_late": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "KairoX extension: calculate a period again when readings arrive for it\nafter it is over, or its readings are corrected or deleted. Off by default."
           }
         }
       },

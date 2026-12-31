@@ -17,6 +17,7 @@
 
 pub mod buffered;
 pub mod conformance;
+pub mod late;
 pub mod memory;
 pub mod records;
 pub mod scope;

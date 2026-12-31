@@ -2,13 +2,15 @@ import { IconCode, IconPlayerPlay, IconRefreshDot, IconTrash } from '@tabler/ico
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { useNavigate } from 'react-router'
-import { Alert, Button, Card, Col, Form, Row, Table } from 'react-bootstrap'
+import { Alert, Button, Card, Col, Form, Modal, Row, Table } from 'react-bootstrap'
 import { api, ApiError, type RollupTask } from '../api/client.ts'
 import { useAuth } from '../auth.tsx'
 import { SubPageHeader } from '../components/SectionLayout.tsx'
-import { buildTask, type Unit } from '../rollups/build.ts'
-import { HelpLabel } from '../components/Help.tsx'
+import { buildTask, withLate, type StartFrom, type Unit } from '../rollups/build.ts'
+import { Combobox } from '../components/Combobox.tsx'
+import { Help, HelpLabel } from '../components/Help.tsx'
 import { Select } from '../components/Select.tsx'
+import { allTimeZones, ownTimeZone } from '../query/timeZones.ts'
 
 const UNITS: Unit[] = ['minutes', 'hours', 'days', 'weeks', 'months']
 const AGGREGATORS = ['avg', 'twa', 'twa_step', 'sum', 'min', 'max', 'count', 'first', 'last', 'dev', 'percentile']
@@ -34,7 +36,61 @@ function Status({ id }: { id: string }) {
           {r.error_message ?? `${r.data_point_count} points → ${r.save_as}`}
         </div>
       ))}
+      {s.data.recalculated && (
+        <div className="small text-secondary">
+          late values added {new Date(s.data.recalculated.at).toLocaleString()}
+        </div>
+      )}
     </>
+  )
+}
+
+/** Asked before "late values" is turned on: it calculates the roll-up again from its start. */
+function LateDialog({ task, onDone }: { task: RollupTask; onDone: () => void }) {
+  const [from, setFrom] = useState<StartFrom | ''>('')
+  const save = useMutation({
+    mutationFn: () => api.updateRollup(task.id ?? '', withLate(task, true, from || undefined)),
+    onSuccess: onDone,
+  })
+  return (
+    <Modal show onHide={onDone} centered>
+      <Modal.Header closeButton>
+        <Modal.Title>Recalculate late values</Modal.Title>
+      </Modal.Header>
+      <Modal.Body>
+        <p>
+          When readings arrive for an hour, day or month that is already over, or are corrected or deleted, KairoX
+          calculates that period of <strong>{task.name}</strong> again, once the changes have stopped for a minute.
+        </p>
+        <p>
+          If you delete readings, their roll-up values are deleted too.
+        </p>
+        <Form.Label htmlFor="late-from">Values that arrived late before now</Form.Label>
+        <Select id="late-from" value={from} onChange={(e) => setFrom(e.target.value as StartFrom | '')}>
+          <option value="">Add those since the roll-up's own start</option>
+          <option value="month">Add those of the last month</option>
+          <option value="year">Add those of the last year</option>
+          <option value="all">Add all, however old</option>
+        </Select>
+        <p className="small text-secondary mt-2 mb-0">
+          This part of the roll-up is calculated again in about half a minute. Late values that are older are not
+          found.
+        </p>
+        {save.isError && (
+          <Alert variant="danger" className="mt-3 mb-0">
+            {errorText(save.error)}
+          </Alert>
+        )}
+      </Modal.Body>
+      <Modal.Footer>
+        <Button variant="secondary" onClick={onDone} disabled={save.isPending}>
+          Not now
+        </Button>
+        <Button onClick={() => save.mutate()} disabled={save.isPending}>
+          Turn on
+        </Button>
+      </Modal.Footer>
+    </Modal>
   )
 }
 
@@ -49,7 +105,7 @@ function JsonEditor({ id, task, onDone }: { id: string; task: RollupTask; onDone
   })
   return (
     <tr>
-      <td colSpan={5}>
+      <td colSpan={6}>
         <Form.Control
           as="textarea"
           rows={14}
@@ -97,6 +153,11 @@ function TaskList() {
     onSuccess: refresh,
   })
   const run = useMutation({ mutationFn: api.runRollup, onSuccess: refresh })
+  const [turnOn, setTurnOn] = useState<RollupTask | null>(null)
+  const turnOff = useMutation({
+    mutationFn: (t: RollupTask) => api.updateRollup(t.id ?? '', withLate(t, false)),
+    onSuccess: refresh,
+  })
 
   return (
     <Card className="mb-3">
@@ -108,7 +169,18 @@ function TaskList() {
       </Card.Header>
       <Card.Body>
         {list.isError && <Alert variant="danger">{errorText(list.error)}</Alert>}
-        {(run.isError || remove.isError) && <Alert variant="danger">{errorText(run.error ?? remove.error)}</Alert>}
+        {(run.isError || remove.isError || turnOff.isError) && (
+          <Alert variant="danger">{errorText(run.error ?? remove.error ?? turnOff.error)}</Alert>
+        )}
+        {turnOn && (
+          <LateDialog
+            task={turnOn}
+            onDone={() => {
+              setTurnOn(null)
+              void refresh()
+            }}
+          />
+        )}
         {list.data?.length === 0 && <p className="text-secondary mb-0">No roll-up tasks yet.</p>}
         {(list.data?.length ?? 0) > 0 && (
           <Table size="sm" responsive className="mb-0">
@@ -118,6 +190,11 @@ function TaskList() {
                 <th>Runs</th>
                 <th>Writes</th>
                 <th>Last run</th>
+                <th>
+                  <span className="d-inline-flex align-items-center gap-1">
+                    Late values <Help topic="rollupLate" />
+                  </span>
+                </th>
                 <th />
               </tr>
             </thead>
@@ -141,6 +218,17 @@ function TaskList() {
                     </td>
                     <td>
                       <Status id={id} />
+                    </td>
+                    <td>
+                      <Form.Check
+                        type="switch"
+                        id={`late-${id}`}
+                        aria-label={`Recalculate late values of ${t.name}`}
+                        label={t.recalculate_late ? 'On' : 'Off'}
+                        checked={!!t.recalculate_late}
+                        disabled={!auth.isAdmin || turnOff.isPending}
+                        onChange={(e) => (e.target.checked ? setTurnOn(t) : turnOff.mutate(t))}
+                      />
                     </td>
                     <td className="text-end text-nowrap">
                       {auth.isAdmin && (
@@ -200,6 +288,9 @@ function CreateForm() {
     saveAs: '',
     aggregator: 'avg',
     groupTags: '',
+    startFrom: 'recent' as StartFrom,
+    timeZone: ownTimeZone(),
+    recalculateLate: false,
   })
   const set = (k: keyof typeof f) => (e: { target: { value: string } }) =>
     setF({
@@ -277,6 +368,38 @@ function CreateForm() {
             <Col md={4}>
               <HelpLabel topic="rollupGroupBy">Group by tags</HelpLabel>
               <Form.Control value={f.groupTags} onChange={set('groupTags')} placeholder="host, site" />
+            </Col>
+            <Col md={4}>
+              <HelpLabel topic="rollupStartFrom">Start from</HelpLabel>
+              <Select value={f.startFrom} onChange={set('startFrom')} aria-label="Start from">
+                <option value="recent">
+                  {['minutes', 'hours'].includes(f.intervalUnit) ? 'The last day' : 'The last interval'}
+                </option>
+                <option value="month">The last month</option>
+                <option value="year">The last year</option>
+                <option value="all">All data</option>
+              </Select>
+            </Col>
+            <Col md={4}>
+              <HelpLabel topic="rollupTimeZone">Time zone</HelpLabel>
+              <Combobox
+                value={f.timeZone}
+                options={allTimeZones()}
+                onChange={(timeZone) => setF({ ...f, timeZone })}
+                placeholder="UTC"
+                ariaLabel="Time zone"
+              />
+            </Col>
+            <Col md={4}>
+              <HelpLabel topic="rollupLate">Late values</HelpLabel>
+              <Form.Check
+                type="switch"
+                id="rollup-late"
+                className="mt-2"
+                label="Recalculate after late values"
+                checked={f.recalculateLate}
+                onChange={(e) => setF({ ...f, recalculateLate: e.target.checked })}
+              />
             </Col>
           </Row>
           {create.isError && (

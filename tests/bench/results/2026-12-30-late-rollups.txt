@@ -1,0 +1,39 @@
+# Run 1: KairoX killed (kill -9) in part 3
+Six roll-ups with the switch on, one with it off. Waiting for their first run (50 s)...
+1. A logger is offline for 7 days, then sends one reading a second
+   604,800 readings sent in 1 s
+   late.week.sum_hours: 168 finished values, 0 wrong or missing
+   late.week.sum_days: 7 finished values, 0 wrong or missing
+   all right 73 s after the last change
+   with the switch off: 0 of 168 hours right
+2. Random late readings, corrections and deletes
+   966 late uploads, 536 corrections, 199 deletes
+   late.mix.sum_hours: 544 finished values, 0 wrong or missing
+   late.mix.sum_days: 88 finished values, 0 wrong or missing
+   all right 66 s after the last change
+3. KairoX is killed during an upload
+   100 hours sent, killed 3 times
+   late.crash.sum_hours: 100 finished values, 0 wrong or missing
+   late.crash.sum_days: 6 finished values, 0 wrong or missing
+   all right 72 s after the last change
+PASSED
+
+# Run 2: --seed 2, Cassandra killed (docker kill) instead of KairoX in part 3
+Six roll-ups with the switch on, one with it off. Waiting for their first run (50 s)...
+1. A logger is offline for 7 days, then sends one reading a second
+   604,800 readings sent in 1 s
+   late.week.sum_hours: 168 finished values, 0 wrong or missing
+   late.week.sum_days: 7 finished values, 0 wrong or missing
+   all right 70 s after the last change
+   with the switch off: 0 of 168 hours right
+2. Random late readings, corrections and deletes
+   1026 late uploads, 510 corrections, 165 deletes
+   late.mix.sum_hours: 577 finished values, 0 wrong or missing
+   late.mix.sum_days: 87 finished values, 0 wrong or missing
+   all right 68 s after the last change
+3. KairoX is killed during an upload
+   100 hours sent, killed 3 times
+   late.crash.sum_hours: 100 finished values, 0 wrong or missing
+   late.crash.sum_days: 6 finished values, 0 wrong or missing
+   all right 64 s after the last change
+PASSED

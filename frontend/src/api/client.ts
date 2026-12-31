@@ -105,6 +105,7 @@ export interface QueryRequest {
   start_relative?: RelativeTime
   end_absolute?: number
   end_relative?: RelativeTime
+  time_zone?: string
   metrics: MetricQuery[]
 }
 

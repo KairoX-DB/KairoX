@@ -160,7 +160,7 @@ Built in three independent tracks:
 
 **Plant historian**, added on 2026-12-29. Planned order in KairoX itself: correct roll-ups, then the API changes, then retention.
 
-- [ ] Roll-ups that stay correct after late values ([#91](https://github.com/KairoX-DB/KairoX/issues/91))
+- [x] Roll-ups that recalculate after late values, a switch on each ([#91](https://github.com/KairoX-DB/KairoX/issues/91))
 - [ ] API changes for a SQL Server connector ([#87](https://github.com/KairoX-DB/KairoX/issues/87))
 - [ ] Retention per data set, for example audit events for years and fast data for months ([#97](https://github.com/KairoX-DB/KairoX/issues/97))
 
