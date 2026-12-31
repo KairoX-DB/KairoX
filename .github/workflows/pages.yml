@@ -53,3 +53,17 @@ jobs:
     steps:
       - id: deployment
         uses: actions/deploy-pages@v5
+      # Tells Bing and the other IndexNow search engines that pages changed. The
+      # key is public by design: website/public/<key>.txt proves the site is ours.
+      - name: Tell search engines about the new version
+        continue-on-error: true
+        env:
+          SITE: https://kairox-db.github.io/KairoX
+          KEY: 7bab33ab0cbf9bfd32717b516a64b9c0
+        run: |
+          curl -fsS --retry 5 --retry-all-errors "$SITE/$KEY.txt" >/dev/null
+          curl -fsS "$SITE/sitemap-0.xml" | grep -o '<loc>[^<]*' | sed 's/<loc>//' \
+            | jq -R . | jq -s --arg key "$KEY" --arg loc "$SITE/$KEY.txt" \
+              '{host: "kairox-db.github.io", key: $key, keyLocation: $loc, urlList: .}' \
+            | curl -fsS -X POST https://api.indexnow.org/indexnow \
+              -H 'Content-Type: application/json; charset=utf-8' --data-binary @-
