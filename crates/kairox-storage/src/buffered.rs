@@ -40,6 +40,8 @@ use crate::{MetaStore, PointStore, ScanOptions, SeriesData, SeriesIndex, Service
 use async_trait::async_trait;
 use kairox_core::{Error, Result, Tags, Timestamp, WriteBatch};
 use kairox_wal::{Wal, WalConfig, WalReader, codec};
+use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -705,6 +707,10 @@ async fn flusher<S: Storage + 'static>(
     // Chunks being written, oldest first. Each yields (last lsn, points);
     // they complete in log order, so acks never skip an unwritten chunk.
     let mut inflight = FuturesOrdered::new();
+    // The points of each of them, and the next chunk when it has to wait
+    // because it writes one of those points again.
+    let mut writing: std::collections::VecDeque<Rows> = Default::default();
+    let mut waiting: Option<Chunk> = None;
     // Know when the storage nodes started before the first write, so a
     // restart during it is noticed.
     let _ = tokio::time::timeout(Duration::from_secs(5), boots.wait_for(|b| b.known)).await;
@@ -716,6 +722,8 @@ async fn flusher<S: Storage + 'static>(
             restarts = now.restarts;
             // Give up the writes under way; they are read again too.
             inflight = FuturesOrdered::new();
+            writing.clear();
+            waiting = None;
             rewind(inner.as_ref(), &wal, &state, &tail, &cfg).await;
             reader = Some(wal.reader(wal.acked() + 1));
         }
@@ -725,33 +733,48 @@ async fn flusher<S: Storage + 'static>(
         let limit = if cfg.replay_points_per_sec > 0 { 1 } else { depth };
         let mut caught_up = false;
         while inflight.len() < limit {
-            // Read the next chunk off the async runtime.
-            let mut r = reader.take().expect("reader present");
-            let res = tokio::task::spawn_blocking(move || {
-                let out = r.read(max_bytes);
-                (r, out)
-            })
-            .await;
-            let (r, recs) = match res {
-                Ok(v) => v,
-                Err(e) => {
-                    tracing::error!(error = %e, "wal reader task failed");
-                    return;
+            let chunk = match waiting.take() {
+                Some(c) => c,
+                None => {
+                    // Read the next chunk off the async runtime.
+                    let mut r = reader.take().expect("reader present");
+                    let res = tokio::task::spawn_blocking(move || {
+                        // Rows only matter when chunks overlap.
+                        let out = r.read(max_bytes).map(|recs| Chunk { rows: Rows::of(&recs, limit > 1), recs });
+                        (r, out)
+                    })
+                    .await;
+                    let (r, chunk) = match res {
+                        Ok(v) => v,
+                        Err(e) => {
+                            tracing::error!(error = %e, "wal reader task failed");
+                            return;
+                        }
+                    };
+                    reader = Some(r);
+                    match chunk {
+                        Ok(c) => c,
+                        Err(e) => {
+                            tracing::error!(error = %e, "wal: read failed; retrying");
+                            tokio::time::sleep(Duration::from_secs(1)).await;
+                            break;
+                        }
+                    }
                 }
             };
-            reader = Some(r);
-            let recs = match recs {
-                Ok(r) => r,
-                Err(e) => {
-                    tracing::error!(error = %e, "wal: read failed; retrying");
-                    tokio::time::sleep(Duration::from_secs(1)).await;
-                    break;
-                }
-            };
-            if recs.is_empty() {
+            if chunk.recs.is_empty() {
                 caught_up = true;
                 break;
             }
+            // The newest value of a point must reach the storage last. Two
+            // chunks on their way at once can arrive in any order, above all
+            // when one is refused and tried again.
+            if writing.iter().any(|w| w.shares_a_point(&chunk.rows)) {
+                waiting = Some(chunk);
+                break;
+            }
+            let Chunk { recs, rows } = chunk;
+            writing.push_back(rows);
             let last = recs.last().map(|r| r.0).expect("non-empty");
             let (inner, state, dir) = (inner.clone(), state.clone(), cfg.wal.dir.clone());
             inflight.push_back(async move {
@@ -774,6 +797,7 @@ async fn flusher<S: Storage + 'static>(
             Some(done) = inflight.next() => done,
             () = changed(&mut boots) => continue,
         };
+        writing.pop_front();
         let last = chunk.last;
 
         if cfg.replay_points_per_sec > 0 {
@@ -803,6 +827,48 @@ async fn flusher<S: Storage + 'static>(
             t.flushed(last);
         }
     }
+}
+
+/// Records read from the log to be written together.
+struct Chunk {
+    recs: Vec<(u64, Vec<u8>)>,
+    rows: Rows,
+}
+
+/// The points of a chunk: the times of each series, in order.
+#[derive(Default)]
+struct Rows(HashMap<u64, Vec<Timestamp>>);
+
+impl Rows {
+    fn of(recs: &[(u64, Vec<u8>)], wanted: bool) -> Rows {
+        let mut rows: HashMap<u64, Vec<Timestamp>> = HashMap::new();
+        if wanted {
+            for b in recs.iter().filter_map(|(_, rec)| codec::decode(rec).ok()).flatten() {
+                let mut h = std::hash::DefaultHasher::new();
+                (&b.name, &b.tags).hash(&mut h);
+                rows.entry(h.finish()).or_default().extend(b.points.iter().map(|p| p.ts));
+            }
+            rows.values_mut().for_each(|t| t.sort_unstable());
+        }
+        Rows(rows)
+    }
+
+    fn shares_a_point(&self, other: &Rows) -> bool {
+        let (few, many) = if self.0.len() < other.0.len() { (self, other) } else { (other, self) };
+        few.0.iter().any(|(series, a)| many.0.get(series).is_some_and(|b| shares_a_time(a, b)))
+    }
+}
+
+/// Whether two sorted lists have a time in common.
+fn shares_a_time(mut a: &[Timestamp], mut b: &[Timestamp]) -> bool {
+    while let (Some(x), Some(y)) = (a.first(), b.first()) {
+        match x.cmp(y) {
+            std::cmp::Ordering::Equal => return true,
+            std::cmp::Ordering::Less => a = &a[a.partition_point(|t| t < y)..],
+            std::cmp::Ordering::Greater => b = &b[b.partition_point(|t| t < x)..],
+        }
+    }
+    false
 }
 
 /// Wait for news; forever once the watcher has ended.
@@ -1486,6 +1552,105 @@ mod tests {
         async fn delete_metric(&self, m: &str) -> Result<()> {
             self.inner.delete_metric(m).await
         }
+    }
+
+    /// Refuses the second write once, as a storage node that is just back may.
+    struct FailsOnce {
+        inner: MemoryStore,
+        writes: AtomicU64,
+    }
+
+    #[async_trait]
+    impl SeriesIndex for FailsOnce {
+        async fn metric_names(&self) -> Result<Vec<String>> {
+            self.inner.metric_names().await
+        }
+        async fn tag_names(&self) -> Result<Vec<String>> {
+            self.inner.tag_names().await
+        }
+        async fn tag_values(&self) -> Result<Vec<String>> {
+            self.inner.tag_values().await
+        }
+        async fn series(&self, m: &str, f: &TagFilter, s: Timestamp, e: Timestamp) -> Result<Vec<Tags>> {
+            self.inner.series(m, f, s, e).await
+        }
+    }
+
+    #[async_trait]
+    impl MetaStore for FailsOnce {
+        async fn health(&self) -> Result<()> {
+            Ok(())
+        }
+    }
+
+    impl ServiceKeyStore for FailsOnce {}
+
+    #[async_trait]
+    impl PointStore for FailsOnce {
+        async fn write(&self, b: Vec<WriteBatch>) -> Result<()> {
+            // The first write is slow, so the next two records wait together.
+            // The second write is refused once and tried again.
+            match self.writes.fetch_add(1, Ordering::SeqCst) {
+                0 => tokio::time::sleep(Duration::from_millis(300)).await,
+                1 => return Err(Error::Busy("just back".into())),
+                _ => {}
+            }
+            self.inner.write(b).await
+        }
+        async fn scan(&self, m: &str, s: Timestamp, e: Timestamp, f: &TagFilter) -> Result<Vec<SeriesData>> {
+            self.inner.scan(m, s, e, f).await
+        }
+        async fn delete_range(&self, m: &str, s: Timestamp, e: Timestamp, f: &TagFilter) -> Result<()> {
+            self.inner.delete_range(m, s, e, f).await
+        }
+        async fn delete_metric(&self, m: &str) -> Result<()> {
+            self.inner.delete_metric(m).await
+        }
+    }
+
+    /// Everything-together test: after an outage, a value sent earlier could
+    /// replace its correction, because its chunk was tried again later.
+    async fn newest_value_after_a_retry(depth: usize) -> Vec<Value> {
+        let dir = tempfile::tempdir().unwrap();
+        let backend = Arc::new(FailsOnce { inner: MemoryStore::new(), writes: AtomicU64::new(0) });
+        let cfg = BufferConfig {
+            max_batch_points: 1,
+            flush_concurrency: depth,
+            tail_max_points: 0,
+            ..BufferConfig::new(WalConfig::new(dir.path()))
+        };
+        let store = BufferedStore::open(backend.clone(), cfg).unwrap();
+        for value in [0i64, 1, 2] {
+            let points = (0..6_000i64)
+                .map(|t| kairox_core::Point::new(t, Value::Long(t % 7 * 1_000_003 * 10 + value)))
+                .collect();
+            store
+                .write(vec![WriteBatch { name: "m".into(), tags: [("h".to_string(), "1".to_string())].into(), points }])
+                .await
+                .unwrap();
+        }
+        store.flush(Duration::from_secs(60)).await.unwrap();
+        let r = backend.scan("m", 0, i64::MAX, &TagFilter::all()).await.unwrap();
+        let mut v: Vec<Value> = r[0].points.iter().map(|p| Value::Long(p.value.as_f64() as i64 % 10)).collect();
+        v.dedup();
+        v
+    }
+
+    #[test]
+    fn times_in_common() {
+        assert!(shares_a_time(&[1, 5, 9], &[2, 3, 9]));
+        assert!(!shares_a_time(&[1, 5, 9], &[2, 6, 10]));
+        assert!(!shares_a_time(&[], &[1]));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn newest_value_wins_one_chunk_at_a_time() {
+        assert_eq!(newest_value_after_a_retry(1).await, vec![Value::Long(2)]);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn newest_value_wins_with_several_chunks_at_once() {
+        assert_eq!(newest_value_after_a_retry(8).await, vec![Value::Long(2)]);
     }
 
     /// Gate finding: catching up after the 280k load took 40 min because the

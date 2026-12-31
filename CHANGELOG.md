@@ -48,6 +48,9 @@ All notable changes to KairoX are recorded here. The format follows
   off for two days), the time in between is calculated too.
 - Roll-ups: a run while the database cannot be reached fails and is repeated
   instead of storing values from only a part of the readings.
+- A reading sent twice with different values, such as a correction, could keep
+  the **older** value when both waited in the write-ahead log, above all after
+  Cassandra was away. The newest value now always wins.
 - Readings are no longer lost when Cassandra crashes just after it confirmed
   them. KairoX keeps them in its write-ahead log for 1 more second
   (`wal.confirm_hold_secs`) and writes them again if a Cassandra server
