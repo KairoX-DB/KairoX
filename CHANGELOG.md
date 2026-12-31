@@ -6,6 +6,8 @@ All notable changes to KairoX are recorded here. The format follows
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-31
+
 ### Added
 
 - Events that wait for the database are found by searches, and in a cluster
@@ -23,33 +25,35 @@ All notable changes to KairoX are recorded here. The format follows
   unless you set it, under Assets > Type locks or `/api/v1/type-locks`. Update all
   servers of a cluster before using arrays or locks.
 - The roll-up form asks how far back to start and in which time zone days begin.
+- **Events** (optional): save and search operator actions, system messages and
+  other events. An administrator installs the KairoX Events add-on on the new
+  **Events** page, where it is also updated and configured. Connectors push
+  events to `/api/v1/events`. Metric access rules cover them under
+  `event:<stream>`; note that a rule for `*` covers events too.
+  Each event is also a point of the new metric `events`, for charts (setting
+  `events.metric`, on by default).
+  The **Events** switch on the Query page draws each event on the chart.
+- **Alarms** (needs the KairoX Events add-on): any program reports the steps of
+  its alarms (raised, acknowledged, cleared and others) to `/api/v1/alarms`.
+  The new **Alarms** page lists what is still open, and shows for each alarm
+  how long it lasted and who acknowledged it. `/api/v1/alarms/active`,
+  `/history` and `/query` answer the same for programs. KairoX only keeps the
+  record and never acknowledges anything in the plant.
+- A connector that asks for access can also ask to write events and alarms
+  (`events`). The administrator sees it before accepting.
+- **Connectors can ask for access.** A connector, such as the new
+  [OPC UA connector](https://github.com/KairoX-DB/OPCUA-Connector), finds KairoX
+  on the network and asks to connect. An administrator compares a code and
+  presses Accept in Security > API keys; the connector then gets a key that may
+  only write its own metrics. Turn it off with `connectors.requests`.
 
-### Security
+### Changed
 
-- Access checks look at names in a request's path the way the server reads them.
-- Importing a file from job storage needs the same rights as uploading one: an
-  administrator, or a user or key allowed to write every metric. A dry run
-  still needs only write access.
-- Changes sent by a web page at another address are refused in every access
-  mode, also without a sign-in. Clients that are not web pages, and requests
-  with an API key or Basic credentials, are not affected. Behind a reverse
-  proxy that does not pass the `Host` header, set `security.trusted_origins`.
-- In `authenticated` mode, users whose rules only let them read can no longer
-  change assets, notes on every metric or metadata.
-- Assets, roll-up tasks and compression rules show a user only the metrics it
-  may read. In `mixed` mode, KairoX's own `_kairox.*` metrics are protected as
-  soon as there is any metric access rule. Metadata services that start with
-  `_` need an administrator, also to read.
-- Built-in `admin` on the server itself: after too many wrong passwords, one try
-  is checked every 10 seconds. Clients of a reverse proxy on the same server
-  (one that sends `X-Forwarded-For` or a similar header) no longer count as
-  local: the lockout applies to them, and so do required client certificates.
-- Electronic signatures also cover limits, client certificate sign-in, database
-  snapshot restores and compressing stored history.
-- The audit log's CSV shows text that looks like a formula as plain text.
-- API answers carry `Cache-Control: no-store`, and the session cookie is `Secure`
-  when HTTPS ends at a reverse proxy.
-- Pages for administrators say so when another user opens them by address.
+- A query for a metric that holds numbers and other types gives one result per
+  type instead of one mixed result. Metrics with one type are answered as before.
+- The product is now called KairoX Historian. The name on the sign-in page, the
+  browser tab, the installer and the website changes; commands, the Docker image,
+  settings, the API and metric names stay `kairox`.
 
 ### Fixed
 
@@ -80,76 +84,15 @@ All notable changes to KairoX are recorded here. The format follows
   did not write its index entries again. Every server needs this version. With
   `create_schema = false`, create the table `deleted_metrics` first
   ([statement](https://kairox-db.github.io/KairoX/install/cassandra/#schema-in-brief)).
-- Clusters: a schedule made or deleted on one server now counts on the others
-  within 30 seconds. Before, the server that runs schedules noticed only after
-  a restart.
-- **New roll-up** with the aggregator `percentile` was refused by the server; it
-  now uses the 95th percentile, which the task's JSON can change.
-- The web UI's browser tab shows the KairoX logo.
-- Metadata API, as in KairosDB: a missing key answers `404` with
-  `Key not found`, and listing keys accepts `?startsWith=`.
-- Memory backend: when several clients set the same metadata key at once, a
-  restart could bring back a different value.
 - Time-weighted averages, values at a time, interpolation and time in state no
   longer carry a value across a reading marked `bad`: the time after it counts
   as missing. Chart lines stop there too, and `bad` readings are not drawn as
   normal points.
-- Query Explorer: a long chart legend no longer covers the numbers below it.
-- Query Explorer: with many lines, the legend is a list beside the chart with
-  short names (`Pune`, not `aqms.pm10 {city=Pune}`), a colour for each line, a
-  search, and buttons to hide lines or show only one.
-- Charts show the date and time at the cursor.
-- Query Explorer: the slot time zone list has India as `Asia/Kolkata` (it was only
-  under the old name `Asia/Calcutta`). Zones can be found by country, short name
-  or offset (`India`, `IST`, `+05:30`), and this computer's zone is at the top.
-  Each zone shows its difference to UTC.
-- Chart axes: the date no longer overlaps the time, and the text is no longer tiny
-  on high-resolution screens.
-- With swinging-door compression, the newest reading now shows at once on
-  charts, live values and roll-ups, on every server of a cluster. While a value
-  was steady or rising evenly it could be missing for up to "Store at least
-  every". Deleting a metric or a time range now also drops that reading.
 
-### Changed
-
-- A query for a metric that holds numbers and other types gives one result per
-  type instead of one mixed result. Metrics with one type are answered as before.
-- The product is now called KairoX Historian. The name on the sign-in page, the
-  browser tab, the installer and the website changes; commands, the Docker image,
-  settings, the API and metric names stay `kairox`.
-- **New installations compress stored history once a day** (Cassandra backend).
-  Values stay the same; the data takes less disk and charts over long ranges
-  load faster. The Overview shows whether it is on, and a switch under Jobs >
-  Compress history turns it on and off. Upgraded servers keep their schedules
-  as they are.
-- Aggregates over long ranges of compressed history are about 10 times faster and
-  need far less memory: points are averaged (or summed, counted, ...) while they
-  are read instead of being collected first. The daily average of 79 million
-  readings over four years went from 20 s to about 2 s. Answers are the same.
+## [1.1.0] - 2026-12-28
 
 ### Added
 
-- **Events** (optional): save and search operator actions, system messages and
-  other events. An administrator installs the KairoX Events add-on on the new
-  **Events** page, where it is also updated and configured. Connectors push
-  events to `/api/v1/events`. Metric access rules cover them under
-  `event:<stream>`; note that a rule for `*` covers events too.
-  Each event is also a point of the new metric `events`, for charts (setting
-  `events.metric`, on by default).
-  The **Events** switch on the Query page draws each event on the chart.
-- **Alarms** (needs the KairoX Events add-on): any program reports the steps of
-  its alarms (raised, acknowledged, cleared and others) to `/api/v1/alarms`.
-  The new **Alarms** page lists what is still open, and shows for each alarm
-  how long it lasted and who acknowledged it. `/api/v1/alarms/active`,
-  `/history` and `/query` answer the same for programs. KairoX only keeps the
-  record and never acknowledges anything in the plant.
-- A connector that asks for access can also ask to write events and alarms
-  (`events`). The administrator sees it before accepting.
-- **Connectors can ask for access.** A connector, such as the new
-  [OPC UA connector](https://github.com/KairoX-DB/OPCUA-Connector), finds KairoX
-  on the network and asks to connect. An administrator compares a code and
-  presses Accept in Security > API keys; the connector then gets a key that may
-  only write its own metrics. Turn it off with `connectors.requests`.
 - **AI assistants can read KairoX** through a built-in MCP server at `/mcp`:
   find metrics, see tags and units, get latest values and run queries. They
   sign in with an API key, see only what it may read and cannot change
@@ -189,6 +132,77 @@ All notable changes to KairoX are recorded here. The format follows
 
 ### Changed
 
+- **New installations compress stored history once a day** (Cassandra backend).
+  Values stay the same; the data takes less disk and charts over long ranges
+  load faster. The Overview shows whether it is on, and a switch under Jobs >
+  Compress history turns it on and off. Upgraded servers keep their schedules
+  as they are.
+- Aggregates over long ranges of compressed history are about 10 times faster and
+  need far less memory: points are averaged (or summed, counted, ...) while they
+  are read instead of being collected first. The daily average of 79 million
+  readings over four years went from 20 s to about 2 s. Answers are the same.
+- The join page and the sign-in page of a server in a cluster say which
+  username and password to use: those of the cluster's other servers.
+
+### Fixed
+
+- Clusters: a schedule made or deleted on one server now counts on the others
+  within 30 seconds. Before, the server that runs schedules noticed only after
+  a restart.
+- **New roll-up** with the aggregator `percentile` was refused by the server; it
+  now uses the 95th percentile, which the task's JSON can change.
+- The web UI's browser tab shows the KairoX logo.
+- Metadata API, as in KairosDB: a missing key answers `404` with
+  `Key not found`, and listing keys accepts `?startsWith=`.
+- Memory backend: when several clients set the same metadata key at once, a
+  restart could bring back a different value.
+- Query Explorer: a long chart legend no longer covers the numbers below it.
+- Query Explorer: with many lines, the legend is a list beside the chart with
+  short names (`Pune`, not `aqms.pm10 {city=Pune}`), a colour for each line, a
+  search, and buttons to hide lines or show only one.
+- Charts show the date and time at the cursor.
+- Query Explorer: the slot time zone list has India as `Asia/Kolkata` (it was only
+  under the old name `Asia/Calcutta`). Zones can be found by country, short name
+  or offset (`India`, `IST`, `+05:30`), and this computer's zone is at the top.
+  Each zone shows its difference to UTC.
+- Chart axes: the date no longer overlaps the time, and the text is no longer tiny
+  on high-resolution screens.
+- With swinging-door compression, the newest reading now shows at once on
+  charts, live values and roll-ups, on every server of a cluster. While a value
+  was steady or rising evenly it could be missing for up to "Store at least
+  every". Deleting a metric or a time range now also drops that reading.
+
+### Security
+
+- Access checks look at names in a request's path the way the server reads them.
+- Importing a file from job storage needs the same rights as uploading one: an
+  administrator, or a user or key allowed to write every metric. A dry run
+  still needs only write access.
+- Changes sent by a web page at another address are refused in every access
+  mode, also without a sign-in. Clients that are not web pages, and requests
+  with an API key or Basic credentials, are not affected. Behind a reverse
+  proxy that does not pass the `Host` header, set `security.trusted_origins`.
+- In `authenticated` mode, users whose rules only let them read can no longer
+  change assets, notes on every metric or metadata.
+- Assets, roll-up tasks and compression rules show a user only the metrics it
+  may read. In `mixed` mode, KairoX's own `_kairox.*` metrics are protected as
+  soon as there is any metric access rule. Metadata services that start with
+  `_` need an administrator, also to read.
+- Built-in `admin` on the server itself: after too many wrong passwords, one try
+  is checked every 10 seconds. Clients of a reverse proxy on the same server
+  (one that sends `X-Forwarded-For` or a similar header) no longer count as
+  local: the lockout applies to them, and so do required client certificates.
+- Electronic signatures also cover limits, client certificate sign-in, database
+  snapshot restores and compressing stored history.
+- The audit log's CSV shows text that looks like a formula as plain text.
+- API answers carry `Cache-Control: no-store`, and the session cookie is `Secure`
+  when HTTPS ends at a reverse proxy.
+- Pages for administrators say so when another user opens them by address.
+
+## [1.0.4] - 2026-12-23
+
+### Changed
+
 - **Cluster → Join a cluster** lists every cluster on the network, with its
   name and servers. Choose one, type its join key, pick the role and join;
   nothing is left to do on the other server. Before, the page asked for a
@@ -196,20 +210,11 @@ All notable changes to KairoX are recorded here. The format follows
   search on UDP 8093, and `GET /api/v1/cluster/about`, with the cluster's
   name and its servers' names and addresses, without a sign-in.
 - **Start a cluster here** asks for the cluster's name.
-- The join page and the sign-in page of a server in a cluster say which
-  username and password to use: those of the cluster's other servers.
 - In a cluster, the Overview shows the cluster's name, how many nodes are up,
   the leader and the ingest rate of all nodes. Each node is listed with its
   state, role, address, ingest, CPU and memory, or when it was last heard
   if it is down; nodes with a problem come first. A server that was stopped now shows as Down instead of
   staying on Leaving, here and on Cluster > Servers.
-- The install bundle's `install.sh` asks on a first install for the data
-  folder, the port and whether a login is required, shows the answers and
-  installs after you confirm. `--yes` skips the questions.
-- The write-ahead log catches up into Cassandra faster: each server writes
-  up to 8 chunks at once (new setting `wal.flush_concurrency`, 1 to 64),
-  still acknowledged in log order. After the 280,000 points/s gate the
-  catch-up took about 30 minutes instead of 40.
 
 ### Fixed
 
@@ -218,54 +223,32 @@ All notable changes to KairoX are recorded here. The format follows
   reloaded the page and signed in again. Changing a server's role keeps
   sign-ins too.
 - A page whose sign-in has ended shows the sign-in screen, not an error.
+
+## [1.0.3] - 2026-12-22
+
+### Fixed
+
 - The Overview page's Node health counts servers, not health checks: a
   single server shows 1 Healthy (it showed 2, one each for Storage and
   WAL), and a cluster counts every member. Storage and WAL are listed as
   checks under this server.
-- A job file (database snapshot, export) on one server's disk now downloads
-  and restores from any server in the cluster: the server you use fetches
-  it from the holder over the cluster gRPC port (new `ReadJobFile` call,
-  chunked, size and SHA-256 checked) and says so plainly if that server is
-  down. The Snapshots page shows where each file lives.
-- In a cluster without shared job storage, every server lists finished jobs
-  (picked up from the shared records within about 30 seconds) and names the
-  server holding a job's files (`node`); downloads and restores elsewhere
-  say which server to use, and the Snapshots page suggests shared storage.
-- The data folder is created with mode 0750 (no access for others, as the
-  IQ check requires) by the release bundle installer, the Docker image and
-  the systemd unit; the installer fixes it on upgrade, and KairoX removes
-  access for others from its data folder on every start.
-- A fresh install can restore a database snapshot taken elsewhere: upload
-  the `.kxsnap` file on Jobs > Database snapshots
-  (`POST /api/v1/jobs/snapshots/upload`); it is checked completely before it
-  is listed. Size limit `jobs.snapshot_upload_max_gb` (default 50 GB).
-- The security policy (electronic signature switches, password length,
-  session limits, lockout, sign-in notice, API key life, audit-safe changes)
-  applies to every server of a cluster: it is kept in the shared security
-  store like users and access rules, not per server in `settings.json`.
-  Existing per-server values are copied there on upgrade.
-- Queries no longer fail with 503 while Cassandra is down: they answer with
-  the points still in the write-ahead log, marked with the response header
-  `X-KairoX-Partial: storage-unavailable` and a warning in the Query explorer.
-- Every web UI page needs a sign-in in every access mode (passwordless and
-  mixed mode showed the pages to anyone). The endpoints only the UI uses,
-  `/api/v1/jobs*` and `/api/v1/stats`, now need a signed-in user or an API
-  key too; the data API still follows the access mode.
-- A query with a time, value or bin grouper that matches no data returns no
-  results, as KairosDB does (it returned one empty result).
-- A clean stop stores the write-ahead log before exiting; points the server
-  had accepted reached Cassandra only after its next start.
-- The write-ahead log survives a full disk: a record cut short is removed
-  and writing resumes when there is space (the writer used to stop for good).
-- A write for a series whose owner vanished from the network waits at most
-  2 s (was 10 s); the owner is then skipped until it is marked down or back.
-- Queries while Cassandra is unreachable answer 503 "retry" instead of 500.
-- A write the write-ahead log cannot take (disk full, a failed write)
-  answers 503 "retry" instead of 500.
-- An overloaded Cassandra no longer sends batches to the dead-letter
-  directory. Timeouts and "overloaded" only delay a batch; only a batch
-  Cassandra rejects is set aside (found by the 280,000 points/s gate, which
-  set aside 28,714 of 504,000,000 points).
+
+## [1.0.2] - 2026-12-20
+
+### Fixed
+
+- The release build publishes the container image and attaches the install files.
+  1.0.0 and 1.0.1 have no files because of this. The program is the same as 1.0.1.
+
+## [1.0.1] - 2026-12-20
+
+### Changed
+
+- The install bundle's `install.sh` asks on a first install for the data
+  folder, the port and whether a login is required, shows the answers and
+  installs after you confirm. `--yes` skips the questions.
+
+## [1.0.0] - 2026-12-20
 
 ### Added
 
@@ -281,7 +264,6 @@ All notable changes to KairoX are recorded here. The format follows
   (`security.trusted_origins` for reverse proxies); audit-safe changes
   (`security.audit_required`: changes are refused with 503 while the audit
   log cannot record them).
-
 - Automatic HTTPS certificate: turn on Settings → HTTPS → Automatic
   certificate (`[http] self_signed_tls = true`, or `KAIROX_SELF_SIGNED_TLS=true`
   in Docker) and KairoX makes a self-signed certificate for its host name and
@@ -505,7 +487,6 @@ All notable changes to KairoX are recorded here. The format follows
   login, API key and password pages. The server serves the built UI from
   `[http] ui_dir` (default `/usr/share/kairox/ui`).
 - `KAIROX_ACCESS_MODE` and `KAIROX_UI_DIR` env vars; systemd `ExecReload`.
-
 - Dead-letter directory (`<wal dir>/dead-letter/`): a batch the backend
   keeps rejecting while healthy is set aside instead of stalling ingestion.
 - Ingest limits: metric names, tag names and tag values up to 4,096 bytes,
@@ -532,19 +513,16 @@ All notable changes to KairoX are recorded here. The format follows
   `include_quality` on raw queries; aggregators leave out bad values; the
   query explorer table marks bad and uncertain values.
 
-### Removed
-
-- The telnet protocol (`put`, `putm`, `version`, `exit`, `auth`, port 4242,
-  `[telnet]` config, `KAIROX_TELNET_LISTEN`). REST is the only core ingest
-  path (ADR 0010). A `[telnet]` section now stops the server at start-up.
-
 ### Changed
 
+- The write-ahead log catches up into Cassandra faster: each server writes
+  up to 8 chunks at once (new setting `wal.flush_concurrency`, 1 to 64),
+  still acknowledged in log order. After the 280,000 points/s gate the
+  catch-up took about 30 minutes instead of 40.
 - Accounts are locked for 15 minutes after 5 wrong passwords within 15
   minutes (new default; `security.lockout_failures = 0` turns it off).
   `Referrer-Policy` is `same-origin` (was `no-referrer`): other sites still
   get no Referer.
-
 - Range aggregators without `sampling` now use 1 millisecond buckets
   (KairosDB default) instead of one bucket for the whole query.
 - `PointStore::scan` takes a structured `TagFilter` and leaves out series
@@ -562,7 +540,6 @@ All notable changes to KairoX are recorded here. The format follows
   `align_end_time`, else the first point of the bucket (`last`: the last);
   `sample_size` counts points after `limit`; `least_squares` follows Apache
   Commons `SimpleRegression`.
-
 - Cargo workspace with 11 `kairox-*` crates, seeded from the kairos-rs prototype.
 - KairosDB-compatible REST API: `POST /api/v1/datapoints` (JSON, gzip),
   `POST /api/v1/datapoints/query`, `GET /api/v1/metricnames`, `version`, `health/check`.
@@ -576,4 +553,64 @@ All notable changes to KairoX are recorded here. The format follows
 - CI on Ubuntu (fmt, clippy, tests, cargo-deny, frontend, Docker build).
 - Docs: feature list, architecture, roadmap, development plan, ADRs 0001 to 0009.
 
-[Unreleased]: https://github.com/bisudw/KairoX/commits/main
+### Removed
+
+- The telnet protocol (`put`, `putm`, `version`, `exit`, `auth`, port 4242,
+  `[telnet]` config, `KAIROX_TELNET_LISTEN`). REST is the only core ingest
+  path (ADR 0010). A `[telnet]` section now stops the server at start-up.
+
+### Fixed
+
+- A job file (database snapshot, export) on one server's disk now downloads
+  and restores from any server in the cluster: the server you use fetches
+  it from the holder over the cluster gRPC port (new `ReadJobFile` call,
+  chunked, size and SHA-256 checked) and says so plainly if that server is
+  down. The Snapshots page shows where each file lives.
+- In a cluster without shared job storage, every server lists finished jobs
+  (picked up from the shared records within about 30 seconds) and names the
+  server holding a job's files (`node`); downloads and restores elsewhere
+  say which server to use, and the Snapshots page suggests shared storage.
+- The data folder is created with mode 0750 (no access for others, as the
+  IQ check requires) by the release bundle installer, the Docker image and
+  the systemd unit; the installer fixes it on upgrade, and KairoX removes
+  access for others from its data folder on every start.
+- A fresh install can restore a database snapshot taken elsewhere: upload
+  the `.kxsnap` file on Jobs > Database snapshots
+  (`POST /api/v1/jobs/snapshots/upload`); it is checked completely before it
+  is listed. Size limit `jobs.snapshot_upload_max_gb` (default 50 GB).
+- The security policy (electronic signature switches, password length,
+  session limits, lockout, sign-in notice, API key life, audit-safe changes)
+  applies to every server of a cluster: it is kept in the shared security
+  store like users and access rules, not per server in `settings.json`.
+  Existing per-server values are copied there on upgrade.
+- Queries no longer fail with 503 while Cassandra is down: they answer with
+  the points still in the write-ahead log, marked with the response header
+  `X-KairoX-Partial: storage-unavailable` and a warning in the Query explorer.
+- Every web UI page needs a sign-in in every access mode (passwordless and
+  mixed mode showed the pages to anyone). The endpoints only the UI uses,
+  `/api/v1/jobs*` and `/api/v1/stats`, now need a signed-in user or an API
+  key too; the data API still follows the access mode.
+- A query with a time, value or bin grouper that matches no data returns no
+  results, as KairosDB does (it returned one empty result).
+- A clean stop stores the write-ahead log before exiting; points the server
+  had accepted reached Cassandra only after its next start.
+- The write-ahead log survives a full disk: a record cut short is removed
+  and writing resumes when there is space (the writer used to stop for good).
+- A write for a series whose owner vanished from the network waits at most
+  2 s (was 10 s); the owner is then skipped until it is marked down or back.
+- Queries while Cassandra is unreachable answer 503 "retry" instead of 500.
+- A write the write-ahead log cannot take (disk full, a failed write)
+  answers 503 "retry" instead of 500.
+- An overloaded Cassandra no longer sends batches to the dead-letter
+  directory. Timeouts and "overloaded" only delay a batch; only a batch
+  Cassandra rejects is set aside (found by the 280,000 points/s gate, which
+  set aside 28,714 of 504,000,000 points).
+
+[Unreleased]: https://github.com/KairoX-DB/KairoX/compare/v1.2.0...main
+[1.2.0]: https://github.com/KairoX-DB/KairoX/releases/tag/v1.2.0
+[1.1.0]: https://github.com/KairoX-DB/KairoX/releases/tag/v1.1.0
+[1.0.4]: https://github.com/KairoX-DB/KairoX/releases/tag/v1.0.4
+[1.0.3]: https://github.com/KairoX-DB/KairoX/releases/tag/v1.0.3
+[1.0.2]: https://github.com/KairoX-DB/KairoX/releases/tag/v1.0.2
+[1.0.1]: https://github.com/KairoX-DB/KairoX/releases/tag/v1.0.1
+[1.0.0]: https://github.com/KairoX-DB/KairoX/releases/tag/v1.0.0
