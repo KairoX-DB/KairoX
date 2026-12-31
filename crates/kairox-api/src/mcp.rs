@@ -12,6 +12,7 @@
 //! the earlier ones that start with `initialize` are both served.
 
 mod args;
+mod events;
 mod render;
 mod tools;
 
@@ -56,7 +57,9 @@ const INSTRUCTIONS: &str = "KairoX stores time series: numbers or text with a ti
 (for example metric `tank.level` with tag `tank=A`). Work in this order: list_metrics to find the metric, \
 describe_metric to see its tags, units and plant equipment, then query_metric or latest_values. Never guess metric or tag names. \
 Let the server do the arithmetic: ask query_metric for an average, minimum, maximum, sum or count over the slots you need \
-instead of reading raw points. State the time range, time zone and unit with every number you report, and say so when \
+instead of reading raw points. A metric may hold numbers, true/false, text and arrays; calculations use only the numbers. \
+What happened in the plant (operator actions, messages, alarms) is in search_events, list_open_alarms and alarm_history, \
+where the server has the KairoX Events add-on. State the time range, time zone and unit with every number you report, and say so when \
 an answer is marked truncated or partial. All tools only read.";
 
 #[derive(Clone)]

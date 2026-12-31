@@ -101,7 +101,7 @@ async fn clients_that_start_with_a_handshake() {
 
     let (_, _, r) = send_full(&t.app, request(&[], &ask("tools/list"))).await;
     let tools = r["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 8);
+    assert_eq!(tools.len(), 11);
     for tool in tools {
         assert_eq!(tool["annotations"]["readOnlyHint"], true, "{tool}");
         assert!(tool["description"].as_str().unwrap().len() > 40);
@@ -253,6 +253,76 @@ async fn querying() {
         let e = refused(&t, "query_metric", plus(hour(), args)).await;
         assert!(e.contains(why), "{why}: {e}");
     }
+}
+
+/// Numbers, text, true/false and arrays in one metric: nothing an assistant
+/// is told may hide that, and an array may not flood the answer.
+#[tokio::test]
+async fn metrics_of_several_types() {
+    let t = start(AccessMode::Passwordless);
+    let wave: Vec<i64> = (0..1000).collect();
+    let now = std::time::UNIX_EPOCH.elapsed().unwrap().as_millis() as i64;
+    let data = json!([
+        {"name": "pump", "tags": {"p": "1"}, "datapoints": [[now - 5000, 10], [now - 4000, "ERROR"], [now - 3000, 11], [now - 2000, wave]]},
+        {"name": "pump", "tags": {"p": "2"}, "datapoints": [[now - 5000, "OK"], [now - 4000, "ERROR"]]},
+        {"name": "state", "tags": {"p": "1"}, "datapoints": [[now - 5000, "RUNNING"]]},
+        {"name": "old", "tags": {"p": "1"}, "datapoints": [[now - 7_200_000, true]]}
+    ]);
+    assert_eq!(post_json(&t.app, "/api/v1/datapoints", data).await.0, 204);
+    // Only an administrator sets one; every reader sees it.
+    t.api.type_locks().store_lock("meter", kairox_core::DataType::Number).await.unwrap();
+    let (_, r) = post_json(
+        &t.app,
+        "/api/v1/datapoints",
+        json!([{"name": "meter", "tags": {"p": "1"}, "datapoints": [[now, 1]]}]),
+    )
+    .await;
+    assert_eq!(r, Value::Null);
+
+    let r = tool(&t, "list_metrics", json!({})).await;
+    assert_eq!((&r["found"], &r["locked_to_type"]), (&json!(4), &json!({"meter": "number"})));
+    assert!(tool(&t, "list_metrics", json!({"search": "pump"})).await.get("locked_to_type").is_none());
+    let about = async |m: &str| tool(&t, "describe_metric", json!({"metric": m})).await;
+    let r = about("pump").await;
+    assert_eq!(r["data_types"], json!({"found": ["array", "number", "string"], "in_the_last": "1h"}));
+    assert!(r.get("locked_to_type").is_none());
+    assert_eq!(about("meter").await["locked_to_type"], "number");
+    assert_eq!(about("old").await["data_types"], json!({"found": ["bool"], "in_the_last": "24h"}));
+
+    let q = async |m: &str, more: Value| {
+        tool(&t, "query_metric", plus(json!({"metric": m, "start": "now-1h", "every": "all"}), more)).await
+    };
+    let r = q("pump", json!({})).await;
+    assert_eq!((&r["lines"][0]["values"][0][1], &r["lines"][1]), (&json!(10.5), &Value::Null), "{r}");
+    let r = q("pump", json!({"aggregator": "count"})).await;
+    let counts: Vec<_> =
+        r["lines"].as_array().unwrap().iter().map(|l| (&l["counted_type"], l["values"][0][1].as_f64())).collect();
+    assert_eq!(counts, [(&json!("number"), Some(2.0)), (&json!("string"), Some(3.0))], "{r}");
+    let r = q("pump", json!({"aggregator": "count", "group_by": ["p"]})).await;
+    let counts: Vec<_> = r["lines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|l| (&l["group"]["p"], &l["counted_type"], l["values"][0][1].as_f64()))
+        .collect();
+    let (one, two) = (json!("1"), json!("2"));
+    assert_eq!(
+        counts,
+        [(&one, &json!("number"), Some(2.0)), (&one, &json!("string"), Some(1.0)), (&two, &json!("string"), Some(2.0))],
+        "{r}"
+    );
+    let r = q("state", json!({})).await;
+    assert!(r["note"].as_str().unwrap().contains("use last, count or raw"), "{r}");
+    assert_eq!(q("state", json!({"aggregator": "last"})).await["lines"][0]["values"][0][1], "RUNNING");
+
+    let r = tool(&t, "query_metric", json!({"metric": "pump", "aggregator": "raw", "max_points": 100})).await;
+    let types: Vec<_> = r["lines"].as_array().unwrap().iter().map(|l| &l["type"]).collect();
+    assert_eq!(types, ["number", "string", "array"]);
+    assert_eq!(r["lines"][2]["values"][0][1].as_array().unwrap().len(), 96, "95 numbers and how many more");
+    assert!(r["truncated"].as_str().unwrap().starts_with("100 of 1005 values"), "{r}");
+    let r = tool(&t, "latest_values", json!({"metric": "pump"})).await;
+    assert_eq!(r["series"][0]["value"][50], "... and 950 more", "{r}");
+    assert_eq!(r["series"][1]["value"], "ERROR");
 }
 
 #[tokio::test]

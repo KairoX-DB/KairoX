@@ -2,10 +2,10 @@
 //! from the REST API.
 
 use super::args::{self, Span};
-use super::{Answer, Rest, render};
+use super::{Answer, Rest, events, render};
 use crate::now_ms;
-use serde::Deserialize;
 use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value as J, json};
 use std::collections::BTreeMap;
 
@@ -22,6 +22,10 @@ const MAX_LATEST: usize = 200;
 const WHOLE_RANGE_MS: i64 = 2 * 86_400_000;
 const MAX_NAMES: usize = 1000;
 const MAX_ASSETS: usize = 100;
+/// Newest values looked at for arrays among them.
+const TYPE_SAMPLE: usize = 100;
+/// Numbers of an array that `latest_values` shows.
+const MAX_ARRAY: usize = 50;
 
 /// `None`: no such tool. The error is text for the model.
 pub async fn run(rest: &Rest, name: &str, args: J) -> Option<Result<J, String>> {
@@ -33,6 +37,9 @@ pub async fn run(rest: &Rest, name: &str, args: J) -> Option<Result<J, String>> 
         "list_assets" => with(args, async |a| list_assets(rest, a).await).await,
         "list_annotations" => with(args, async |a| list_annotations(rest, a).await).await,
         "list_aggregators" => with(args, async |_: NoArgs| list_aggregators(rest).await).await,
+        "search_events" => with(args, async |a| events::search_events(rest, a).await).await,
+        "list_open_alarms" => with(args, async |a| events::list_open_alarms(rest, a).await).await,
+        "alarm_history" => with(args, async |a| events::alarm_history(rest, a).await).await,
         "run_query" => with(args, async |a| run_query(rest, a).await).await,
         _ => return None,
     })
@@ -45,7 +52,12 @@ async fn with<A: DeserializeOwned>(args: J, f: impl AsyncFnOnce(A) -> Result<J, 
     }
 }
 
-type Tags = BTreeMap<String, OneOrMany>;
+type Tags = BTreeMap<String, Many>;
+
+/// A list of names; one alone may come without the brackets.
+#[derive(Default, Deserialize, Serialize)]
+#[serde(from = "OneOrMany")]
+pub struct Many(Vec<String>);
 
 #[derive(Deserialize)]
 #[serde(untagged)]
@@ -54,12 +66,13 @@ enum OneOrMany {
     Many(Vec<String>),
 }
 
-fn tag_filter(tags: &Tags) -> J {
-    let list = |v: &OneOrMany| match v {
-        OneOrMany::One(s) => json!([s]),
-        OneOrMany::Many(l) => json!(l),
-    };
-    J::Object(tags.iter().map(|(k, v)| (k.clone(), list(v))).collect())
+impl From<OneOrMany> for Many {
+    fn from(v: OneOrMany) -> Many {
+        Many(match v {
+            OneOrMany::One(s) => vec![s],
+            OneOrMany::Many(l) => l,
+        })
+    }
 }
 
 pub fn list() -> J {
@@ -68,6 +81,13 @@ pub fn list() -> J {
         "description": "Only series with these tag values, e.g. {\"city\": \"Pune\"} or {\"city\": [\"Pune\", \"Delhi\"]}",
         "additionalProperties": {"anyOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}]}
     });
+    let names = |d: &str| json!({"anyOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}], "description": d});
+    let streams = names(
+        "Only these event streams, exact names. A stream is usually one plant or control system. Default: all you may read",
+    );
+    let severity =
+        json!({"type": "integer", "minimum": 1, "maximum": 1000, "description": "1 to 1000; 1000 is the most severe"});
+    let limit = |d: &str| json!({"type": "integer", "minimum": 1, "maximum": events::MAX_LIMIT, "description": d});
     let metric = json!({"type": "string", "description": "Exact metric name, from list_metrics"});
     let time_zone = json!({"type": "string", "description": "IANA name such as Asia/Kolkata, for dates without an offset, for where days start, and for the times in the answer. Default UTC"});
     let start = |d: &str| json!({"type": "string", "description": format!("now-24h, 2026-12-01, 2026-12-01T08:00:00+05:30 or epoch milliseconds. Default {d}")});
@@ -84,7 +104,7 @@ pub fn list() -> J {
         tool(
             "list_metrics",
             "Find metrics",
-            "Names of the metrics you may read. Start here: names are exact and cannot be guessed. Search with a word from the question, or without one to see what there is.",
+            "Names of the metrics you may read. Start here: names are exact and cannot be guessed. Search with a word from the question, or without one to see what there is. locked_to_type names those that accept values of one data type only.",
             json!({
                 "search": {"type": "string", "description": "Text in the name, in any case"},
                 "limit": {"type": "integer", "minimum": 1, "maximum": MAX_NAMES, "description": "Default 200"}
@@ -94,7 +114,7 @@ pub fn list() -> J {
         tool(
             "describe_metric",
             "Describe a metric",
-            "Tag names and values of one metric, and the equipment it measures with its unit and description, when someone entered that under Assets. Call it before filtering or grouping by a tag.",
+            "Tag names and values of one metric, and the equipment it measures with its unit and description, when someone entered that under Assets. Also the data types of its recent values (number, bool, string, array) and its type lock, if it accepts only one. Call it before filtering or grouping by a tag.",
             json!({
                 "metric": metric,
                 "lookback": {"type": "string", "description": "Look at series with data in this time, e.g. 30d or 5y. Default 30d"}
@@ -116,7 +136,7 @@ pub fn list() -> J {
         tool(
             "query_metric",
             "Query a metric",
-            "Values of one metric over time, summarised per time slot. Each series is summarised on its own first; then the series are combined into one line, or into one line per value of the tags in group_by. Every line also has its lowest and highest slot. For one number over the whole range, use every=all.",
+            "Values of one metric over time, summarised per time slot. Each series is summarised on its own first; then the series are combined into one line, or into one line per value of the tags in group_by. Every line also has its lowest and highest slot. For one number over the whole range, use every=all. A line has values of one data type, named in type; calculations use only the numbers, so for text such as RUNNING or ERROR use last, count or raw.",
             json!({
                 "metric": metric,
                 "start": start("now-24h"),
@@ -137,7 +157,7 @@ pub fn list() -> J {
                 },
                 "time_zone": time_zone,
                 "newest_first": {"type": "boolean", "description": "Default false. With raw, max_points then keeps the newest readings"},
-                "max_points": {"type": "integer", "minimum": 1, "maximum": MAX_POINTS, "description": "Most values in the answer. Default 500"}
+                "max_points": {"type": "integer", "minimum": 1, "maximum": MAX_POINTS, "description": "Most values in the answer; an array counts as many as it has numbers. Default 500"}
             }),
             json!(["metric"]),
         ),
@@ -161,6 +181,59 @@ pub fn list() -> J {
                 "time_zone": time_zone
             }),
             json!([]),
+        ),
+        tool(
+            "search_events",
+            "Search events",
+            "What happened in the plant: operator actions, setpoint changes, system messages and every step of an alarm, with who, where and the message. The newest first. Use it to explain a jump in a chart. To count many events, use query_metric on the metric events. Needs the KairoX Events add-on.",
+            json!({
+                "text": {"type": "string", "description": "Words that are in the message, in any case"},
+                "streams": streams,
+                "start": start("now-24h"),
+                "end": start("now"),
+                "sources": names("Exact names of the devices or tags the events came from"),
+                "categories": names("Exact, as the senders chose them, e.g. action; alarm for steps of alarms"),
+                "types": names("Exact, as the senders chose them, e.g. SetpointChange"),
+                "users": names("Exact names of the people who did it"),
+                "severity_min": severity,
+                "severity_max": severity,
+                "attributes": {"type": "object", "description": "Extra fields with exactly these values, e.g. {\"batch\": \"B-17\"}"},
+                "oldest_first": {"type": "boolean", "description": "Default false"},
+                "limit": limit("Most events in the answer. Default 50"),
+                "after": {"type": "string", "description": "To go on where a truncated answer stopped: its after, with the other arguments unchanged"},
+                "time_zone": time_zone
+            }),
+            json!([]),
+        ),
+        tool(
+            "list_open_alarms",
+            "List open alarms",
+            "The alarms that are open now, the most severe first: active, or ended but not yet acknowledged. Each has its message, source, severity, the reading and the limit it crossed, since when it is active and who acknowledged it. If acknowledged is missing, the sender does not report it. Needs the KairoX Events add-on.",
+            json!({
+                "streams": streams,
+                "sources": names("Exact names of the devices or tags"),
+                "types": names("Exact alarm types, e.g. HighHighAlarm"),
+                "severity_min": severity,
+                "only_unacknowledged": {"type": "boolean", "description": "Default false"},
+                "include_set_aside": {"type": "boolean", "description": "Also alarms that are shelved, suppressed or out of service. Default false: the answer then only says how many there are"},
+                "limit": limit("Most alarms in the answer. Default 50; open counts them all"),
+                "time_zone": time_zone
+            }),
+            json!([]),
+        ),
+        tool(
+            "alarm_history",
+            "History of an alarm",
+            "One alarm over time: how often and how long it was active, how fast and by whom it was acknowledged, and each step with its comment. The newest first. Take stream and alarm from list_open_alarms or search_events. Needs the KairoX Events add-on.",
+            json!({
+                "stream": {"type": "string", "description": "Exact name"},
+                "alarm": {"type": "string", "description": "Exact name of the alarm"},
+                "start": start("now-30d"),
+                "end": start("now"),
+                "limit": limit("Most steps in the answer. Default 50; the totals cover all"),
+                "time_zone": time_zone
+            }),
+            json!(["stream", "alarm"]),
         ),
         tool(
             "list_aggregators",
@@ -203,6 +276,11 @@ async fn list_metrics(rest: &Rest, a: ListMetrics) -> Result<J, String> {
     let found = names.len();
     names.truncate(a.limit.unwrap_or(200).clamp(1, MAX_NAMES));
     let mut o = json!({"found": found, "metrics": names});
+    let mut locks = type_locks(rest).await;
+    locks.retain(|m, _| names.contains(&m.as_str()));
+    if !locks.is_empty() {
+        o["locked_to_type"] = J::Object(locks);
+    }
     if found == 0 && all > 0 {
         o["note"] =
             json!(format!("no name contains that text; there are {all} metrics, so try another word or no search"));
@@ -212,6 +290,40 @@ async fn list_metrics(rest: &Rest, a: ListMetrics) -> Result<J, String> {
         o["truncated"] = json!(format!("{} of {found} shown; search for a word", names.len()));
     }
     Ok(o)
+}
+
+/// The type each locked metric is locked to. Empty when it can't be read:
+/// an extra that must not spoil the answer.
+async fn type_locks(rest: &Rest) -> Map<String, J> {
+    let Ok(r) = rest.get("/api/v1/type-locks").await else { return Map::new() };
+    let locks = r.body["locks"].as_array().into_iter().flatten();
+    locks.filter_map(|l| Some((l["metric"].as_str()?.to_string(), l["type"].clone()))).collect()
+}
+
+/// Data types among the recent values of a metric, and how recent. Reading
+/// all of a long time would cost too much for this.
+async fn recent_types(rest: &Rest, metric: &str) -> Option<(Vec<&'static str>, &'static str)> {
+    for lookback in ["1h", "24h"] {
+        let span = Span::parse(lookback).ok()?;
+        // `first` has one result per type, but leaves arrays out.
+        let first =
+            json!({"name": "first", "sampling": {"value": span.millis() + WHOLE_RANGE_MS, "unit": "milliseconds"}});
+        let q = json!({"start_absolute": now_ms() - span.millis(), "metrics": [
+            {"name": metric, "aggregators": [first]},
+            {"name": metric, "order": "desc", "limit": TYPE_SAMPLE},
+        ]});
+        let r = rest.post(QUERY, &q).await.ok()?;
+        let mut types: Vec<&str> = Vec::new();
+        for q in r.body["queries"].as_array()? {
+            types.extend(q["results"].as_array()?.iter().filter_map(render::data_type));
+        }
+        types.sort_unstable();
+        types.dedup();
+        if !types.is_empty() {
+            return Some((types, lookback));
+        }
+    }
+    None
 }
 
 #[derive(Deserialize)]
@@ -228,9 +340,15 @@ async fn describe_metric(rest: &Rest, a: DescribeMetric) -> Result<J, String> {
     let r = rest.post(QUERY_TAGS, &q).await?;
     let tags = render::tags(&r.body["queries"][0]["results"][0]["tags"], 50);
     let mut o = json!({"metric": a.metric, "lookback": lookback, "tags": tags});
+    if let Some(t) = type_locks(rest).await.remove(&a.metric) {
+        o["locked_to_type"] = t;
+    }
     if tags == json!({}) {
         o["note"] = json!(no_data(rest, &a.metric).await?);
         return Ok(o);
+    }
+    if let Some((types, within)) = recent_types(rest, &a.metric).await {
+        o["data_types"] = json!({"found": types, "in_the_last": within});
     }
     let assets = rest.get(&format!("/api/v1/assets?metric={}", encoded(&a.metric))).await?;
     let bound: Vec<J> = assets.body["assets"]
@@ -311,7 +429,7 @@ async fn latest_values(rest: &Rest, a: LatestValues) -> Result<J, String> {
     let tz = args::zone(a.time_zone.as_deref())?;
     let lookback = a.lookback.as_deref().unwrap_or("1h");
     let start = now_ms() - Span::parse(lookback)?.millis();
-    let mut q = json!({"start_absolute": start, "metrics": [{"name": a.metric, "tags": tag_filter(&a.tags)}]});
+    let mut q = json!({"start_absolute": start, "metrics": [{"name": a.metric, "tags": a.tags}]});
     let r = rest.post(QUERY_TAGS, &q).await?;
     let names: Vec<&String> =
         r.body["queries"][0]["results"][0]["tags"].as_object().into_iter().flatten().map(|(k, _)| k).collect();
@@ -332,7 +450,7 @@ async fn latest_values(rest: &Rest, a: LatestValues) -> Result<J, String> {
         let Some(t) = v[0].as_i64() else { continue };
         let group = s["group_by"].as_array().into_iter().flatten().find(|g| g["name"] == "tag");
         let tags = group.map_or(J::Null, |g| g["group"].clone());
-        rows.push(json!({"tags": tags, "time": args::text(t, &tz), "value": v[1], "quality": v[2]}));
+        rows.push(json!({"tags": tags, "time": args::text(t, &tz), "value": render::value(&v[1], MAX_ARRAY), "quality": v[2]}));
     }
     let found = rows.len();
     rows.truncate(MAX_LATEST);
@@ -374,6 +492,34 @@ fn default_combine(aggregator: &str) -> &str {
     }
 }
 
+/// `count` over several data types has one result for each, and all look the
+/// same. Say in each what it counted: `first` has the same results, with
+/// values that show their type.
+async fn name_counted_types(rest: &Rest, count: &J, answer: &mut J) {
+    let groups = |body: &J| -> Vec<J> {
+        let results = body["queries"][0]["results"].as_array().into_iter().flatten();
+        results.map(|r| r["group_by"].clone()).collect()
+    };
+    let counted = groups(answer);
+    if !counted.windows(2).any(|w| w[0] == w[1]) {
+        return;
+    }
+    let mut q = count.clone();
+    let m = &mut q["metrics"][0];
+    m["aggregators"][0]["name"] = json!("first");
+    if let Some(m) = m.as_object_mut() {
+        m.remove("across_series");
+    }
+    let Ok(first) = rest.post(QUERY, &q).await else { return };
+    if groups(&first.body) != counted {
+        return;
+    }
+    let results = answer["queries"][0]["results"].as_array_mut().into_iter().flatten();
+    for (r, f) in results.zip(first.body["queries"][0]["results"].as_array().into_iter().flatten()) {
+        r["counted"] = json!(render::data_type(f));
+    }
+}
+
 async fn query_metric(rest: &Rest, a: QueryMetric) -> Result<J, String> {
     let tz = args::zone(a.time_zone.as_deref())?;
     let now = now_ms();
@@ -384,7 +530,7 @@ async fn query_metric(rest: &Rest, a: QueryMetric) -> Result<J, String> {
     }
     let max = a.max_points.unwrap_or(DEFAULT_POINTS).clamp(1, MAX_POINTS);
     let aggregator = a.aggregator.as_deref().unwrap_or("avg");
-    let mut m = json!({"name": a.metric, "tags": tag_filter(&a.tags)});
+    let mut m = json!({"name": a.metric, "tags": a.tags});
     if !a.group_by.is_empty() {
         m["group_by"] = json!([{"name": "tag", "tags": a.group_by}]);
     }
@@ -454,12 +600,19 @@ async fn query_metric(rest: &Rest, a: QueryMetric) -> Result<J, String> {
             }
         }
     }
+    if aggregator == "count" {
+        name_counted_types(rest, &q, &mut r.body).await;
+    }
     let (mut lines, note) = render::results(&r.body, max, &tz);
     for l in lines.iter_mut().filter_map(J::as_object_mut) {
         l.remove("metric");
     }
     if lines.is_empty() {
-        o["note"] = json!(no_data(rest, &a.metric).await?);
+        let mut why = no_data(rest, &a.metric).await?;
+        if !matches!(aggregator, "raw" | "first" | "last" | "count") {
+            why += "; text and arrays cannot be calculated with: for those use last, count or raw";
+        }
+        o["note"] = json!(why);
     }
     o["lines"] = J::Array(lines);
     if let Some(n) = note {

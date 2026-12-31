@@ -50,6 +50,23 @@ async fn stand_in(State(seen): State<Seen>, req: Request) -> axum::response::Res
             let answer = Json(json!({"saved": 0, "waiting": 1}));
             return (StatusCode::ACCEPTED, [("x-kairox-received", "1798533000000000")], answer).into_response();
         }
+        // What the tools for AI assistants read.
+        "/events/query" if body["filter"]["text"] == "pump" => {
+            json!({"next": "k1", "partial": true, "problem": "Cassandra can't be reached",
+            "events": [{"stream": "boiler01", "time": "2026-12-29T08:30:00.000000Z", "time_us": 1, "message": "Pump stopped", "user": "asha"}]})
+        }
+        "/events/query" => json!({"events": [], "next": null, "partial": false}),
+        "/alarms/active" => {
+            let hidden = if body["filter"]["state"]["shelved"] == false { 0 } else { 2 };
+            json!({"total": 1 + hidden, "partial": false, "alarms": [
+                {"stream": "boiler01", "alarm": "T.High", "active": true, "active_since": "2026-12-29T08:30:00.000000Z", "shelved": false}]})
+        }
+        "/alarms/history" => json!({"complete": true, "partial": false,
+            "steps": [{"stream": "boiler01", "alarm": "T.High", "action": "cleared", "time": "2026-12-29T08:40:00.000000Z"}],
+            "occurrences": [
+                {"raised": "2026-12-29T08:00:00.000000Z", "cleared": "2026-12-29T08:05:00.000000Z", "seconds_active": 300.0},
+                {"raised": "2026-12-29T08:30:00.000000Z", "cleared": "2026-12-29T08:40:00.000000Z", "seconds_active": 600.0},
+                {"raised": "2026-12-29T09:00:00.000000Z", "cleared": null}]}),
         _ => json!({"ok": true}),
     };
     seen.lock().unwrap().push((p.method, path, body));
@@ -343,6 +360,33 @@ async fn a_partial_search_asks_for_partial_names() {
     assert_eq!(t.last().2, json!({"partial": true, "filter": {"streams": ["boiler01"]}}));
 }
 
+/// The database is away and nothing waits for it: not the same as no alarms.
+#[tokio::test]
+async fn an_empty_answer_says_when_the_database_is_away() {
+    for up in [true, false] {
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", l.local_addr().unwrap());
+        let addon = Router::new().fallback(async move |req: Request| match (req.uri().path(), req.uri().query()) {
+            ("/status", _) => {
+                Json(json!({"version": "1", "cassandra": up, "problem": null, "waiting": 0})).into_response()
+            }
+            (_, None) if !up => {
+                (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"errors": ["no database"]}))).into_response()
+            }
+            _ => Json(json!({"streams": []})).into_response(),
+        });
+        tokio::spawn(async move { axum::serve(l, addon).await.unwrap() });
+        let app = app(Some(Events::new(url, TOKEN.clone(), Err("".into())))).await;
+        for path in ["/api/v1/alarms/active", "/api/v1/events/query"] {
+            let (s, v) = call(&app, "admin", "POST", path, json!({"partial": true})).await;
+            assert_eq!((s, &v["partial"], v["problem"].is_string()), (200, &json!(!up), !up), "{path}: {v}");
+        }
+        let alarms = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "list_open_alarms"}});
+        let (_, r) = call(&app, "admin", "POST", "/mcp", alarms).await;
+        assert_eq!(r["result"]["isError"], json!(!up), "{r}");
+    }
+}
+
 #[tokio::test]
 async fn events_over_grpc() {
     use kairox_api::connector::{ConnectorOptions, ConnectorService, serve};
@@ -457,4 +501,81 @@ async fn waiting_events_get_a_copy_on_another_server() {
     let (_, v) = call(&b.app, "admin", "POST", "/api/v1/events", waits).await;
     assert_eq!((&v["copied_to"], &v["not_copied"]), (&Value::Null, &Value::Null));
     assert_eq!(a.requests(), na + 1);
+}
+
+/// The tools of `/mcp` ask the same routes, so the same rules hold.
+#[tokio::test]
+async fn assistants_read_events_and_alarms() {
+    let t = start(&TOKEN).await;
+    t.user("reader", "event:boiler*", "read").await;
+    let tool = async |app: &Router, name: &str, args: Value| {
+        let body =
+            json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": args}});
+        let (s, r) = call(app, "reader", "POST", "/mcp", body).await;
+        assert_eq!(s, 200, "{r}");
+        let text = r["result"]["content"][0]["text"].as_str().unwrap().to_string();
+        if r["result"]["isError"] == true { Err(text) } else { Ok(serde_json::from_str::<Value>(&text).unwrap()) }
+    };
+    let ist = "Asia/Kolkata";
+
+    let args = json!({"text": "pump", "sources": "P7", "severity_min": 200, "start": "2026-12-29", "end": "2026-12-30", "time_zone": ist});
+    let r = tool(&t.app, "search_events", args).await.unwrap();
+    assert_eq!(
+        r["events"],
+        json!([{"stream": "boiler01", "time": "2026-12-29T14:00:00+05:30", "message": "Pump stopped", "user": "asha"}])
+    );
+    assert_eq!((&r["after"], &r["partial"]), (&json!("k1"), &json!("Cassandra can't be reached")));
+    let (_, path, asked) = t.last();
+    let f = &asked["filter"];
+    assert_eq!((path.as_str(), &f["streams"], &f["sources"]), ("/events/query", &json!(["boiler01"]), &json!(["P7"])));
+    assert_eq!((&f["from"], &f["to"]), (&json!(1_798_482_600_000_000_i64), &json!(1_798_569_000_000_999_i64)));
+    let r = tool(&t.app, "search_events", json!({})).await.unwrap();
+    assert_eq!(r["note"], "no events match in this time range; the streams are boiler01", "not the secret one");
+    assert!(t.seen.lock().unwrap().iter().rev().any(|s| s.1 == "/events/query" && s.2["filter"].get("to").is_none()));
+
+    let r = tool(&t.app, "list_open_alarms", json!({"time_zone": ist})).await.unwrap();
+    assert_eq!(
+        r["alarms"],
+        json!([{"stream": "boiler01", "alarm": "T.High", "active": true, "active_since": "2026-12-29T14:00:00+05:30"}])
+    );
+    assert_eq!(r["open"], 1);
+    assert!(r["set_aside"].as_str().unwrap().starts_with("2 more"), "{r}");
+    let r = tool(&t.app, "list_open_alarms", json!({"include_set_aside": true, "only_unacknowledged": true}))
+        .await
+        .unwrap();
+    assert_eq!((&r["open"], r.get("set_aside")), (&json!(3), None));
+    assert!(r["truncated"].as_str().unwrap().starts_with("1 of 3"), "{r}");
+    assert_eq!(t.last().2["filter"]["state"], json!({"acknowledged": false}));
+
+    let one = |stream: &str| json!({"stream": stream, "alarm": "T.High", "time_zone": ist});
+    let r = tool(&t.app, "alarm_history", one("boiler01")).await.unwrap();
+    assert_eq!(
+        (&r["times_active"], &r["seconds_active_total"], &r["seconds_active_longest"]),
+        (&json!(3), &json!(900.0), &json!(600.0))
+    );
+    assert_eq!(r["occurrences"][1]["cleared"], "2026-12-29T14:10:00+05:30", "the newest first");
+    assert!(r["note"].as_str().unwrap().contains("had not ended"), "{r}");
+    assert_eq!(r["steps"], json!([{"action": "cleared", "time": "2026-12-29T14:10:00+05:30"}]));
+
+    let n = t.requests();
+    for (name, args) in [
+        ("search_events", json!({"streams": ["boiler01", "secret"]})),
+        ("list_open_alarms", json!({"streams": "secret"})),
+        ("alarm_history", one("secret")),
+    ] {
+        let e = tool(&t.app, name, args).await.unwrap_err();
+        assert!(e.contains("403"), "{name}: {e}");
+    }
+    assert_eq!(t.requests(), n, "refused before the add-on is asked");
+    let e = tool(&t.app, "search_events", json!({"start": "2026-12-30", "end": "2026-12-29"})).await.unwrap_err();
+    assert!(e.contains("before start"), "{e}");
+
+    // Without the add-on the tools say what is missing.
+    let (app, _, security) = parts(None).await;
+    let bare = T { app, api: t.api.clone(), security, seen: t.seen.clone() };
+    bare.user("reader", "event:*", "read").await;
+    for (name, args) in [("search_events", json!({})), ("list_open_alarms", json!({})), ("alarm_history", one("a"))] {
+        let e = tool(&bare.app, name, args).await.unwrap_err();
+        assert!(e.contains("KairoX Events is not installed"), "{name}: {e}");
+    }
 }
