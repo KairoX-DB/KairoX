@@ -1041,6 +1041,56 @@ async fn existing_installation_keeps_its_schedules() {
     assert_eq!(jobs.daily_compression().map(|d| d.on), Some(true));
 }
 
+#[tokio::test]
+async fn every_data_type_survives_export_and_import() {
+    use kairox_core::{Array, DataType};
+    use kairox_storage::type_locks::TypeLocks;
+    let array = |a: Array| Value::Array(a.into());
+    let points = vec![
+        Point::new(T0, array(Array::Long(vec![1, -2, 3]))),
+        Point::with_quality(T0 + 1, array(Array::Double(vec![1.0, 2.5])), Quality::Bad).at_server(Some(T0 + 9)),
+        Point::new(T0 + 2, Value::text("RUNNING")),
+        Point::new(T0 + 3, Value::Bool(true)),
+        Point::new(T0 + 4, Value::Double(5.0)),
+    ];
+    for format in [Format::Jsonl, Format::Csv, Format::Parquet] {
+        let dir = tempfile::tempdir().unwrap();
+        let src: Arc<dyn Storage> = Arc::new(MemoryStore::new());
+        let batch = WriteBatch { name: "mixed".into(), tags: tags(&[("site", "p1")]), points: points.clone() };
+        src.write(vec![batch]).await.unwrap();
+        let jobs = jobs_on(src.clone(), dir.path()).await;
+        let spec = ExportSpec {
+            metrics: vec!["mixed".into()],
+            start: T0 - DAY,
+            end: Some(T0 + DAY),
+            format,
+            ..Default::default()
+        };
+        let job = jobs.submit(JobSpec::Export(spec), "admin").await.unwrap();
+        let job = finish(&jobs, &job.id).await;
+        assert_eq!(job.status, Status::Succeeded, "{:?}", job.error);
+        let data = jobs.file(&job.id, &job.files[0].name).unwrap();
+
+        for locked in [false, true] {
+            let dst: Arc<dyn Storage> = Arc::new(MemoryStore::new());
+            let to = jobs_on(dst.clone(), &dir.path().join(format!("dst-{locked}"))).await;
+            if locked {
+                let l = TypeLocks::new(dst.clone());
+                l.store_lock("mixed", DataType::Array).await.unwrap();
+                to.set_type_locks(Arc::new(l));
+            }
+            let (id, d) = to.new_id().unwrap();
+            std::fs::copy(&data, d.join(UPLOAD)).unwrap();
+            to.submit_with_id(id.clone(), JobSpec::Import(ImportSpec::default()), "admin").await.unwrap();
+            let job = finish(&to, &id).await;
+            assert_eq!(job.status, Status::Succeeded, "{:?}", job.error);
+            let n = if locked { 2 } else { 5 };
+            assert_eq!(dump(&dst).await[0].2, points[..n], "{format:?} locked: {locked}");
+            assert_eq!(job.summary.as_ref().unwrap()["rejected"], 5 - n, "{:?}", job.summary);
+        }
+    }
+}
+
 /// Events in memory, by stream; pages of two.
 #[derive(Default)]
 struct Shelf {

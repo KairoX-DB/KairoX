@@ -14,6 +14,7 @@
 
 use crate::agg::{Aggregator, RangeKind, reduce};
 use crate::time::{Buckets, floor_to};
+use crate::types::Types;
 use kairox_core::{Quality, Value};
 use kairox_storage::stream::Chunk;
 
@@ -43,6 +44,9 @@ pub struct Fold {
     out: Vec<(i64, Value)>,
     /// Points seen, those of bad quality included.
     pub read: u64,
+    /// Types of the points used. With several the series has more than one
+    /// result ([`crate::types`]), which this cannot make.
+    pub types: Types,
 }
 
 impl Fold {
@@ -59,6 +63,7 @@ impl Fold {
             held: Vec::new(),
             out: Vec::new(),
             read: 0,
+            types: Types::default(),
         })
     }
 
@@ -66,11 +71,19 @@ impl Fold {
     pub fn push(&mut self, chunk: Chunk) {
         self.read += chunk.len() as u64;
         match chunk {
-            Chunk::Longs(ts, v) => self.numbers(&ts, &v, |v| *v as f64, |v| Value::Long(*v)),
-            Chunk::Doubles(ts, v) => self.numbers(&ts, &v, |v| *v, |v| Value::Double(*v)),
+            Chunk::Longs(ts, v) => {
+                self.types.add(&Value::Long(0));
+                self.numbers(&ts, &v, |v| *v as f64, |v| Value::Long(*v))
+            }
+            Chunk::Doubles(ts, v) => {
+                self.types.add(&Value::Double(0.0));
+                self.numbers(&ts, &v, |v| *v, |v| Value::Double(*v))
+            }
             Chunk::Points(points) => {
                 for p in points {
-                    if p.quality != Quality::Bad && (self.takes_text || p.value.is_numeric()) {
+                    let usable = p.value.is_numeric() || self.takes_text && !matches!(p.value, Value::Array(_));
+                    if usable && p.quality != Quality::Bad {
+                        self.types.add(&p.value);
                         self.numbers(&[p.ts], &[p.value], Value::as_f64, Value::clone);
                     }
                 }

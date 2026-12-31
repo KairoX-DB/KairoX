@@ -333,6 +333,7 @@ fn value_json(v: Value) -> serde_json::Value {
         Value::Double(d) => json!(d),
         Value::Bool(b) => json!(b),
         Value::Text(t) => json!(&*t),
+        Value::Array(a) => json!(&*a),
     }
 }
 
@@ -348,6 +349,8 @@ pub(crate) fn value_text(v: Value) -> String {
         Value::Double(d) => format!("{d:?}"),
         Value::Bool(b) => b.to_string(),
         Value::Text(t) => t.to_string(),
+        // As in JSON, "[1,2.5]": the import reads it back.
+        Value::Array(a) => serde_json::to_string(&*a).expect("json"),
     }
 }
 
@@ -429,6 +432,7 @@ pub(crate) mod parquet_out {
         OPTIONAL BOOLEAN value_bool;
         OPTIONAL BYTE_ARRAY value_text (UTF8);
         OPTIONAL INT64 server_timestamp (TIMESTAMP(MILLIS,true));
+        OPTIONAL BYTE_ARRAY value_array (JSON);
     }";
 
     const ROW_GROUP: usize = 128 * 1024;
@@ -452,6 +456,9 @@ pub(crate) mod parquet_out {
         text_def: Vec<i16>,
         server: Vec<i64>,
         server_def: Vec<i16>,
+        /// JSON text, "[1,2.5]".
+        array: Vec<ByteArray>,
+        array_def: Vec<i16>,
     }
 
     pub struct ParquetOut {
@@ -479,6 +486,7 @@ pub(crate) mod parquet_out {
                 self.c.tags.push(t.clone());
                 self.c.ts.push(p.ts);
                 self.c.value.push(p.value.as_f64());
+                self.c.array_def.push(i16::from(matches!(p.value, Value::Array(_))));
                 let (l, b, t) = match &p.value {
                     Value::Long(i) => {
                         self.c.long.push(*i);
@@ -492,6 +500,10 @@ pub(crate) mod parquet_out {
                     Value::Text(s) => {
                         self.c.text.push(ByteArray::from(&**s));
                         (0, 0, 1)
+                    }
+                    Value::Array(a) => {
+                        self.c.array.push(ByteArray::from(serde_json::to_string(&**a).expect("json").as_str()));
+                        (0, 0, 0)
                     }
                 };
                 self.c.long_def.push(l);
@@ -526,7 +538,8 @@ pub(crate) mod parquet_out {
                     5 => col.typed::<ByteArrayType>().write_batch(&c.quality, None, None),
                     6 => col.typed::<BoolType>().write_batch(&c.bool, Some(&c.bool_def), None),
                     7 => col.typed::<ByteArrayType>().write_batch(&c.text, Some(&c.text_def), None),
-                    _ => col.typed::<Int64Type>().write_batch(&c.server, Some(&c.server_def), None),
+                    8 => col.typed::<Int64Type>().write_batch(&c.server, Some(&c.server_def), None),
+                    _ => col.typed::<ByteArrayType>().write_batch(&c.array, Some(&c.array_def), None),
                 }
                 .map_err(pq)?;
                 col.close().map_err(pq)?;

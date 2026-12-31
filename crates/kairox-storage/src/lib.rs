@@ -22,6 +22,7 @@ pub mod memory;
 pub mod records;
 pub mod scope;
 pub mod stream;
+pub mod type_locks;
 
 use async_trait::async_trait;
 use kairox_core::{Point, Result, Tags, Timestamp, WriteBatch};

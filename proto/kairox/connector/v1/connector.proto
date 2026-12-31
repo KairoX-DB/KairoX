@@ -95,6 +95,13 @@ enum Quality {
   QUALITY_BAD = 2;
 }
 
+// The numbers of an array value: whole numbers in `longs`, or decimals in
+// `doubles`, never both.
+message NumberArray {
+  repeated sint64 longs = 1;
+  repeated double doubles = 2;
+}
+
 message Point {
   // Source (device) time, milliseconds since the Unix epoch.
   int64 timestamp_ms = 1;
@@ -104,6 +111,9 @@ message Point {
     bool bool_value = 6;
     // A text or state value such as "RUNNING", at most 65,536 bytes.
     string string_value = 7;
+    // A one-dimensional array of 1 to 65,536 numbers. Send it only to a node
+    // whose handshake lists the capability "arrays".
+    NumberArray array_value = 8;
   }
   Quality quality = 4;
   // Arrival time at the connector (the server timestamp), ms since the
@@ -169,7 +179,9 @@ message WriteAck {
     OK = 0;
     // Not stored, try again later: storage unavailable or log full.
     RETRY = 1;
-    // Invalid; sending it again will not help. `message` says why.
+    // Invalid; sending it again will not help. `message` says why. Nothing
+    // was stored, unless `points` is above 0: then only the values of a type
+    // their metric is locked against were refused, and the others stored.
     REJECTED = 2;
   }
   uint64 sequence = 1;

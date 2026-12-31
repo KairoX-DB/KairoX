@@ -25,6 +25,7 @@ pub mod group;
 pub mod historian;
 pub mod rollup;
 pub mod time;
+mod types;
 
 use across::{Across, Combined};
 use agg::{Aggregator, AggregatorSpec, is_gap};
@@ -433,42 +434,65 @@ async fn fold_metric<S: Storage + ?Sized>(
     }
     let counted = std::sync::atomic::AtomicU64::new(0);
     let counted = &counted;
+    // It is all read again, and counted again.
+    let uncount = || {
+        let n = counted.load(std::sync::atomic::Ordering::Relaxed);
+        read.read_points.fetch_sub(n, std::sync::atomic::Ordering::Relaxed);
+    };
+    // A series with several types has several results ([`types`]).
+    let mixed = std::sync::atomic::AtomicBool::new(false);
+    let mixed = &mixed;
     let reads: Vec<_> = streams
         .into_iter()
         .map(|mut s| async move {
             let Some(mut f) = Fold::new(first, start) else { return Ok(None) };
             while let Some(chunks) = s.chunks.next().await {
+                if mixed.load(std::sync::atomic::Ordering::Relaxed) {
+                    return Ok(None);
+                }
                 let had = f.read;
                 chunks?.into_iter().for_each(|c| f.push(c));
                 counted.fetch_add(f.read - had, std::sync::atomic::Ordering::Relaxed);
                 read.count_streamed(f.read - had)?;
+                if f.types.several() {
+                    mixed.store(true, std::sync::atomic::Ordering::Relaxed);
+                }
             }
+            let types = f.types;
             let points = f.read;
             let mut values = f.finish();
             if across.is_empty() {
-                return Ok(Some((s.tags, points, values)));
+                return Ok(Some((s.tags, points, types, values)));
             }
             for a in rest {
                 values = a.apply(&values, start, end);
             }
-            Ok::<_, QueryError>(Some((s.tags, points, values)))
+            Ok::<_, QueryError>(Some((s.tags, points, types, values)))
         })
         .collect();
     let folded: Vec<_> = match futures::stream::iter(reads).buffered(SERIES_AT_ONCE).try_collect().await {
         Ok(f) => f,
         Err(QueryError::Storage(kairox_core::Error::Unavailable(_))) => {
-            // It is all read again, and counted again.
-            let n = counted.load(std::sync::atomic::Ordering::Relaxed);
-            read.read_points.fetch_sub(n, std::sync::atomic::Ordering::Relaxed);
+            uncount();
             return Ok(None);
         }
         Err(e) => return Err(e),
     };
+    // Series of one group may differ too.
+    let mut group_types: BTreeMap<Vec<Option<String>>, types::Types> = BTreeMap::new();
+    for (tags, _, t, _) in folded.iter().flatten() {
+        let g = group_types.entry(key_of(tags)).or_default();
+        *g = g.union(*t);
+    }
+    if mixed.load(std::sync::atomic::Ordering::Relaxed) || group_types.values().any(|t| t.several()) {
+        uncount();
+        return Ok(None);
+    }
     if let Some((c, range, _)) = &read.cache {
         c.remove(&cache::CacheKey { metric: m.name.clone(), range: range.clone(), filter: filter.clone() });
     }
     let mut groups = FoldedGroups::new();
-    for (tags, points, values) in folded.into_iter().flatten().filter(|f| f.1 > 0) {
+    for (tags, points, _, values) in folded.into_iter().flatten().filter(|f| f.1 > 0) {
         let g = match groups.entry(key_of(&tags)) {
             Entry::Occupied(e) => e.into_mut(),
             Entry::Vacant(e) => e.insert(FoldedGroup {
@@ -522,7 +546,7 @@ async fn run_metric<S: Storage + ?Sized>(
                     answers.values(&tags, group_by.clone(), rendered(values, desc));
                 }
             } else {
-                answers.combined(&g.key, &tags, group_by, Combined::of(g.series.into_iter()));
+                answers.combined(&g.key, &tags, group_by, Combined::of(g.series.into_iter()), true);
             }
         }
         return answers.finish(store, sample_size, read.saves).await;
@@ -587,12 +611,32 @@ async fn run_metric<S: Storage + ?Sized>(
         for (sub_key, points) in group::split(groupers, points) {
             let mut group_by: Vec<J> = groupers.iter().zip(&sub_key).map(|(gr, k)| gr.describe(*k)).collect();
             group_by.extend(group_by_tail(&group_tags, &g.key));
+            let mut present = types::Types::default();
+            for p in points.iter().filter(|p| aggs.is_empty() || p.3 != Quality::Bad) {
+                present.add(&p.2);
+            }
+            let results = types::results(aggs, present);
             if !across.is_empty() {
-                answers.combined(&g.key, &tags, group_by, Combined::new(aggs, points, start, end));
+                for (i, of) in results.into_iter().enumerate() {
+                    let c = Combined::new(aggs, &points, of, start, end);
+                    answers.combined(&g.key, &tags, group_by.clone(), c, i == 0);
+                }
                 continue;
             }
-            let values = render(m, aggs, &g.key, points, start, end, desc, &mut answers.saves);
-            answers.values(&tags, group_by, values);
+            if aggs.is_empty() {
+                for values in plain(m, points, &results, desc) {
+                    answers.values(&tags, group_by.clone(), values);
+                }
+                continue;
+            }
+            for (i, (values, breaks)) in inputs(m, points, &results).into_iter().enumerate() {
+                // `save_as` keeps one value per time, so only the first
+                // type's result (the numbers, when there are any) is saved.
+                let mut dropped = Vec::new();
+                let saves = if i == 0 { &mut answers.saves } else { &mut dropped };
+                let values = run_chain(m, aggs, &g.key, values, &breaks, start, end, saves);
+                answers.values(&tags, group_by.clone(), rendered(values, desc));
+            }
         }
     }
     answers.finish(store, sample_size, read.saves).await
@@ -612,8 +656,16 @@ impl<'a> Answers<'a> {
         Answers { plan, desc, results: Vec::new(), saves: Vec::new() }
     }
 
-    /// One result per `across_series` aggregator.
-    fn combined(&mut self, key: &BTreeMap<String, String>, tags: &Map<String, J>, group_by: Vec<J>, mut c: Combined) {
+    /// One result per `across_series` aggregator. `save_as`: write what a
+    /// `save_as` aggregator asks for.
+    fn combined(
+        &mut self,
+        key: &BTreeMap<String, String>,
+        tags: &Map<String, J>,
+        group_by: Vec<J>,
+        mut c: Combined,
+        save_as: bool,
+    ) {
         let MetricPlan { query: m, aggs, across, .. } = self.plan;
         if let Some(limit) = m.limit {
             c.limit(limit, self.desc);
@@ -624,7 +676,7 @@ impl<'a> Answers<'a> {
         }
         for a in across {
             let values = c.values(*a);
-            for agg in aggs {
+            for agg in aggs.iter().filter(|_| save_as) {
                 save(m, agg, key, Some(*a), &values, &mut self.saves);
             }
             self.results.push(object([
@@ -690,50 +742,52 @@ fn object<const N: usize>(fields: [(&str, J); N]) -> J {
     J::Object(fields.into_iter().map(|(k, v)| (k.to_string(), v)).collect())
 }
 
-/// Run the aggregator chain on one group's points (collecting `save_as`
-/// writes) and render the values.
-#[allow(clippy::too_many_arguments)]
-fn render(
-    m: &MetricQuery,
-    aggs: &[Aggregator],
-    group_key: &BTreeMap<String, String>,
-    points: Vec<group::Pt>,
-    start: i64,
-    end: i64,
-    desc: bool,
-    saves: &mut Vec<WriteBatch>,
-) -> Vec<J> {
-    if aggs.is_empty() {
-        let mut out: Vec<J> = points
-            .into_iter()
-            .map(|(t, _, v, q, st)| {
-                if m.include_server_time {
-                    json!([t, v, q.as_str(), st])
-                } else if m.include_quality {
-                    json!([t, v, q.as_str()])
-                } else {
-                    json!([t, v])
-                }
-            })
-            .collect();
-        if desc {
-            out.reverse();
-        }
-        return out;
+/// One group's points as they were stored, per result.
+fn plain(m: &MetricQuery, points: Vec<group::Pt>, results: &[types::Types], desc: bool) -> Vec<Vec<J>> {
+    let mut out: Vec<Vec<J>> = vec![Vec::new(); results.len()];
+    if let [all] = &mut out[..] {
+        all.reserve(points.len());
     }
+    for (t, _, v, q, st) in points {
+        let Some(i) = results.iter().position(|r| r.has(&v)) else { continue };
+        out[i].push(if m.include_server_time {
+            json!([t, v, q.as_str(), st])
+        } else if m.include_quality {
+            json!([t, v, q.as_str()])
+        } else {
+            json!([t, v])
+        });
+    }
+    if desc {
+        out.iter_mut().for_each(|o| o.reverse());
+    }
+    out
+}
+
+/// What the aggregator chain works on for one result: the good values, and
+/// the times of bad ones.
+type Input = (Vec<(i64, Value)>, Vec<i64>);
+
+/// One group's points split into the input of each result.
+fn inputs(m: &MetricQuery, points: Vec<group::Pt>, results: &[types::Types]) -> Vec<Input> {
     // Where several series share a group, or a grouper split the points, a bad
     // value does not mean that nothing is known at that time.
     let one_series = m.group_by.iter().all(|g| g.name == "tag") && points.windows(2).all(|w| w[0].1 == w[1].1);
     let mut breaks = Vec::new();
-    let mut values = Vec::with_capacity(points.len());
+    let mut values: Vec<Vec<(i64, Value)>> = vec![Vec::new(); results.len()];
+    if let [all] = &mut values[..] {
+        all.reserve(points.len());
+    }
     for (t, _, v, quality, _) in points {
         if quality != Quality::Bad {
-            values.push((t, v));
+            if let Some(i) = results.iter().position(|r| r.has(&v)) {
+                values[i].push((t, v));
+            }
         } else if one_series {
             breaks.push(t);
         }
     }
-    rendered(run_chain(m, aggs, group_key, values, &breaks, start, end, saves), desc)
+    values.into_iter().map(|v| (v, breaks.clone())).collect()
 }
 
 /// Run `aggs` in order ([`agg::run`]), collecting `save_as` writes.

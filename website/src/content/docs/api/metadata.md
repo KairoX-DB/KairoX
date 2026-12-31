@@ -48,7 +48,8 @@ it matches: the metric, the tag filter and the time range. Aggregators,
 curl -X DELETE localhost:8080/api/v1/metric/boiler.temp
 ```
 
-Removes the metric, all its series and points. Answers `204`.
+Removes the metric, all its series and points, and its
+[type lock](../../guides/data-types/#lock-a-metric-to-one-type). Answers `204`.
 
 ## Metadata store
 

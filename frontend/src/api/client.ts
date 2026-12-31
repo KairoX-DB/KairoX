@@ -12,8 +12,8 @@ type Schemas = components['schemas']
 export type Quality = Schemas['Quality']
 
 /** `[timestamp, value]`, or with `include_quality` `[timestamp, value, quality]`. */
-/** A value: a number, a boolean, or text (a string or a named state). */
-export type PointValue = number | boolean | string | null
+/** A value: a number, a boolean, text (a string or a named state), or an array of numbers. */
+export type PointValue = number | boolean | string | number[] | null
 export type DataPoint = [timestamp: number, value: PointValue, quality?: Quality]
 
 export interface RelativeTime {
@@ -244,6 +244,8 @@ export type AssetInput = Schemas['AssetInput']
 export type Asset = Omit<Schemas['Asset'], 'path'> & { path: string; children: number }
 export type AssetDetail = Omit<Schemas['Asset'], 'path'> & { path: string; children: Schemas['AssetChild'][] }
 export type AssetValue = Schemas['AssetValue']
+export type DataType = Schemas['DataType']
+export type TypeLock = { metric: string; type: DataType }
 export type CompressionMode = Schemas['CompressionMode']
 export type CompressionRule = Schemas['CompressionRule']
 export type CompressionStats = Schemas['CompressionStats']
@@ -538,6 +540,10 @@ export const api = {
   putCompressionRule: (r: CompressionRule) => request<CompressionRule>('/api/v1/compression/rules', post(r)),
   deleteCompressionRule: (metric: string) =>
     request<void>(`/api/v1/compression/rules/${encodeURIComponent(metric)}`, { method: 'DELETE' }),
+  typeLocks: () => request<{ locks: TypeLock[] }>('/api/v1/type-locks').then((r) => r.locks),
+  lockType: (l: TypeLock) => request<TypeLock>('/api/v1/type-locks', post(l)),
+  unlockType: (metric: string) =>
+    request<void>(`/api/v1/type-locks/${encodeURIComponent(metric)}`, { method: 'DELETE' }),
   compressionStats: () => request<CompressionStats>('/api/v1/compression/stats'),
   alerts: (state: 'active' | 'history' | 'all' = 'active', limit = 200) =>
     request<AlertList>(`/api/v1/alerts?state=${state}&limit=${limit}`),

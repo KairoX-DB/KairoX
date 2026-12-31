@@ -98,6 +98,26 @@ async fn invalid_batches_are_rejected_not_retried() {
 }
 
 #[tokio::test]
+async fn arrays_and_type_locks() {
+    use kairox_connector_sdk::Array;
+    let store = Arc::new(MemoryStore::new());
+    let node = start(store.clone(), AccessMode::Passwordless, None).await;
+    node.api.type_locks().apply("temp", Some(kairox_core::DataType::Number));
+    let client = Client::connect(cfg(&node)).await.unwrap();
+    let waveform = Value::Array(Array::Double(vec![0.5, 1.0]).into());
+    client.send(Sample::new("waveform", 1, waveform.clone()).tag("h", "a")).await.unwrap();
+    client.flush().await.unwrap();
+    assert_eq!(scan(&store, "waveform").await[0].points, vec![Point::new(1, waveform)]);
+    // One batch: the good value is stored, the wrong one refused.
+    client.send(Sample::new("temp", 1, Value::Long(5)).tag("h", "a")).await.unwrap();
+    client.send(Sample::new("temp", 2, Value::Text("ERROR".into())).tag("h", "a")).await.unwrap();
+    client.flush().await.unwrap();
+    assert_eq!(scan(&store, "temp").await[0].points, vec![Point::new(1, Value::Long(5))]);
+    let e = client.last_error().unwrap();
+    assert!(e.contains(r#"locked to number: the string "ERROR" at 2 was refused"#), "{e}");
+}
+
+#[tokio::test]
 async fn api_keys_are_required_in_authenticated_mode() {
     let store = Arc::new(MemoryStore::new());
     let node = start(store.clone(), AccessMode::Authenticated, None).await;

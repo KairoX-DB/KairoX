@@ -243,7 +243,8 @@ pub fn read_pieces(rows: &[i64], start: Timestamp, end: Timestamp, slices: usize
 
 /// Row start of a timestamp (works for negative timestamps too).
 pub fn row_time(ts: Timestamp) -> i64 {
-    ts - ts.rem_euclid(ROW_WIDTH)
+    // `i64::MIN` means "from the beginning" and must not wrap around.
+    ts.saturating_sub(ts.rem_euclid(ROW_WIDTH))
 }
 
 /// Stable id of a series: XXH3-64 of the metric and its sorted tags.
@@ -268,13 +269,15 @@ fn shard_of(id: i64) -> i32 {
 /// (8 bytes big endian), then the value. Flags: bits 0-3 the kind, bits
 /// 4-5 the quality (0 good, 1 uncertain, 2 bad). Values written before
 /// quality codes have 0 there and read as good. Kinds: 0 long and 1 double
-/// (8 bytes big endian), 2 boolean (1 byte), 3 text (UTF-8, the rest).
+/// (8 bytes big endian), 2 boolean (1 byte), 3 text (UTF-8, the rest),
+/// 4 array ([`kairox_core::array`], the rest; before 1.2 a server skips these).
 fn encode_value(p: &Point) -> Vec<u8> {
     let kind = match &p.value {
         Value::Long(_) => 0,
         Value::Double(_) => 1,
         Value::Bool(_) => 2,
         Value::Text(_) => 3,
+        Value::Array(_) => 4,
     };
     let st = if p.server_ts.is_some() { SERVER_TS } else { 0 };
     let mut b = Vec::with_capacity(17);
@@ -287,6 +290,7 @@ fn encode_value(p: &Point) -> Vec<u8> {
         Value::Double(d) => b.extend_from_slice(&d.to_be_bytes()),
         Value::Bool(x) => b.push(u8::from(*x)),
         Value::Text(t) => b.extend_from_slice(t.as_bytes()),
+        Value::Array(a) => b.extend_from_slice(&a.to_bytes()),
     }
     b
 }
@@ -313,6 +317,7 @@ fn decode_value(ts: i64, b: &[u8]) -> Option<Point> {
         1 => Value::Double(f64::from_be_bytes(rest.try_into().ok()?)),
         2 if rest.len() == 1 => Value::Bool(rest[0] != 0),
         3 => Value::text(std::str::from_utf8(rest).ok()?),
+        4 => Value::Array(kairox_core::Array::from_bytes(rest)?.into()),
         _ => return None,
     };
     Some(Point { ts, value, quality, server_ts })

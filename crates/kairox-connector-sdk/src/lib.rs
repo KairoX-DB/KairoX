@@ -27,6 +27,8 @@
 //! [`ClientConfig::buffer_points`] unacknowledged points, so a connector
 //! slows down instead of running out of memory while the node is down.
 
+mod array;
+
 pub mod proto {
     //! Code generated from `kairox/connector/v1/connector.proto`: messages,
     //! the client ([`connector_client`]) and the server trait
@@ -35,7 +37,7 @@ pub mod proto {
     tonic::include_proto!("kairox.connector.v1");
 }
 
-pub use kairox_core::{Quality, Tags, Timestamp, Value};
+pub use kairox_core::{Array, Quality, Tags, Timestamp, Value};
 
 use proto::connector_client::ConnectorClient;
 use serde::{Deserialize, Serialize};
@@ -107,6 +109,7 @@ impl Sample {
                 Value::Double(v) => proto::point::Value::DoubleValue(*v),
                 Value::Bool(v) => proto::point::Value::BoolValue(*v),
                 Value::Text(v) => proto::point::Value::StringValue(v.to_string()),
+                Value::Array(v) => proto::point::Value::ArrayValue(v.as_ref().into()),
             }),
             quality: match self.quality {
                 Quality::Good => proto::Quality::Good,
@@ -441,7 +444,7 @@ async fn handshake(grpc: &mut Grpc, cfg: &ClientConfig, shared: &Shared) -> Resu
         connector_version: cfg.connector_version.clone(),
         instance_id: cfg.instance_id.clone(),
         settings_schema: cfg.settings_schema.clone(),
-        capabilities: vec!["quality".into()],
+        capabilities: vec!["quality".into(), "arrays".into()],
     };
     let r = grpc.handshake(req).await?.into_inner();
     if r.api_version != API_VERSION {

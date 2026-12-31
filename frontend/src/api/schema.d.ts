@@ -1895,6 +1895,44 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/type-locks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The metrics locked to a data type. */
+        get: operations["type_locks"];
+        put?: never;
+        /**
+         * Lock a metric to a data type: values of any other type are refused, on every server. Admin only.
+         *     Only a metric that holds no data yet can be locked.
+         */
+        post: operations["put_type_lock"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/type-locks/{metric}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove a metric's type lock (the name URL-encoded). Stored values stay. Admin only. */
+        delete: operations["delete_type_lock"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/users": {
         parameters: {
             query?: never;
@@ -3056,8 +3094,8 @@ export interface components {
         };
         /**
          * @description `[timestamp_ms, value]` or `[timestamp_ms, value, quality]`. The value is a
-         *     number (or a numeric string), a boolean or text (any other string, such
-         *     as a state name); quality may also be an OPC UA StatusCode. A fourth
+         *     number (or a numeric string), a boolean, text (any other string, such as
+         *     a state name) or a flat array of 1 to 65,536 numbers; quality may also be an OPC UA StatusCode. A fourth
          *     element is the server timestamp (quality may then be `null`).
          * @example [
          *       1700000000000,
@@ -3065,6 +3103,8 @@ export interface components {
          *     ]
          */
         DataPoint: unknown[];
+        /** @enum {string} */
+        DataType: "number" | "bool" | "string" | "array";
         Errors: {
             errors: string[];
         };
@@ -3590,7 +3630,7 @@ export interface components {
              * @description Milliseconds since the epoch (single-point form).
              */
             timestamp?: number | null;
-            /** @description A number, a boolean or text. */
+            /** @description A number, a boolean, text or a flat array of numbers. */
             value: Record<string, never>;
             quality?: components["schemas"]["Quality"] | null;
             /**
@@ -3600,7 +3640,7 @@ export interface components {
             server_timestamp?: number | null;
             /**
              * @description Fixes the type of every value: `string` (numeric strings stay text),
-             *     `boolean` (also 0, 1, "true", "false"), `long` or `double` (no text).
+             *     `boolean` (also 0, 1, "true", "false"), `long` or `double` (no text), `array`.
              *     Other types are ignored.
              */
             type?: string | null;
@@ -4678,6 +4718,20 @@ export interface components {
         SubjectKind: "user" | "group";
         /** @enum {string} */
         TimeUnit: "milliseconds" | "seconds" | "minutes" | "hours" | "days" | "weeks" | "months" | "years";
+        /**
+         * @description A metric that accepts values of one data type only.
+         * @example {
+         *       "metric": "line1.energy.kwh",
+         *       "type": "number"
+         *     }
+         */
+        TypeLock: {
+            metric: string;
+            type?: components["schemas"]["DataType"] | null;
+        };
+        TypeLocks: {
+            locks: components["schemas"]["TypeLock"][];
+        };
         UpdatedKey: {
             key: components["schemas"]["ApiKey"];
         };
@@ -9093,6 +9147,110 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Results"];
+                };
+            };
+        };
+    };
+    type_locks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TypeLocks"];
+                };
+            };
+        };
+    };
+    put_type_lock: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TypeLock"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TypeLock"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Errors"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Errors"];
+                };
+            };
+            /** @description The metric holds data, or is locked to another type */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Errors"];
+                };
+            };
+            /** @description Storage is away, or a server did not confirm; nothing was locked */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Errors"];
+                };
+            };
+        };
+    };
+    delete_type_lock: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                metric: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Errors"];
                 };
             };
         };

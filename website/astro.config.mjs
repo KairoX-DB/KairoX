@@ -100,6 +100,7 @@ export default defineConfig({
           items: [
             { label: 'Query Explorer', slug: 'guides/query-explorer' },
             { label: 'Per series and across series', slug: 'guides/across-series' },
+            { label: 'Data types and type locks', slug: 'guides/data-types' },
             { label: 'Compression', slug: 'guides/compression' },
             { label: 'Beast mode', slug: 'guides/beast-mode' },
             { label: 'Roll-ups', slug: 'guides/rollups' },

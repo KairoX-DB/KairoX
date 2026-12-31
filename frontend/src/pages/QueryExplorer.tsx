@@ -40,10 +40,13 @@ import {
   newGroup,
   qualityFlags,
   legendNames,
+  onlyArrays,
+  drawn as drawnResults,
+  arrayText,
   rawValues,
   type Range,
   rangeLabel,
-  seriesLabel,
+  seriesLabels,
   seriesTaking,
   type TagRow,
   type Unit,
@@ -589,10 +592,11 @@ function NoteDialog(props: { metric: string; defaultTime?: number; onClose: () =
   )
 }
 
-/** A table cell: text and booleans as they are, numbers formatted. */
+/** A table cell: text and booleans as they are, numbers formatted, the start of an array. */
 function cell(raw: PointValue | undefined, y: number | null): string {
   if (typeof raw === 'string') return raw
   if (typeof raw === 'boolean') return String(raw)
+  if (Array.isArray(raw)) return arrayText(raw)
   return y == null ? '' : y.toLocaleString(undefined, { maximumFractionDigits: 3 })
 }
 
@@ -736,7 +740,7 @@ export default function QueryExplorer() {
   const results = useMemo(() => result?.results ?? [], [result])
   const data = useMemo(() => alignSeries(results), [results])
   const series = useMemo<SeriesStyle[]>(
-    () => results.map((r) => ({ label: seriesLabel(r), area: view === 'Area' })),
+    () => seriesLabels(results).map((label) => ({ label, area: view === 'Area' })),
     [results, view],
   )
   const lines = useMemo(() => legendNames(results), [results])
@@ -786,6 +790,10 @@ export default function QueryExplorer() {
     [notes.data, events],
   )
   const points = data[0].length
+  // Arrays have no line to draw.
+  const table = view === 'Table' || onlyArrays(results)
+  const drawnLines = drawnResults(results).filter(Boolean).length
+  const held = results.reduce((n, r) => n + r.values.length, 0)
   const summary = useMemo(() => {
     let n = 0
     let sum = 0
@@ -1122,13 +1130,13 @@ export default function QueryExplorer() {
           {run.data && <Help topic="queryEvents" />}
           <div role="group" aria-label="Chart style" className="kx-seg big">
             {(['Line', 'Area', 'Table'] as View[]).map((v) => (
-              <button key={v} type="button" className={view === v ? 'on' : ''} onClick={() => setView(v)}>
+              <button key={v} type="button" className={(table ? 'Table' : view) === v ? 'on' : ''} onClick={() => setView(v)}>
                 {v}
               </button>
             ))}
           </div>
         </div>
-        {ev.on && points > 0 && view !== 'Table' && <ChartEvents ev={ev} />}
+        {ev.on && points > 0 && !table && <ChartEvents ev={ev} />}
         {run.data?.response.partial && (
           <Alert variant="warning" className="mb-2">
             Storage could not be reached: these are only the points still waiting in the write-ahead log. Older
@@ -1150,7 +1158,7 @@ export default function QueryExplorer() {
           </div>
         )}
         {result && points === 0 && <div className="kx-empty">No data in this time range.</div>}
-        {result && points > 0 && view !== 'Table' && (
+        {result && points > 0 && !table && (
           <div className="kx-chart-with-event">
             <TimeChart
               data={data}
@@ -1164,7 +1172,7 @@ export default function QueryExplorer() {
             {shownEvent && <EventDetails e={shownEvent} close={() => setEvent(null)} />}
           </div>
         )}
-        {result && points > 0 && view === 'Table' && (
+        {result && points > 0 && table && (
           <div className="kx-table-wrap">
             <table className="table table-sm mb-0">
               <thead>
@@ -1213,7 +1221,7 @@ export default function QueryExplorer() {
               <div className="kx-stat-val">{result.sample_size.toLocaleString()}</div>
             </div>
             <div className="kx-chip">
-              <div className="kx-q-hint">Average of {results.length} {results.length === 1 ? 'line' : 'lines'}</div>
+              <div className="kx-q-hint">Average of {drawnLines} {drawnLines === 1 ? 'line' : 'lines'}</div>
               <div className="kx-stat-val">{summary.n ? num(summary.avg) : '–'}</div>
             </div>
             <div className="kx-chip">
@@ -1222,7 +1230,7 @@ export default function QueryExplorer() {
             </div>
             <div className="kx-chip">
               <div className="kx-q-hint">Values shown</div>
-              <div className="kx-stat-val">{summary.n.toLocaleString()}</div>
+              <div className="kx-stat-val">{(table ? held : summary.n).toLocaleString()}</div>
             </div>
             {taking && (
               <div className="kx-chip" title="How many series had a value in each time slot">

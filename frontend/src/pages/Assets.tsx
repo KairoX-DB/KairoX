@@ -30,7 +30,7 @@ import {
 import { useAuth } from '../auth.tsx'
 import { SubPageHeader } from '../components/SectionLayout.tsx'
 import TimeChart from '../components/TimeChart.tsx'
-import { DEFAULT_STATE, encodeState } from '../query/build.ts'
+import { arrayText, DEFAULT_STATE, encodeState } from '../query/build.ts'
 import { Help, HelpLabel } from '../components/Help.tsx'
 import type { HelpTopic } from '../help/topics.tsx'
 import { Select } from '../components/Select.tsx'
@@ -86,6 +86,7 @@ function parseTags(text: string): Record<string, string> {
 function formatValue(v: unknown) {
   if (typeof v === 'number') return Number.isInteger(v) ? String(v) : v.toPrecision(6).replace(/\.?0+$/, '')
   if (v == null) return '–'
+  if (Array.isArray(v)) return arrayText(v, 4)
   return String(v)
 }
 

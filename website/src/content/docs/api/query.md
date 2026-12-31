@@ -90,6 +90,8 @@ Raw queries return every value, good or not.
 - One entry in `queries` per metric in the request, in order.
 - `sample_size` counts the raw points read (after `limit`, as KairosDB does).
 - `tags` lists every tag value seen in the result's series.
+- A metric that holds several data types gives one result per type, numbers first
+  ([data types](../../guides/data-types/#one-metric-several-types)).
 - A metric with no matching data returns one result with empty `tags` and
   `values`.
 

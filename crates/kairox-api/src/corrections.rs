@@ -34,8 +34,11 @@ pub async fn correct(
             return errors(StatusCode::BAD_REQUEST, vec![format!("reason must be text of at most {MAX_REASON} bytes")]);
         }
     };
-    let batches = match kairox_ingest::json::parse(&body) {
-        Ok(b) => b,
+    let batches = match api.parse_points(&body).await {
+        Ok((_, refused)) if refused.points > 0 => {
+            return errors(StatusCode::BAD_REQUEST, crate::type_locks::refusal(refused, 0));
+        }
+        Ok((b, _)) => b,
         Err(e) => return errors(StatusCode::BAD_REQUEST, e),
     };
     if let Some(e) = batches.iter().find_map(|b| corrections::check_name(&b.name).err()) {

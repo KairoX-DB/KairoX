@@ -36,7 +36,7 @@ use utoipa::{OpenApi, ToSchema};
         list_limits, set_limits,
         get_settings, update_settings, reset_settings, settings_action, asset_levels, list_assets, create_asset,
         get_asset, update_asset, delete_asset, asset_values, compression_rules, put_compression_rule,
-        delete_compression_rule, compression_stats, compression_preview, list_alerts, acknowledge_alert,
+        delete_compression_rule, compression_stats, compression_preview, type_locks, put_type_lock, delete_type_lock, list_alerts, acknowledge_alert,
         get_alert_rules, put_alert_rules, reset_alert_rules
     ),
     components(schemas(
@@ -61,6 +61,7 @@ use utoipa::{OpenApi, ToSchema};
         AssetLevel, AssetLevelList, Binding, AssetInput, Asset, AssetList, AssetChild, AssetDetail,
         AssetDeleted, LatestValue, AssetValue, AssetValues, CompressionMode, CompressionRule, CompressionRules,
         CompressionMetricStats, CompressionStats, CompressionPreview, CompressionSample, CompressionPreviewResult,
+        DataType, TypeLock, TypeLocks,
         crate::alerts::Alert, crate::alerts::AlertEvent, crate::alerts::AlertState, crate::alerts::AlertRule,
         crate::alerts::Reading, crate::alerts::Severity, crate::alerts::Acknowledge, crate::alerts::RulesChange,
         AlertList, AlertRules, SignatureBlock, Signature, SecurityPolicy
@@ -127,8 +128,8 @@ pub enum Quality {
 }
 
 /// `[timestamp_ms, value]` or `[timestamp_ms, value, quality]`. The value is a
-/// number (or a numeric string), a boolean or text (any other string, such
-/// as a state name); quality may also be an OPC UA StatusCode. A fourth
+/// number (or a numeric string), a boolean, text (any other string, such as
+/// a state name) or a flat array of 1 to 65,536 numbers; quality may also be an OPC UA StatusCode. A fourth
 /// element is the server timestamp (quality may then be `null`).
 #[derive(Serialize, Deserialize, ToSchema)]
 #[schema(value_type = Vec<serde_json::Value>, example = json!([1700000000000i64, 42.5]))]
@@ -145,14 +146,14 @@ pub struct Metric {
     pub datapoints: Option<Vec<DataPoint>>,
     /// Milliseconds since the epoch (single-point form).
     pub timestamp: Option<i64>,
-    /// A number, a boolean or text.
+    /// A number, a boolean, text or a flat array of numbers.
     #[schema(value_type = Object, example = json!(42.5))]
     pub value: Option<J>,
     pub quality: Option<Quality>,
     /// Server timestamp of the single-point form, in ms.
     pub server_timestamp: Option<i64>,
     /// Fixes the type of every value: `string` (numeric strings stay text),
-    /// `boolean` (also 0, 1, "true", "false"), `long` or `double` (no text).
+    /// `boolean` (also 0, 1, "true", "false"), `long` or `double` (no text), `array`.
     /// Other types are ignored.
     #[serde(rename = "type")]
     pub kind: Option<String>,
@@ -2883,6 +2884,53 @@ fn compression_stats() {}
     responses((status = 200, body = CompressionPreviewResult), (status = 400, body = Errors)),
     security((), ("bearer" = []), ("basic" = [])))]
 fn compression_preview() {}
+
+// ---- type locks --------------------------------------------------------------
+
+#[derive(Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum DataType {
+    /// Whole and decimal numbers.
+    Number,
+    /// `true` or `false`.
+    Bool,
+    String,
+    /// A flat list of numbers.
+    Array,
+}
+
+/// A metric that accepts values of one data type only.
+#[derive(Serialize, Deserialize, ToSchema)]
+#[schema(example = json!({"metric": "line1.energy.kwh", "type": "number"}))]
+pub struct TypeLock {
+    pub metric: String,
+    /// Default `number`.
+    pub r#type: Option<DataType>,
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct TypeLocks {
+    pub locks: Vec<TypeLock>,
+}
+
+/// The metrics locked to a data type.
+#[utoipa::path(get, path = "/api/v1/type-locks", tag = "data",
+    responses((status = 200, body = TypeLocks)), security((), ("bearer" = []), ("basic" = [])))]
+fn type_locks() {}
+
+/// Lock a metric to a data type: values of any other type are refused, on every server. Admin only.
+/// Only a metric that holds no data yet can be locked.
+#[utoipa::path(post, path = "/api/v1/type-locks", tag = "data", request_body = TypeLock,
+    responses((status = 200, body = TypeLock), (status = 400, body = Errors), (status = 401, body = Errors),
+        (status = 409, description = "The metric holds data, or is locked to another type", body = Errors),
+        (status = 503, description = "Storage is away, or a server did not confirm; nothing was locked", body = Errors)),
+    security(("bearer" = []), ("basic" = [])))]
+fn put_type_lock() {}
+
+/// Remove a metric's type lock (the name URL-encoded). Stored values stay. Admin only.
+#[utoipa::path(delete, path = "/api/v1/type-locks/{metric}", tag = "data", params(("metric" = String, Path)),
+    responses((status = 204, description = "Removed"), (status = 404, body = Errors)), security(("bearer" = []), ("basic" = [])))]
+fn delete_type_lock() {}
 
 // ---- alerts ----------------------------------------------------------------
 

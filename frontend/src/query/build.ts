@@ -238,13 +238,47 @@ export function seriesLabel(r: QueryResult): string {
   return parts.length ? `${name} {${parts.join(', ')}}` : name
 }
 
+/** What a result holds, when it is not numbers. A metric with several data types has one result per type. */
+function kind(r: QueryResult): string {
+  const v = (r.values as DataPoint[]).find(([, v]) => v !== null)?.[1]
+  if (typeof v === 'string') return 'text'
+  if (typeof v === 'boolean') return 'true/false'
+  return Array.isArray(v) ? 'arrays' : ''
+}
+
+/** Per result, whether the chart draws it. Next to numbers, text and true/false have no place on the scale. */
+export function drawn(results: QueryResult[]): boolean[] {
+  const numbers = results.some((r) => r.values.length > 0 && kind(r) === '')
+  return results.map((r) => (numbers ? kind(r) === '' : kind(r) !== 'arrays'))
+}
+
+/** Labels of all results; one that the chart leaves out says what it holds and where to see it. */
+export function seriesLabels(results: QueryResult[]): string[] {
+  const shown = drawn(results)
+  return results.map((r, i) =>
+    shown[i] || onlyArrays(results) ? seriesLabel(r) : `${seriesLabel(r)} (${kind(r)}, see Table)`,
+  )
+}
+
+/** Whether every value found is an array: nothing a line can show. */
+export const onlyArrays = (results: QueryResult[]): boolean => {
+  const found = results.filter((r) => r.values.length)
+  return found.length > 0 && found.every((r) => kind(r) === 'arrays')
+}
+
+/** An array for a table cell: its first numbers, and how many there are. */
+export function arrayText(v: number[], first = 8): string {
+  if (v.length <= first) return `[${v.join(', ')}]`
+  return `[${v.slice(0, first).join(', ')}, …] ${v.length.toLocaleString()} numbers`
+}
+
 /**
  * Short names for a legend: only what tells the lines apart. Twenty lines
  * `aqms.pm10 {city=Pune}` become a `city` heading and the names `Pune`...
  * Falls back to the full labels when the short ones would not be unique.
  */
 export function legendNames(results: QueryResult[]): { heading: string; names: string[] } {
-  const full = { heading: 'Series', names: results.map(seriesLabel) }
+  const full = { heading: 'Series', names: seriesLabels(results) }
   if (results.length < 2) return full
   const grouped = results[0].group_by?.find((g) => g.name === 'tag')?.tags ?? []
   const value = (r: QueryResult, k: string) => (r.tags[k] ?? []).join('|')
@@ -283,7 +317,8 @@ export function rangeLabel(r: Range): string {
 /**
  * uPlot's aligned format: shared x (seconds), one y array per result.
  * Booleans plot as 0 and 1; text values (states) as 0, 1, 2... in the
- * order each state first appears, so state changes show as steps.
+ * order each state first appears, so state changes show as steps. What
+ * [`drawn`] leaves out has no values here.
  *
  * Raw values carry a quality: one of bad quality is a gap (`null`), which
  * breaks the line, while a time only another line has is `undefined`, which
@@ -292,12 +327,14 @@ export function rangeLabel(r: Range): string {
 export function alignSeries(results: QueryResult[]): [number[], ...(number | null | undefined)[][]] {
   const xs = [...new Set(results.flatMap((r) => r.values.map(([t]) => t)))].sort((a, b) => a - b)
   const index = new Map(xs.map((t, i) => [t, i]))
-  const ys = results.map((r) => {
+  const shown = drawn(results)
+  const ys = results.map((r, i) => {
+    if (!shown[i]) return new Array<number | null | undefined>(xs.length).fill(null)
     const readings = (r.values as DataPoint[]).some(([, , q]) => q !== undefined)
     const y = new Array<number | null | undefined>(xs.length).fill(readings ? undefined : null)
     const states = new Map<string, number>()
     for (const [t, v, q] of r.values as DataPoint[]) {
-      if (q === 'bad') {
+      if (q === 'bad' || Array.isArray(v)) {
         y[index.get(t)!] = null
         continue
       }

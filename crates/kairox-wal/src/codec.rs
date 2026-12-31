@@ -1,21 +1,25 @@
 //! Compact binary encoding of [`WriteBatch`]es for WAL records.
 //!
 //! ```text
-//! u8 version (3; 1 and 2 are still read) | u32 batch count
+//! u8 version (3, or 4 with arrays; 1 and 2 are still read) | u32 batch count
 //! per batch: str name | u16 tag count | (str key, str value)* | u32 point count
 //! per point: i64 timestamp | u8 flags | value
 //!   flags: bits 0-3 kind, bits 4-5 quality
 //!   (0 good, 1 uncertain, 2 bad; always 0 in version 1), bit 6: an i64
 //!   server timestamp follows the flags (version 3)
 //!   value by kind: 0 long, 1 double: 8 bytes; 2 bool: 1 byte;
-//!   3 text: str (kinds 2 and 3 from version 3)
+//!   3 text: str (kinds 2 and 3 from version 3); 4 array: u32 length + blob
+//!   ([`kairox_core::array`], from version 4)
 //! str = u32 length + UTF-8 bytes; all integers little endian
 //! ```
 
 use kairox_core::{Point, Quality, Value, WriteBatch};
 use std::io;
 
+/// Written when no value is an array, so that older servers of a cluster in
+/// the middle of an update still read it.
 const VERSION: u8 = 3;
+const VERSION_ARRAYS: u8 = 4;
 /// Flags bit: a server timestamp follows.
 const SERVER_TS: u8 = 0x40;
 /// Smallest encoded point: timestamp, flags, a bool.
@@ -29,7 +33,8 @@ pub fn encode(batches: &[WriteBatch]) -> Vec<u8> {
         })
         .sum();
     let mut out = Vec::with_capacity(5 + size);
-    out.push(VERSION);
+    let arrays = batches.iter().flat_map(|b| &b.points).any(|p| matches!(p.value, Value::Array(_)));
+    out.push(if arrays { VERSION_ARRAYS } else { VERSION });
     out.extend_from_slice(&(batches.len() as u32).to_le_bytes());
     for b in batches {
         put_str(&mut out, &b.name);
@@ -46,6 +51,7 @@ pub fn encode(batches: &[WriteBatch]) -> Vec<u8> {
                 Value::Double(_) => 1,
                 Value::Bool(_) => 2,
                 Value::Text(_) => 3,
+                Value::Array(_) => 4,
             };
             let st = if p.server_ts.is_some() { SERVER_TS } else { 0 };
             out.push(kind | p.quality.code() << 4 | st);
@@ -57,6 +63,11 @@ pub fn encode(batches: &[WriteBatch]) -> Vec<u8> {
                 Value::Double(d) => out.extend_from_slice(&d.to_le_bytes()),
                 Value::Bool(b) => out.push(u8::from(*b)),
                 Value::Text(t) => put_str(&mut out, t),
+                Value::Array(a) => {
+                    let b = a.to_bytes();
+                    out.extend_from_slice(&(b.len() as u32).to_le_bytes());
+                    out.extend_from_slice(&b);
+                }
             }
         }
     }
@@ -65,7 +76,7 @@ pub fn encode(batches: &[WriteBatch]) -> Vec<u8> {
 
 pub fn decode(buf: &[u8]) -> io::Result<Vec<WriteBatch>> {
     let mut r = Reader { buf, pos: 0 };
-    if !matches!(r.u8()?, 1..=VERSION) {
+    if !matches!(r.u8()?, 1..=VERSION_ARRAYS) {
         return Err(bad("unknown wal record version"));
     }
     let n = r.u32()? as usize;
@@ -97,6 +108,10 @@ pub fn decode(buf: &[u8]) -> io::Result<Vec<WriteBatch>> {
                 1 => Value::Double(f64::from_le_bytes(r.take(8)?.try_into().expect("8 bytes"))),
                 2 => Value::Bool(r.u8()? != 0),
                 3 => Value::Text(r.str()?.into()),
+                4 => {
+                    let n = r.u32()? as usize;
+                    Value::Array(kairox_core::Array::from_bytes(r.take(n)?).ok_or_else(|| bad("invalid array"))?.into())
+                }
                 _ => return Err(bad("unknown value kind")),
             };
             points.push(Point { ts, value, quality, server_ts });
@@ -169,6 +184,26 @@ mod tests {
             WriteBatch { name: "m".into(), tags: [("k".to_string(), "v".to_string())].into(), points: vec![] },
         ];
         assert_eq!(decode(&encode(&b)).unwrap(), b);
+        assert_eq!(encode(&b)[0], VERSION, "older servers read records without arrays");
+    }
+
+    #[test]
+    fn arrays() {
+        use kairox_core::Array;
+        let b = vec![WriteBatch {
+            name: "spectrum".into(),
+            tags: [("k".to_string(), "v".to_string())].into(),
+            points: vec![
+                Point::new(1, Value::Array(Array::Long(vec![1, 2, 300]).into())),
+                Point::with_quality(2, Value::Array(Array::Double(vec![0.1, 2.0]).into()), Quality::Bad)
+                    .at_server(Some(9)),
+                Point::new(3, Value::Long(1)),
+            ],
+        }];
+        let e = encode(&b);
+        assert_eq!(e[0], VERSION_ARRAYS);
+        assert_eq!(decode(&e).unwrap(), b);
+        assert!(decode(&e[..e.len() - 20]).is_err());
     }
 
     #[test]
