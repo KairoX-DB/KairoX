@@ -10,15 +10,18 @@ use kairox_integration_tests::{delete, get, post_json, send_full};
 use kairox_storage::Storage;
 use kairox_storage::memory::MemoryStore;
 use serde_json::{Value, json};
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 use std::time::Duration;
+
+/// Another one in each run.
+static PASSWORD: LazyLock<String> = LazyLock::new(|| format!("test {:?}", std::time::SystemTime::now()));
 
 const LOCKS: &str = "/api/v1/type-locks";
 const WRITE: &str = "/api/v1/datapoints";
 
 async fn router(api: Arc<Api>) -> Router {
     let security = Arc::new(Security::in_memory(AccessMode::Passwordless));
-    security.setup(&security.setup_token().unwrap(), "data-types-pass").await.unwrap();
+    security.setup(&security.setup_token().unwrap(), &PASSWORD).await.unwrap();
     router_with(api, ApiOptions { security, secure_cookie: false, ui_dir: None, admin: true, jobs: None })
 }
 
@@ -29,7 +32,7 @@ async fn app() -> Router {
 /// Only an administrator changes locks.
 async fn admin(app: &Router, method: &str, path: &str, body: Value) -> (u16, Value) {
     use base64::Engine;
-    let auth = base64::engine::general_purpose::STANDARD.encode("admin:data-types-pass");
+    let auth = base64::engine::general_purpose::STANDARD.encode(format!("admin:{}", *PASSWORD));
     let req = Request::builder()
         .method(method)
         .uri(path)

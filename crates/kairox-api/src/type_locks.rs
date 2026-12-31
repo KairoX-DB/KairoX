@@ -45,12 +45,14 @@ fn number() -> DataType {
     DataType::Number
 }
 
-/// A change sent to another server; no type: the lock is gone.
-#[derive(Serialize, Deserialize)]
-struct Change {
-    metric: String,
-    #[serde(rename = "type")]
-    data_type: Option<DataType>,
+/// Stands for the type in a change sent to another server: the lock is gone.
+const UNLOCKED: &str = "none";
+
+fn check_name(metric: &str) -> Result<(), String> {
+    if metric.trim().is_empty() || metric.len() > kairox_ingest::MAX_NAME_BYTES {
+        return Err(format!("metric must be a name of 1 to {} bytes", kairox_ingest::MAX_NAME_BYTES));
+    }
+    kairox_query::corrections::check_name(metric)
 }
 
 impl Api {
@@ -76,8 +78,7 @@ impl Api {
     async fn spread_lock(&self, metric: &str, data_type: Option<DataType>) -> Result<bool, String> {
         let mut used = self.type_locks.apply(metric, data_type);
         let Some(c) = self.cluster() else { return Ok(used) };
-        let change = Change { metric: metric.into(), data_type };
-        let text = serde_json::to_string(&change).map_err(|e| e.to_string())?;
+        let text = format!("{} {metric}", data_type.map_or(UNLOCKED, |t| t.as_str()));
         let others: Vec<String> = c.members().into_iter().filter(|m| m.alive && m.id != c.id()).map(|m| m.id).collect();
         let answers = others.iter().map(|id| c.command(id, COMMAND, &text));
         let mut failed = Vec::new();
@@ -161,10 +162,15 @@ impl Api {
 
 const USED: &str = "used";
 
-/// A change sent by another server.
+/// A change sent by another server: the type, a space and the metric.
 pub(crate) fn command(api: &Api, text: &str) -> Result<String, String> {
-    let c: Change = serde_json::from_str(text).map_err(|e| e.to_string())?;
-    Ok(if api.type_locks.apply(&c.metric, c.data_type) { USED.into() } else { String::new() })
+    let (name, metric) = text.split_once(' ').ok_or("a type lock needs a type and a metric")?;
+    check_name(metric)?;
+    let data_type = DataType::ALL.into_iter().find(|t| t.as_str() == name);
+    if data_type.is_none() && name != UNLOCKED {
+        return Err(format!("unknown data type '{name}'"));
+    }
+    Ok(if api.type_locks.apply(metric, data_type) { USED.into() } else { String::new() })
 }
 
 /// What a sender reads about refused values, when `saved` others were stored.
@@ -211,11 +217,7 @@ pub async fn put(State(api): State<Ctx>, body: Bytes) -> Response {
         Ok(l) => l,
         Err(r) => return r,
     };
-    if lock.metric.trim().is_empty() || lock.metric.len() > kairox_ingest::MAX_NAME_BYTES {
-        let m = format!("metric must be a name of 1 to {} bytes", kairox_ingest::MAX_NAME_BYTES);
-        return errors(StatusCode::BAD_REQUEST, vec![m]);
-    }
-    if let Err(e) = kairox_query::corrections::check_name(&lock.metric) {
+    if let Err(e) = check_name(&lock.metric) {
         return errors(StatusCode::BAD_REQUEST, vec![e]);
     }
     if let Err(r) = api.lock_type(&lock.metric, lock.data_type).await {
@@ -237,4 +239,22 @@ pub async fn remove(State(api): State<Ctx>, Path(metric): Path<String>) -> Respo
         return storage_error(e);
     }
     auth::noted(StatusCode::NO_CONTENT.into_response(), Some(metric), "")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kairox_storage::memory::MemoryStore;
+
+    #[test]
+    fn changes_from_another_server() {
+        let api = Api::new(Arc::new(MemoryStore::new()), crate::Limits::default());
+        command(&api, "bool door open").unwrap();
+        assert_eq!(api.type_locks.of("door open"), Some(DataType::Bool), "a name may hold spaces");
+        for bad in ["", "bool", "bool ", "text door", "none _kairox.corrections"] {
+            assert!(command(&api, bad).is_err(), "{bad:?}");
+        }
+        command(&api, "none door open").unwrap();
+        assert_eq!(api.type_locks.of("door open"), None);
+    }
 }
