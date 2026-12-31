@@ -117,6 +117,13 @@ async fn overwrite_same_timestamp<S: Storage + ?Sized>(s: &S) {
     }
     let got = s.scan("conf.ow", 0, 10, &TagFilter::all()).await.expect("scan");
     assert_eq!(tv(&got[0].points), vec![(5, Value::Long(2))], "same series + timestamp overwrites");
+
+    // Also within one write, and when the newest value is the smaller one.
+    let points = (0..500).map(|i| (100 + i / 2, Value::Long(if i % 2 == 0 { 9000 + i } else { i }))).collect();
+    s.write(vec![batch("conf.ow", &[("host", "ow")], points)]).await.expect("write");
+    let got = s.scan("conf.ow", 100, 1000, &TagFilter::all()).await.expect("scan");
+    let want: Vec<_> = (0..250).map(|i| (100 + i, Value::Long(2 * i + 1))).collect();
+    assert_eq!(tv(&got[0].points), want, "the last value for a time wins within a write");
 }
 
 async fn tag_filter_and_range<S: Storage + ?Sized>(s: &S) {

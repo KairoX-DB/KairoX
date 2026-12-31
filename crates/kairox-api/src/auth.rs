@@ -315,6 +315,14 @@ pub fn auth_error(e: AuthError) -> Response {
     }
 }
 
+/// The answer to credentials that cannot be checked yet, because the users and
+/// keys have not been read from the database since the start. Not 401: that
+/// says the credentials are wrong, and some senders then give up.
+fn not_ready() -> Response {
+    let body = Json(json!({ "errors": [kairox_auth::security::NOT_READY] }));
+    (StatusCode::SERVICE_UNAVAILABLE, [(header::RETRY_AFTER, "2")], body).into_response()
+}
+
 /// Whether the caller may write data; checked by routes that only
 /// sometimes write (a query with `save_as`).
 #[derive(Clone, Copy, Debug)]
@@ -610,6 +618,9 @@ async fn authenticated(st: AuthState, mut req: Request, next: Next) -> Response 
     {
         st.audit_denied("anonymous".into(), "access.cross_site", &path, src, why.clone()).await;
         return (StatusCode::FORBIDDEN, Json(json!({ "errors": [why] }))).into_response();
+    }
+    if need != Need::Nothing && (authz.is_some() || session.is_some() || cert.is_some()) && !st.security.ready() {
+        return not_ready();
     }
     let principal = match st.security.authenticate_from(authz, session, &src).await {
         // A password, key or session names the caller; otherwise a mapped
@@ -926,6 +937,9 @@ async fn login(State(st): State<AuthState>, req: Request) -> Response {
     if must_accept && !b.accept_banner {
         return bad_request("accept the system use notice to sign in (accept_banner: true)".into());
     }
+    if !st.security.ready() {
+        return not_ready();
+    }
     let r = st.security.login_from(&user, &b.password, &src).await;
     let (outcome, mut detail) = match &r {
         Ok(_) => (Outcome::Ok, String::new()),
@@ -1182,6 +1196,58 @@ mod tests {
         let ui = call(true).await.unwrap();
         assert_eq!(ui.status(), StatusCode::UNAUTHORIZED);
         assert!(!ui.headers().contains_key(header::WWW_AUTHENTICATE), "the UI must not trigger the browser's box");
+    }
+
+    #[tokio::test]
+    async fn right_credentials_are_not_refused_while_the_database_starts() {
+        use tower::ServiceExt;
+        let mode = kairox_auth::AccessMode::Authenticated;
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("records.json");
+        let store = Arc::new(kairox_auth::FileStore::new(&file));
+        let before = Security::open(mode, store.clone()).await;
+        let (_, key) = before.create_key("sender", Permission::Write, vec![]).await.unwrap();
+        // The records cannot be read, as while a database starts.
+        let records = std::fs::read(&file).unwrap();
+        std::fs::write(&file, "starting").unwrap();
+        let st = AuthState::new(Arc::new(Security::open(mode, store).await), false);
+        assert!(!st.security.ready());
+        let app = Router::new()
+            .route("/api/v1/datapoints", post(|| async { "ok" }))
+            .route("/api/v1/version", get(|| async { "ok" }))
+            .route("/api/v1/auth/login", post(login))
+            .with_state(st.clone())
+            .layer(axum::middleware::from_fn_with_state(st.clone(), middleware));
+        let call = async |method: &str, path: &str, with: Option<(&str, String)>, body: &'static str| {
+            let mut b = Request::builder().method(method).uri(path);
+            if let Some((name, value)) = with {
+                b = b.header(name, value);
+            }
+            let r = app.clone().oneshot(b.body(axum::body::Body::from(body)).unwrap()).await.unwrap();
+            (r.status().as_u16(), r.headers().contains_key(header::RETRY_AFTER))
+        };
+        let bearer = || Some(("Authorization", format!("Bearer {key}")));
+        let login_body = r#"{"username": "admin", "password": "whatever it is"}"#;
+        for _ in 0..10 {
+            assert_eq!(call("POST", "/api/v1/datapoints", bearer(), "").await, (503, true));
+            let session = Some(("Cookie", format!("{SESSION_COOKIE}=abc")));
+            assert_eq!(
+                call("POST", "/api/v1/datapoints", session, "").await.0,
+                503,
+                "the UI must not sign the user out"
+            );
+            assert_eq!(call("POST", "/api/v1/auth/login", None, login_body).await, (503, true));
+        }
+        assert_eq!(call("POST", "/api/v1/datapoints", None, "").await.0, 401, "no credentials at all");
+        assert_eq!(call("GET", "/api/v1/version", bearer(), "").await.0, 200, "open routes answer");
+
+        // Read again within seconds, not after RELOAD_EVERY.
+        std::fs::write(&file, records).unwrap();
+        std::thread::sleep(Duration::from_millis(2100));
+        assert_eq!(call("POST", "/api/v1/datapoints", bearer(), "").await.0, 200);
+        let wrong = Some(("Authorization", "Bearer kx_nope".to_string()));
+        assert_eq!(call("POST", "/api/v1/datapoints", wrong, "").await.0, 401);
+        assert_eq!(call("POST", "/api/v1/auth/login", None, login_body).await.0, 401, "and it was never locked");
     }
 
     #[test]

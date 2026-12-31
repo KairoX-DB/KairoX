@@ -1435,6 +1435,9 @@ impl PointStore for CassandraStore {
 
         // Stage 2: points, as unlogged batches within one partition.
         let mut writes: Vec<std::pin::Pin<Box<dyn Future<Output = Result<()>> + Send + '_>>> = Vec::new();
+        for pts in parts.values_mut() {
+            keep_newest(pts);
+        }
         for ((id, row), pts) in &parts {
             for chunk in pts.chunks(POINTS_PER_BATCH) {
                 let (id, row) = (*id, *row);
@@ -1940,6 +1943,17 @@ impl ServiceKeyStore for CassandraStore {
         c.session.execute_unpaged(st, (service, service_key, key)).await.map_err(unavailable)?;
         Ok(())
     }
+}
+
+/// Keep the last of several points with the same time. Cassandra gets them at
+/// once, and would keep the one with the larger bytes, not the newest.
+fn keep_newest(points: &mut Vec<Point>) {
+    if points.is_sorted_by(|a, b| a.ts < b.ts) {
+        return;
+    }
+    points.reverse();
+    points.sort_by_key(|p| p.ts); // stable: the newest comes first
+    points.dedup_by_key(|p| p.ts);
 }
 
 #[cfg(test)]
