@@ -85,6 +85,28 @@ async fn ask_accept_collect_write() {
 }
 
 #[tokio::test]
+async fn events_are_asked_for_and_shown() {
+    let t = start(AccessMode::Authenticated).await;
+    let mut body = asking("acme.kolkata");
+    body["events"] = true.into();
+    let (s, r) = call(&t, "POST", REQUESTS, "", body).await;
+    assert_eq!(s, 201, "{r}");
+    let (_, l) = call(&t, "GET", REQUESTS, &t.admin, Value::Null).await;
+    assert_eq!(l["requests"][0]["events"], true, "the administrator sees it");
+    let path = format!("{REQUESTS}/{}", r["id"].as_str().unwrap());
+    assert_eq!(call(&t, "POST", &format!("{path}/accept"), &t.admin, Value::Null).await.0, 204);
+    let (_, k) = call(&t, "POST", &format!("{path}/key"), "", json!({"token": r["token"]})).await;
+    let key = format!("Bearer {}", k["key"].as_str().unwrap());
+    let alarm = |stream: &str| json!([{"stream": stream, "alarm": "a"}]);
+    // Allowed, and only the add-on is missing here.
+    assert_eq!(call(&t, "POST", "/api/v1/alarms", &key, alarm("acme.kolkata.dcs1")).await.0, 503);
+    let (_, l) = call(&t, "GET", "/api/v1/apikeys", &t.admin, Value::Null).await;
+    let rules = l.to_string();
+    assert!(rules.contains("\"event:acme.kolkata.*\""), "{rules}");
+    assert!(!rules.contains("read_write"), "{rules}");
+}
+
+#[tokio::test]
 async fn refusals() {
     let t = start(AccessMode::Authenticated).await;
     assert_eq!(call(&t, "POST", REQUESTS, "", asking("acme.*")).await.0, 400);

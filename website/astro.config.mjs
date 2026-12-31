@@ -106,6 +106,7 @@ export default defineConfig({
             { label: 'Assets and bound series', slug: 'guides/assets' },
             { label: 'Historian features', slug: 'guides/historian' },
             { label: 'Events', slug: 'guides/events' },
+            { label: 'Alarms', slug: 'guides/alarms' },
           ],
         },
         {

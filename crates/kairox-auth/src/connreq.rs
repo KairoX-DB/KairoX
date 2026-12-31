@@ -42,9 +42,21 @@ pub struct Asking {
     pub version: String,
     /// It writes metrics that start with this and a dot.
     pub prefix: String,
+    /// It also writes events and alarms, to streams under the prefix.
+    #[serde(default)]
+    pub events: bool,
 }
 
 impl Asking {
+    /// What its key may write: metrics, and streams of events and alarms.
+    pub fn patterns(&self) -> Vec<String> {
+        let mut p = vec![format!("{}.*", self.prefix)];
+        if self.events {
+            p.push(format!("event:{}.*", self.prefix));
+        }
+        p
+    }
+
     /// Trim, and refuse what an administrator could misread.
     pub fn checked(mut self) -> std::result::Result<Asking, String> {
         for (what, v, max) in
@@ -217,13 +229,13 @@ impl Security {
             self.revoke_key(old).await?;
         }
         let a = &r.request.from;
-        let rule = KeyRule::new(format!("{}.*", a.prefix), Permission::Write);
+        let rules = a.patterns().into_iter().map(|p| KeyRule::new(p, Permission::Write)).collect();
         let expires = match self.key_max_days() {
             0 => None,
             days => Some(now_ms() + days as i64 * 86_400_000),
         };
         let (key, secret) =
-            self.create_key_expiring(&format!("{} connector {}", a.kind, a.name), vec![rule], expires).await?;
+            self.create_key_expiring(&format!("{} connector {}", a.kind, a.name), rules, expires).await?;
         r.key_id = Some(key.id.clone());
         self.save_request(&r).await?;
         Ok(Collected::Key(key, secret, r.by.unwrap_or_default()))
@@ -237,7 +249,13 @@ mod tests {
     use std::sync::Arc;
 
     fn asking(name: &str) -> Asking {
-        Asking { name: name.into(), kind: "OPC UA".into(), version: "0.1.0".into(), prefix: "acme.kolkata".into() }
+        Asking {
+            name: name.into(),
+            kind: "OPC UA".into(),
+            version: "0.1.0".into(),
+            prefix: "acme.kolkata".into(),
+            events: false,
+        }
     }
 
     #[test]
@@ -275,6 +293,21 @@ mod tests {
         assert!(a.check_metrics(&p, ["acme.kolkata.dcs1.T"], Permission::Write).is_ok());
         assert!(a.check_metrics(&p, ["acme.kolkata.dcs1.T"], Permission::Read).is_err());
         assert!(a.check_metrics(&p, ["acme.kolkata2.T"], Permission::Write).is_err());
+    }
+
+    #[tokio::test]
+    async fn events_only_when_asked_for() {
+        for events in [false, true] {
+            let s = Security::in_memory(AccessMode::Authenticated);
+            let (r, token) = s.ask_access(Asking { events, ..asking("p1") }, "10.0.0.5").await.unwrap().unwrap();
+            s.answer_access(&r.id, true, "admin").await.unwrap().unwrap();
+            let Collected::Key(_, secret, _) = s.collect_access(&r.id, &token).await.unwrap() else { panic!("no key") };
+            let p = s.authenticate_from(Some(&format!("Bearer {secret}")), None, "").await.unwrap();
+            let may = |name| s.check_metrics(&p, [name], Permission::Write).is_ok();
+            assert!(may("acme.kolkata.T"));
+            assert_eq!(may("event:acme.kolkata.dcs1"), events);
+            assert!(!may("event:acme.delhi") && !may("event:acme.kolkata"));
+        }
     }
 
     #[tokio::test]

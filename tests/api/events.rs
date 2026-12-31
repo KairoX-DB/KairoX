@@ -35,6 +35,10 @@ async fn stand_in(State(seen): State<Seen>, req: Request) -> axum::response::Res
         "/events/streams" => json!({"streams": [
             {"name": "boiler01", "retention_days": null}, {"name": "secret", "retention_days": 30}]}),
         "/status" => json!({"version": "0.1.0", "cassandra": true, "problem": null, "waiting": 0}),
+        // A version from before alarms knows no such address.
+        p if p.starts_with("/alarms") && body["old"] == true => {
+            return (StatusCode::NOT_FOUND, Json(json!({"errors": ["no such address"]}))).into_response();
+        }
         _ => json!({"ok": true}),
     };
     seen.lock().unwrap().push((p.method, path, body));
@@ -205,6 +209,60 @@ async fn reading_shows_only_allowed_streams() {
 }
 
 #[tokio::test]
+async fn alarms_follow_the_rules_of_their_stream() {
+    let t = start(&TOKEN).await;
+    t.user("writer", "event:boiler*", "write").await;
+    t.user("reader", "event:boiler01", "read").await;
+    let post = |who: &'static str, path: &str, body: Value| {
+        let (app, path) = (t.app.clone(), path.to_string());
+        async move { call(&app, who, "POST", &path, body).await }
+    };
+    let step = |stream: &str| {
+        json!({"stream": stream, "alarms": [{"alarm": "TIC101.HighHigh", "time": "2026-12-29T08:30:00Z",
+            "action": "raised", "severity": 800, "source": "TIC101", "message": "Very high", "value": 412.5}]})
+    };
+    let (save, active) = ("/api/v1/alarms", "/api/v1/alarms/active");
+    assert_eq!(post("writer", save, step("boiler01")).await.0, 200);
+    assert_eq!(t.last(), (Method::POST, "/alarms".into(), step("boiler01")));
+    let n = t.requests();
+    let (s, v) = post("writer", save, step("secret")).await;
+    assert_eq!((s, &v["errors"][0]), (403, &json!("no permission to write to event stream 'secret'")));
+    assert_eq!(post("reader", save, step("boiler01")).await.0, 403);
+    let hidden = json!([{"stream": "boiler01", "alarm": "a"}, {"stream": "secret", "alarm": "a"}]);
+    assert_eq!(post("writer", save, hidden).await.0, 403);
+    // Events are not taken for alarms.
+    let (s, v) = post("writer", save, json!({"stream": "boiler01", "events": []})).await;
+    assert_eq!(s, 400, "{v}");
+    assert_eq!(post("writer", active, json!({})).await.1["alarms"], json!([]), "writing is not reading");
+    let history = "/api/v1/alarms/history";
+    let ask = |stream: &str| json!({"stream": stream, "alarm": "TIC101.HighHigh"});
+    assert_eq!(post("reader", history, ask("secret")).await.0, 403);
+    assert_eq!(post("reader", history, json!({"alarm": "x"})).await.0, 400);
+    for path in [active, "/api/v1/alarms/query"] {
+        assert_eq!(post("reader", path, json!({"filter": {"streams": ["secret"]}})).await.0, 403);
+    }
+    assert_eq!(t.requests(), n + 1, "only the list of streams was asked for");
+
+    assert_eq!(post("reader", history, ask("boiler01")).await.0, 200);
+    assert_eq!(t.last(), (Method::POST, "/alarms/history".into(), ask("boiler01")));
+    for path in [active, "/api/v1/alarms/query"] {
+        assert_eq!(post("reader", path, json!({})).await.0, 200);
+        assert_eq!(t.last().2["filter"]["streams"], json!(["boiler01"]));
+    }
+
+    let q = json!({"start_absolute": 1_798_533_000_000_i64, "end_absolute": 1_798_533_000_000_i64,
+        "metrics": [{"name": "events", "tags": {}}]});
+    let (_, v) = post("admin", "/api/v1/datapoints/query", q).await;
+    let tags = json!({"stream": ["boiler01"], "category": ["alarm"], "action": ["raised"],
+        "source": ["TIC101"], "severity": ["800"]});
+    assert_eq!(v["queries"][0]["results"][0]["tags"], tags, "{v}");
+
+    let (s, v) = post("admin", active, json!({"old": true})).await;
+    assert_eq!(s, 503);
+    assert!(v["errors"][0].as_str().unwrap().contains("update it"), "{v}");
+}
+
+#[tokio::test]
 async fn only_administrators_change_the_addon() {
     let t = start(&TOKEN).await;
     t.user("writer", "*", "read_write").await;
@@ -238,6 +296,8 @@ async fn says_when_the_addon_is_missing() {
     for app in [app(None).await, app(Some(gone)).await] {
         for (method, path, body) in [
             ("POST", "/api/v1/events", json!([event(Some("a"))])),
+            ("POST", "/api/v1/alarms", json!([{"stream": "a", "alarm": "x"}])),
+            ("POST", "/api/v1/alarms/active", json!({})),
             ("POST", "/api/v1/events/query", json!({})),
             ("GET", "/api/v1/events/streams", Value::Null),
         ] {

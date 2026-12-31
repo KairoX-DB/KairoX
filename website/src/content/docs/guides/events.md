@@ -9,7 +9,8 @@ happened**: at 08:30 Asha changed the setpoint of TIC101 from 400 to 412.5.
 KairoX saves events with an optional add-on, **KairoX Events**. Connectors
 push events to KairoX, and people and dashboards search them there. KairoX
 never makes events itself: it checks no limits and raises no alarms. That
-stays the job of the control system.
+stays the job of the control system. It does keep the
+[record of your alarms](../alarms/).
 
 :::note[Coming in the next release]
 Events need the next KairoX release and the first release of the add-on.
@@ -195,6 +196,7 @@ event has them:
 | `category` | `action` |
 | `source` | `Area1.Unit2.TIC101` |
 | `severity` | `300` |
+| `action` | `raised`, only for the steps of [alarms](../alarms/) |
 
 This adds the points up to the number of events per hour, one line per type:
 

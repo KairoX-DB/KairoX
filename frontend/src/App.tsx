@@ -31,6 +31,7 @@ import {
   IconTransferIn,
   IconRefresh,
   IconPuzzle,
+  IconBell,
   IconTimelineEvent,
 } from '@tabler/icons-react'
 import Layout from './components/Layout.tsx'
@@ -39,6 +40,7 @@ import SectionLayout, { type SectionItem } from './components/SectionLayout.tsx'
 import { AddServerPage, JoinClusterPage } from './pages/ClusterJoin.tsx'
 import { ClusterNodes, ClusterOverview, ClusterSettings, ClusterShards, ClusterStorage, ClusterSync } from './pages/Cluster.tsx'
 import { BackupPage, ExportPage, ImportPage, JobsPage, KairosDbPage, PackPage, SchedulesPage, SnapshotsPage } from './pages/Jobs.tsx'
+import { AlarmsPage } from './pages/Alarms.tsx'
 import { EventsAddonPage, EventsPage, EventStreamsPage } from './pages/Events.tsx'
 import Monitor from './pages/Monitor.tsx'
 import NotFound from './pages/NotFound.tsx'
@@ -85,6 +87,7 @@ const ASSETS: SectionItem[] = [
 
 const EVENTS: SectionItem[] = [
   { to: '', label: 'Events', icon: IconTimelineEvent },
+  { to: 'alarms', label: 'Alarms', icon: IconBell },
   { to: 'streams', label: 'Streams', icon: IconStack2 },
   { to: 'addon', label: 'Add-on', icon: IconPuzzle, adminOnly: true },
 ]
@@ -151,8 +154,9 @@ export default function App() {
           <Route path="join" element={<JoinClusterPage />} />
         </Route>
         <Route path="monitor" element={<Scroll><Monitor /></Scroll>} />
-        <Route path="events" element={<SectionLayout title="Events" base="/events" items={EVENTS} />}>
+        <Route path="events" element={<SectionLayout title="Events and alarms" base="/events" items={EVENTS} />}>
           <Route index element={<EventsPage />} />
+          <Route path="alarms" element={<AlarmsPage />} />
           <Route path="streams" element={<EventStreamsPage />} />
           <Route path="addon" element={<EventsAddonPage />} />
         </Route>

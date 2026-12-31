@@ -763,6 +763,44 @@ const topics = {
     ),
     doc: 'guides/events/',
   },
+  alarms: {
+    title: 'Open alarms',
+    body: (
+      <p>
+        Alarms that are active now, or that ended and nobody acknowledged. The control system raises and acknowledges
+        them, and a connector reports each step. KairoX only keeps the record: nothing on this page changes the plant.
+      </p>
+    ),
+    example: (
+      <p>
+        “Steam temperature very high” cleared at 08:42, but nobody acknowledged it. It stays here until somebody does,
+        in the control system.
+      </p>
+    ),
+    doc: 'guides/alarms/',
+  },
+  alarmSetAside: {
+    title: 'Set aside',
+    body: (
+      <p>
+        Operators can silence an alarm for a while (shelved), a rule can hide it (suppressed), or it is out of service
+        for repair. They are hidden here at first, as on most operator screens.
+      </p>
+    ),
+    example: <p>A level sensor is being replaced and its alarm was shelved for the shift: turn this on to see it.</p>,
+    doc: 'guides/alarms/#the-alarms-page',
+  },
+  alarmHistory: {
+    title: 'The last 30 days',
+    body: (
+      <p>
+        Each time this alarm was active: how long, and how long it took until somebody acknowledged it. Below that is
+        every step as it was reported.
+      </p>
+    ),
+    example: <p>Active 12 min, acknowledged after 1 min 30 s by asha.</p>,
+    doc: 'guides/alarms/#one-alarm',
+  },
   queryEvents: {
     title: 'Events on the chart',
     body: (

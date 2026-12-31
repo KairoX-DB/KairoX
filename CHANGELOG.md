@@ -109,6 +109,14 @@ All notable changes to KairoX are recorded here. The format follows
   Each event is also a point of the new metric `events`, for charts (setting
   `events.metric`, on by default).
   The **Events** switch on the Query page draws each event on the chart.
+- **Alarms** (needs the KairoX Events add-on): any program reports the steps of
+  its alarms (raised, acknowledged, cleared and others) to `/api/v1/alarms`.
+  The new **Alarms** page lists what is still open, and shows for each alarm
+  how long it lasted and who acknowledged it. `/api/v1/alarms/active`,
+  `/history` and `/query` answer the same for programs. KairoX only keeps the
+  record and never acknowledges anything in the plant.
+- A connector that asks for access can also ask to write events and alarms
+  (`events`). The administrator sees it before accepting.
 - **Connectors can ask for access.** A connector, such as the new
   [OPC UA connector](https://github.com/KairoX-DB/OPCUA-Connector), finds KairoX
   on the network and asks to connect. An administrator compares a code and

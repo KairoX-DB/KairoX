@@ -29,6 +29,7 @@ use utoipa::{OpenApi, ToSchema};
         list_rollups, create_rollup, get_rollup, update_rollup, delete_rollup, rollup_status, run_rollup,
         list_queries, kill_query, correct, correction_history, create_annotation, query_annotations,
         delete_annotation, save_events, query_events, count_events, event_streams, set_event_stream,
+        save_alarms, active_alarms, query_alarms, alarm_history,
         crate::events::addon_get, crate::events::addon_install, crate::events::addon_remove, list_users, create_user, get_user, update_user, delete_user, list_groups,
         create_group, update_group, delete_group, list_rules, create_rule, delete_rule, check_access, audit_log,
         get_certauth, update_certauth, create_cert_mapping, delete_cert_mapping, inspect_certificate,
@@ -48,6 +49,8 @@ use utoipa::{OpenApi, ToSchema};
         RollupRunStatus, RollupRecalculated, Correction, Corrected, CorrectionQuery, CorrectionHistory, NewAnnotation, Annotation,
         AnnotationQuery, AnnotationList, Event, SavedEvent, SaveEvents, EventsSaved, EventFilter, EventOrder, EventQuery, EventPage,
         EventGroup, EventCountQuery, EventBucket, EventCount, EventStream, EventStreams, EventRetention,
+        AlarmStep, AlarmAction, AlarmState, SaveAlarms, OpenAlarmFilter, OpenAlarmQuery, OpenAlarm, OpenAlarms,
+        SavedAlarmStep, AlarmPage, AlarmHistoryQuery, AlarmOccurrence, AlarmHistory,
         crate::events::Addon, crate::events::AddonStatus, crate::events::AddonContainer, crate::events::AddonInstall, crate::events::AddonChange, User, NewUser, UserUpdate, UserList, Group, NewGroup, GroupUpdate, GroupList, Subject,
         AclRule, NewRule, RuleList, CheckSubject, AccessCheck, AccessCheckResult, AuditOutcome, AuditEvent, AuditList,
         CertMode, CertField, CertTarget, CertInfo, CertMapping, NewCertMapping, CertAuthView, CertAuthUpdate,
@@ -66,6 +69,7 @@ use utoipa::{OpenApi, ToSchema};
     tags(
         (name = "data", description = "Writing, querying and deleting data points"),
         (name = "events", description = "Events, saved by the optional KairoX Events add-on"),
+        (name = "alarms", description = "Alarms that others push: saved by the KairoX Events add-on"),
         (name = "metadata", description = "Metric and tag names, version, health"),
         (name = "security", description = "Sign-in, passwords, API keys, users, groups, metric access rules and the audit log"),
         (name = "connectors", description = "Connectors that find this server and ask for an API key"),
@@ -1567,6 +1571,8 @@ pub struct EventFilter {
     /// Default: an hour from now.
     pub to: Option<String>,
     pub sources: Option<Vec<String>>,
+    /// Steps of these alarms.
+    pub alarms: Option<Vec<String>>,
     pub categories: Option<Vec<String>>,
     pub types: Option<Vec<String>>,
     pub users: Option<Vec<String>>,
@@ -1697,6 +1703,256 @@ fn event_streams() {}
     responses((status = 200, body = EventStream), (status = 400, body = Errors), (status = 403, body = Errors), (status = 503, body = Errors)),
     security((), ("bearer" = []), ("basic" = [])))]
 fn set_event_stream() {}
+
+/// One step of an alarm. Give `action`, `state` or both.
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct AlarmStep {
+    /// May be left out when the request names one.
+    pub stream: Option<String>,
+    /// The alarm's own id, the same in every step.
+    #[schema(example = "TIC101.HighHigh")]
+    pub alarm: String,
+    /// An earlier occurrence that still waits for an operator while the
+    /// alarm is raised again.
+    pub branch: Option<String>,
+    /// ISO 8601 with a time zone, or a number of **microseconds** since 1970.
+    #[schema(value_type = String, example = "2026-12-30T08:30:00Z")]
+    pub time: String,
+    /// The sender's id of the step.
+    pub id: Option<String>,
+    pub action: Option<AlarmAction>,
+    pub state: Option<AlarmState>,
+    /// `false` with `raised`: nobody will acknowledge it, so it closes when it clears.
+    pub needs_ack: Option<bool>,
+    pub name: Option<String>,
+    pub source: Option<String>,
+    #[serde(rename = "type")]
+    pub kind: Option<String>,
+    #[schema(minimum = 1, maximum = 1000)]
+    pub severity: Option<u16>,
+    pub message: Option<String>,
+    /// The reading that raised it.
+    pub value: Option<J>,
+    pub limit: Option<J>,
+    pub unit: Option<String>,
+    /// Who did the step.
+    pub user: Option<String>,
+    pub station: Option<String>,
+    pub comment: Option<String>,
+    /// Any other names and values.
+    #[schema(value_type = Option<Object>)]
+    pub attributes: Option<J>,
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AlarmAction {
+    Raised,
+    Acknowledged,
+    Confirmed,
+    Cleared,
+    Shelved,
+    Unshelved,
+    Suppressed,
+    Unsuppressed,
+    OutOfService,
+    InService,
+    Enabled,
+    Disabled,
+    /// Another severity, message or value.
+    Changed,
+    Commented,
+    /// The sender no longer sees it: it ended, nobody knows when.
+    Lost,
+}
+
+/// Null means unknown. What is left out stays as it was.
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct AlarmState {
+    pub active: Option<bool>,
+    pub acknowledged: Option<bool>,
+    pub confirmed: Option<bool>,
+    pub shelved: Option<bool>,
+    pub suppressed: Option<bool>,
+    pub out_of_service: Option<bool>,
+    pub enabled: Option<bool>,
+    /// Whether it still needs attention. Left out: while it is active or not acknowledged.
+    pub open: Option<bool>,
+    pub active_since: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct SaveAlarms {
+    /// Stream of the alarms that name none.
+    pub stream: Option<String>,
+    /// At most 10,000.
+    pub alarms: Vec<AlarmStep>,
+}
+
+/// Which open alarms. A list means "any of these"; different fields must all match.
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct OpenAlarmFilter {
+    /// Left out: every stream the caller may read.
+    pub streams: Option<Vec<String>>,
+    pub alarms: Option<Vec<String>>,
+    pub sources: Option<Vec<String>>,
+    pub types: Option<Vec<String>>,
+    pub severity_min: Option<u16>,
+    pub severity_max: Option<u16>,
+    /// Such as `{"acknowledged": false}`.
+    #[schema(value_type = Option<Object>)]
+    pub state: Option<J>,
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct OpenAlarmQuery {
+    pub filter: Option<OpenAlarmFilter>,
+    /// 1 to 10,000. Default 1,000.
+    pub limit: Option<u64>,
+}
+
+/// An alarm as it stands now.
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct OpenAlarm {
+    pub stream: String,
+    pub alarm: String,
+    pub branch: String,
+    pub open: bool,
+    /// When anything about it last changed.
+    pub changed: String,
+    pub active: Option<bool>,
+    pub acknowledged: Option<bool>,
+    pub confirmed: Option<bool>,
+    pub shelved: Option<bool>,
+    pub suppressed: Option<bool>,
+    pub out_of_service: Option<bool>,
+    pub enabled: Option<bool>,
+    /// Null: nobody reported the start.
+    pub active_since: Option<String>,
+    pub acknowledged_at: Option<String>,
+    pub acknowledged_by: Option<String>,
+    /// The last action.
+    pub action: Option<AlarmAction>,
+    pub name: Option<String>,
+    pub source: Option<String>,
+    #[serde(rename = "type")]
+    pub kind: Option<String>,
+    pub severity: Option<u16>,
+    pub message: Option<String>,
+    pub value: Option<J>,
+    pub limit: Option<J>,
+    pub unit: Option<String>,
+    pub comment: Option<String>,
+    #[schema(value_type = Option<Object>)]
+    pub attributes: Option<J>,
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct OpenAlarms {
+    /// The most severe first, then the last changed.
+    pub alarms: Vec<OpenAlarm>,
+    /// All that match, also beyond the limit.
+    pub total: u64,
+    /// Steps on this server's disk that are not counted yet.
+    pub waiting: u64,
+}
+
+/// A step as it is returned.
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct SavedAlarmStep {
+    pub stream: String,
+    pub alarm: String,
+    pub branch: Option<String>,
+    pub time: String,
+    pub time_us: i64,
+    pub id: Option<String>,
+    pub action: Option<AlarmAction>,
+    pub state: Option<AlarmState>,
+    pub name: Option<String>,
+    pub source: Option<String>,
+    #[serde(rename = "type")]
+    pub kind: Option<String>,
+    pub severity: Option<u16>,
+    pub message: Option<String>,
+    pub value: Option<J>,
+    pub limit: Option<J>,
+    pub unit: Option<String>,
+    pub user: Option<String>,
+    pub station: Option<String>,
+    pub comment: Option<String>,
+    #[schema(value_type = Option<Object>)]
+    pub attributes: Option<J>,
+    pub received: String,
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct AlarmPage {
+    pub alarms: Vec<SavedAlarmStep>,
+    /// Not null: there may be more. Ask again with it as `after`.
+    pub next: Option<String>,
+    pub read: u64,
+    pub waiting: u64,
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct AlarmHistoryQuery {
+    pub stream: String,
+    pub alarm: String,
+    /// Default: 30 days before `to`.
+    pub from: Option<String>,
+    pub to: Option<String>,
+}
+
+/// One time the alarm was active.
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct AlarmOccurrence {
+    pub branch: String,
+    /// Null: it was active before the first step we have.
+    pub raised: Option<String>,
+    pub acknowledged: Option<String>,
+    pub acknowledged_by: String,
+    pub cleared: Option<String>,
+    /// When its sender no longer saw it.
+    pub lost: Option<String>,
+    pub seconds_to_acknowledge: Option<f64>,
+    pub seconds_active: Option<f64>,
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct AlarmHistory {
+    /// Oldest first.
+    pub occurrences: Vec<AlarmOccurrence>,
+    /// Newest first.
+    pub steps: Vec<SavedAlarmStep>,
+    /// False: more than 10,000 steps, and the oldest are left out.
+    pub complete: bool,
+    pub waiting: u64,
+}
+
+/// Save steps of alarms: all of them, or none when one is wrong. Safe to repeat.
+#[utoipa::path(post, path = "/api/v1/alarms", tag = "alarms", request_body = SaveAlarms,
+    responses((status = 200, body = EventsSaved), (status = 202, description = "On this server's disk until Cassandra is back", body = EventsSaved),
+        (status = 400, body = Errors), (status = 403, body = Errors), (status = 503, description = "Not installed, or can't save now: try again", body = Errors)),
+    security((), ("bearer" = []), ("basic" = [])))]
+fn save_alarms() {}
+
+/// The alarms that are open now: active, or not acknowledged yet.
+#[utoipa::path(post, path = "/api/v1/alarms/active", tag = "alarms", request_body = OpenAlarmQuery,
+    responses((status = 200, body = OpenAlarms), (status = 400, body = Errors), (status = 403, body = Errors), (status = 503, body = Errors)),
+    security((), ("bearer" = []), ("basic" = [])))]
+fn active_alarms() {}
+
+/// Search the steps of alarms, a page at a time. The filter is that of events, and may name `alarms`.
+#[utoipa::path(post, path = "/api/v1/alarms/query", tag = "alarms", request_body = EventQuery,
+    responses((status = 200, body = AlarmPage), (status = 400, body = Errors), (status = 403, body = Errors), (status = 503, body = Errors)),
+    security((), ("bearer" = []), ("basic" = [])))]
+fn query_alarms() {}
+
+/// One alarm: each time it was active, how long, who acknowledged it, and every step.
+#[utoipa::path(post, path = "/api/v1/alarms/history", tag = "alarms", request_body = AlarmHistoryQuery,
+    responses((status = 200, body = AlarmHistory), (status = 400, body = Errors), (status = 403, body = Errors), (status = 503, body = Errors)),
+    security((), ("bearer" = []), ("basic" = [])))]
+fn alarm_history() {}
 
 /// Delete the points a query matches (aggregators, group_by and limit are ignored).
 #[utoipa::path(post, path = "/api/v1/datapoints/delete", tag = "data", request_body = QueryRequest,

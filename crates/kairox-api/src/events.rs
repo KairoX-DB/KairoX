@@ -1,4 +1,4 @@
-//! Events, saved by the optional KairoX Events add-on (ADR 0025).
+//! Events and alarms, saved by the optional KairoX Events add-on (ADR 0025).
 //!
 //! | Endpoint                           | Needs | |
 //! |------------------------------------|-------|-|
@@ -7,6 +7,10 @@
 //! | `POST   /api/v1/events/count`      | read  | count them |
 //! | `GET    /api/v1/events/streams`    | read  | the streams the caller may see |
 //! | `PUT    /api/v1/events/streams/{s}`| admin | how long a stream is kept |
+//! | `POST   /api/v1/alarms`            | write | save steps of alarms |
+//! | `POST   /api/v1/alarms/active`     | read  | the alarms that are open now |
+//! | `POST   /api/v1/alarms/query`      | read  | search the steps |
+//! | `POST   /api/v1/alarms/history`    | read  | one alarm: its steps, how long, who |
 //! | `GET    /api/v1/events/addon`      | read  | is the add-on here, and how is it |
 //! | `POST   /api/v1/events/addon`      | admin | install, update or configure it |
 //! | `DELETE /api/v1/events/addon`      | admin | remove it |
@@ -15,7 +19,8 @@
 //! listens on this server only and trusts whoever has the shared token. The
 //! access rules are the metric rules: stream `boiler01` is checked under
 //! the name `event:boiler01`, so a rule for `event:*` covers every stream
-//! and a rule for `*` covers events too.
+//! and a rule for `*` covers events too. Alarms use the rules of their stream:
+//! every step of an alarm is an event of it.
 //!
 //! Each saved event is also one point of the metric [`METRIC`], so it can be
 //! charted like any reading. The add-on has the full record.
@@ -109,6 +114,9 @@ async fn forward(e: &Events, method: Method, path: &str, body: Option<&Value>) -
     match e.call(method, path, body).await {
         Err(why) if why.contains("not running") => not_installed(),
         Err(why) => unavailable(&format!("KairoX Events: {why}")),
+        Ok((StatusCode::NOT_FOUND, _)) if path.starts_with("/alarms") => {
+            unavailable("this version of KairoX Events can't save alarms; update it on the Events page, under Add-on")
+        }
         // Our token, not the caller's: they can't fix it by signing in.
         Ok((StatusCode::UNAUTHORIZED, _)) => {
             unavailable("KairoX Events does not accept this server's token; install it again on the Events page")
@@ -151,13 +159,16 @@ fn event_ms(time: &Value) -> Option<i64> {
 
 /// One point with the value 1 for each event. The tags are the fields with
 /// few different values: an id or a message would make a series per event.
-fn points(events: &[Value], stream: Option<&str>) -> Vec<WriteBatch> {
+/// A step of an alarm has the category `alarm`, and its action as a tag.
+fn points(events: &[Value], stream: Option<&str>, alarms: bool) -> Vec<WriteBatch> {
     let mut series: BTreeMap<Tags, BTreeSet<i64>> = BTreeMap::new();
     for e in events {
         let Some(ms) = event_ms(&e["time"]) else { continue };
         let mut tags = Tags::new();
-        for name in ["stream", "type", "category", "source", "severity"] {
+        for name in ["stream", "type", "category", "source", "severity", "action"] {
             let text = match &e[name] {
+                _ if name == "category" && alarms => "alarm".into(),
+                _ if name == "action" && !alarms => continue,
                 Value::String(s) => s.clone(),
                 Value::Number(n) => n.to_string(),
                 _ if name == "stream" => stream.unwrap_or_default().to_string(),
@@ -177,17 +188,31 @@ fn points(events: &[Value], stream: Option<&str>) -> Vec<WriteBatch> {
     series.into_iter().map(batch).collect()
 }
 
-/// Save events. The streams they name need write access.
-pub async fn save(State(api): State<Ctx>, caller: Caller, access: AccessExt, body: Bytes) -> Response {
+pub async fn save(api: State<Ctx>, caller: Caller, access: AccessExt, body: Bytes) -> Response {
+    save_list(api, caller, access, body, "events").await
+}
+
+pub async fn save_alarms(api: State<Ctx>, caller: Caller, access: AccessExt, body: Bytes) -> Response {
+    save_list(api, caller, access, body, "alarms").await
+}
+
+/// Save `events` or `alarms`. The streams they name need write access.
+async fn save_list(
+    State(api): State<Ctx>,
+    caller: Caller,
+    access: AccessExt,
+    body: Bytes,
+    list: &'static str,
+) -> Response {
     let run = async {
         let e = addon(&api)?;
         let body = parse_json(&body)?;
         let top = body.get("stream").and_then(Value::as_str);
-        let events = body.as_array().or_else(|| body.get("events").and_then(Value::as_array));
+        let events = body.as_array().or_else(|| body.get(list).and_then(Value::as_array));
         let Some(events) = events else {
             return Err(errors(
                 StatusCode::BAD_REQUEST,
-                vec!["send a list of events, or {\"stream\": \"name\", \"events\": [...]}".into()],
+                vec![format!("send a list of {list}, or {{\"stream\": \"name\", \"{list}\": [...]}}")],
             ));
         };
         // An event that names no stream anywhere is refused by the add-on.
@@ -198,19 +223,19 @@ pub async fn save(State(api): State<Ctx>, caller: Caller, access: AccessExt, bod
             api.quotas.ingest(&who, &a.security.limits_of(&a.principal), events.len())?;
         }
         // Sent on as parsed here, so both sides read the same streams in it.
-        let answer = forward(e, Method::POST, "/events", Some(&body)).await;
+        let answer = forward(e, Method::POST, &format!("/{list}"), Some(&body)).await;
         // Only what the add-on took. Written again when the sender repeats
         // the request, which replaces the same points.
         if answer.status().is_success() && api.setting("events.metric") != Value::Bool(false) {
-            match api.ingest(points(events, top)).await {
+            match api.ingest(points(events, top, list == "alarms")).await {
                 Ok(_) => {}
                 Err(e) if e.is_transient() => {
                     return Err(unavailable(&format!(
-                        "the events are saved, but not yet in the metric {METRIC}: {e}. Send them again"
+                        "the {list} are saved, but not yet in the metric {METRIC}: {e}. Send them again"
                     )));
                 }
                 // Sending again would not help, and the events are safe.
-                Err(e) => tracing::warn!("events are saved but missing in the metric {METRIC}: {e}"),
+                Err(e) => tracing::warn!("{list} are saved but missing in the metric {METRIC}: {e}"),
             }
         }
         Ok(answer)
@@ -224,6 +249,31 @@ pub async fn query(state: State<Ctx>, caller: Caller, access: AccessExt, body: B
 
 pub async fn count(state: State<Ctx>, caller: Caller, access: AccessExt, body: Bytes) -> Response {
     read(state, caller, access, body, "/events/count").await
+}
+
+/// The open alarms.
+pub async fn active_alarms(state: State<Ctx>, caller: Caller, access: AccessExt, body: Bytes) -> Response {
+    read(state, caller, access, body, "/alarms/active").await
+}
+
+pub async fn query_alarms(state: State<Ctx>, caller: Caller, access: AccessExt, body: Bytes) -> Response {
+    read(state, caller, access, body, "/alarms/query").await
+}
+
+/// The steps of one alarm. It names its stream beside itself.
+pub async fn alarm_history(State(api): State<Ctx>, caller: Caller, access: AccessExt, body: Bytes) -> Response {
+    let run = async {
+        let e = addon(&api)?;
+        let body = parse_json(&body)?;
+        let Some(stream) = body["stream"].as_str() else {
+            return Err(errors(StatusCode::BAD_REQUEST, vec!["send {\"stream\": \"...\", \"alarm\": \"...\"}".into()]));
+        };
+        check(&access, &BTreeSet::from([stream.to_string()]), Permission::Read)?;
+        let who = caller.map_or_else(|| "anonymous".into(), |p| p.0.label());
+        let _one = api.quotas.start_query(&who, &crate::limits_of(&access))?;
+        Ok(forward(e, Method::POST, "/alarms/history", Some(&body)).await)
+    };
+    run.await.unwrap_or_else(|r: Response| r)
 }
 
 /// Search or count. Without streams in the filter: every one the caller may
@@ -248,7 +298,7 @@ async fn read(State(api): State<Ctx>, caller: Caller, access: AccessExt, body: B
             let all = readable(e, &access).await?;
             streams = all.iter().filter_map(|s| s["name"].as_str()).map(str::to_string).collect();
             if streams.is_empty() {
-                let empty = json!({"events": [], "total": 0, "buckets": [], "next": null, "read": 0, "waiting": 0});
+                let empty = json!({"events": [], "alarms": [], "total": 0, "buckets": [], "next": null, "read": 0, "waiting": 0});
                 return Ok(Json(empty).into_response());
             }
         } else {
