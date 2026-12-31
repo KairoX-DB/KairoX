@@ -39,6 +39,22 @@ network needs no open port.
 in KairoX, with the tag `node_id` holding the OPC UA node id. Nobody types
 names, also not for 10,000 variables.
 
+## Alarms
+
+![The connector's list of open alarms](../../../assets/connectors/opcua-alarms.jpg)
+
+If your server reports alarms, set **Alarms and events** to **Record alarms**
+under **Servers, Edit**. Every step is then saved in KairoX: raised,
+acknowledged and by whom, cleared. [Alarms](../../guides/alarms/) shows how to
+look at them, and the add-on that KairoX needs for this.
+
+The connector never acknowledges an alarm. Operators do that on their usual
+screen.
+
+An alarm that comes and goes while the connector is off or disconnected is not
+seen. After it reconnects, the list of open alarms is right again. The
+[test report](../../benchmarks/opcua-alarms/) shows what we checked.
+
 ## Unchanged or missing?
 
 The connector stores a value when it changes, and an unchanged one again every
@@ -49,7 +65,8 @@ KairoX charts and time-weighted averages
 
 ## If KairoX is away
 
-Readings wait on the connector's disk and are sent when KairoX is back.
+Readings and alarms wait on the connector's disk and are sent when KairoX is
+back.
 
 ## How big a server
 
