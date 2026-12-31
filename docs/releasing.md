@@ -40,8 +40,10 @@ the README and website included (their commands look up the latest release):
 the release workflow stamps the tag's version into `Cargo.toml`,
 `Cargo.lock` and `frontend/package.json` before it builds.
 
-1. Make sure `main` is green in CI.
-2. Optionally move the `[Unreleased]` items in `CHANGELOG.md` under
+1. Go through the [release checklist](release-checklist.md): what to update
+   (UI, API, MCP server, docs, website, test reports) and which tests to run.
+   `main` must be green in CI.
+2. Move the `[Unreleased]` items in `CHANGELOG.md` under
    `## [0.3.0] - YYYY-MM-DD` and merge that.
 3. Publish a GitHub Release from `main` with a new tag `v0.3.0`
    (Releases > Draft a new release > choose a tag > Publish), or:
@@ -63,7 +65,8 @@ the release workflow stamps the tag's version into `Cargo.toml`,
 
    Pushing a tag without a release does nothing. To rebuild an existing
    release, run the workflow by hand (Actions > Release > Run workflow) with its tag.
-5. Close the milestone if the release finishes a phase.
+5. Check the published files with [section 7 of the checklist](release-checklist.md#7-check-what-was-published).
+6. Close the milestone if the release finishes a phase.
 
 ## Checks on pull requests
 
