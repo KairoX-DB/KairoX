@@ -98,10 +98,6 @@ the supported Linux distributions ship.
 
 ## Known gaps
 
-- Account lockout, login banner and API key expiry are not built yet
-  (IEC 62443 mapping G1 to G3); sites that need them use compensating
-  controls such as network access restrictions.
-- Electronic signature settings are per node: set them on every node.
 - The audit log is the record of signatures; a Cassandra superuser can
   delete rows (seal shows edits, not deletions). Restrict Cassandra roles
   (hardening guide H7).
