@@ -40,14 +40,14 @@ pub const ADMIN_USER: &str = "admin";
 pub const MIN_PASSWORD_LEN: usize = 12;
 pub const SESSION_TTL: Duration = Duration::from_secs(12 * 3600);
 pub const RELOAD_EVERY: Duration = Duration::from_secs(30);
-/// The same until the records have been read once: nobody can sign in before.
+/// A successful Basic login is remembered this long, so Argon2 does not run
+/// on every request.
+const BASIC_CACHE_TTL: Duration = Duration::from_secs(300);
+/// [`RELOAD_EVERY`] until the records have been read once: nobody can sign in before.
 const FIRST_LOAD_EVERY: Duration = Duration::from_secs(2);
 /// What callers with credentials are told until then (HTTP 503).
 pub const NOT_READY: &str =
     "KairoX has just started and has not read its users and API keys from the database yet; try again in a few seconds";
-/// A successful Basic login is remembered this long, so Argon2 does not run
-/// on every request.
-const BASIC_CACHE_TTL: Duration = Duration::from_secs(300);
 
 pub(crate) const KEY_ADMIN: &str = "admin";
 pub(crate) const KEY_APIKEY: &str = "apikey/";
