@@ -1,0 +1,89 @@
+---
+import Site from '../layouts/Site.astro';
+
+const base = import.meta.env.BASE_URL.replace(/\/$/, '');
+const url = (p: string) => `${base}${p}`;
+---
+
+<Site
+  title="Get started with KairoX Historian: install and first reading"
+  description="Install KairoX Historian with Docker, from a Linux tarball or from source, then write a first reading and query it back."
+  crumb="Get started"
+>
+  <header class="page-head wrap">
+    <h1>Running in a minute.</h1>
+    <p class="lead">
+      Pick how you want to run it, then write a first reading and ask for it back.
+    </p>
+  </header>
+
+  <section class="section section-first">
+    <div class="wrap">
+      <div class="tabs" data-tabs>
+        <div class="tab-list" role="tablist">
+          <button role="tab" aria-selected="true" aria-controls="t-docker" id="b-docker">Docker</button>
+          <button role="tab" aria-selected="false" aria-controls="t-linux" id="b-linux" tabindex="-1">Linux tarball</button>
+          <button role="tab" aria-selected="false" aria-controls="t-src" id="b-src" tabindex="-1">From source</button>
+          <button role="tab" aria-selected="false" aria-controls="t-api" id="b-api" tabindex="-1">First reading</button>
+        </div>
+        <div role="tabpanel" id="t-docker" aria-labelledby="b-docker">
+          <pre><code><span class="c"># KairoX plus Cassandra 5.0.7 on one machine</span>
+git clone https://github.com/KairoX-DB/KairoX.git && cd KairoX
+docker compose -f deploy/docker-compose.yml up --build
+<span class="c"># UI and API on http://localhost:8080</span></code></pre>
+        </div>
+        <div role="tabpanel" id="t-linux" aria-labelledby="b-linux" hidden>
+          <pre><code><span class="c"># from a GitHub Release (x86_64 or aarch64)</span>
+tar -xzf kairox-&lt;version&gt;-x86_64-unknown-linux-gnu.tar.gz
+cd kairox-&lt;version&gt;-x86_64-unknown-linux-gnu
+sudo install -m 755 kairox /usr/bin/kairox
+sudo install -D -m 644 kairox.toml /etc/kairox/kairox.toml
+sudo cp kairox.service /etc/systemd/system/ && sudo systemctl enable --now kairox</code></pre>
+        </div>
+        <div role="tabpanel" id="t-src" aria-labelledby="b-src" hidden>
+          <pre><code>git clone https://github.com/KairoX-DB/KairoX.git && cd KairoX
+KAIROX_DATA_DIR=./data cargo run --release
+<span class="c"># in-memory store with a local WAL, on http://localhost:8080</span></code></pre>
+        </div>
+        <div role="tabpanel" id="t-api" aria-labelledby="b-api" hidden>
+          <pre><code><span class="c"># write a point</span>
+<span class="p">$</span> curl -X POST localhost:8080/api/v1/datapoints -d '[
+  &#123;"name":"boiler.temp","tags":&#123;"site":"north"&#125;,
+   "datapoints":[[1700000000000, 482.6]]&#125;]'
+
+<span class="c"># 5-minute averages over the last hour</span>
+<span class="p">$</span> curl -X POST localhost:8080/api/v1/datapoints/query -d '&#123;
+  "start_relative":&#123;"value":1,"unit":"hours"&#125;,
+  "metrics":[&#123;"name":"boiler.temp",
+    "aggregators":[&#123;"name":"avg",
+      "sampling":&#123;"value":5,"unit":"minutes"&#125;&#125;]&#125;]&#125;'</code></pre>
+        </div>
+      </div>
+      <p class="center"><a class="btn btn-link" href={url('/install/')}>All installation guides →</a></p>
+    </div>
+  </section>
+
+  <script>
+    document.querySelectorAll<HTMLElement>('[data-tabs]').forEach((root) => {
+      const tabs = Array.from(root.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
+      const select = (tab: HTMLButtonElement) => {
+        tabs.forEach((t) => {
+          const on = t === tab;
+          t.setAttribute('aria-selected', String(on));
+          t.tabIndex = on ? 0 : -1;
+          const panel = document.getElementById(t.getAttribute('aria-controls')!);
+          if (panel) panel.hidden = !on;
+        });
+      };
+      tabs.forEach((t, i) => {
+        t.addEventListener('click', () => select(t));
+        t.addEventListener('keydown', (e) => {
+          if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
+          const next = tabs[(i + (e.key === 'ArrowRight' ? 1 : tabs.length - 1)) % tabs.length];
+          select(next);
+          next.focus();
+        });
+      });
+    });
+  </script>
+</Site>

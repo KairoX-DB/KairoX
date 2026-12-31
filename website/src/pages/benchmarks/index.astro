@@ -1,0 +1,108 @@
+---
+import Site from '../../layouts/Site.astro';
+import TestResults from '../../components/TestResults.astro';
+
+const base = import.meta.env.BASE_URL.replace(/\/$/, '');
+const url = (p: string) => `${base}${p}`;
+
+const reports: { title: string; body: string; href: string; when: string; icon: string }[] = [
+  {
+    title: '79 million readings and Beast mode',
+    when: 'KairoX 1.1.0 · Dec 2026',
+    body: 'A four-year chart in 1.4 s, down from 19.4 s in version 1.0.4. With the hardware, the limits, and one script to run the same test on your own server.',
+    href: '/benchmarks/long-range/',
+    icon: 'M13 2L4 14h7l-1 8 9-12h-7z',
+  },
+  {
+    title: 'Cluster and failure tests',
+    when: 'Phases 3 and 4 · Dec 2026',
+    body: '280,000 points/s for 30 minutes with a server killed: 504 million points, all stored, in phase 3 and again on the phase 4 build. Plus joins, failover, network loss, Cassandra outages and the phase 4 hardening tests.',
+    href: '/benchmarks/cluster-test-report/',
+    icon: 'M6 6h4v4H6zM14 6h4v4h-4zM6 14h4v4H6zM14 14h4v4h-4z',
+  },
+  {
+    title: 'Crashing Cassandra',
+    when: 'Dec 2026',
+    body: 'Cassandra crashed 12 times while readings arrived on two servers: none of 24,614 lost. Also what a power cut does, and the scripts to repeat it.',
+    href: '/benchmarks/crash-test/',
+    icon: 'M12 3L2 20h20zM12 9v5M12 17v.5',
+  },
+  {
+    title: 'Everything together',
+    when: 'Dec 2026',
+    body: 'Readings, events, alarms, roll-ups and searches at once while every part was killed in turn, on one and on two servers: nothing lost. With the two faults we found and the scripts.',
+    href: '/benchmarks/everything-together/',
+    icon: 'M12 3l9 5-9 5-9-5zM3 12l9 5 9-5M3 16l9 5 9-5',
+  },
+  {
+    title: 'OPC UA alarms',
+    when: 'Dec 2026',
+    body: 'Every part stopped in turn while alarms arrived, from the OPC UA server to Cassandra: none of 409 alarm steps missing. With the script to repeat it.',
+    href: '/benchmarks/opcua-alarms/',
+    icon: 'M6 16V11a6 6 0 0 1 12 0v5l2 2H4zM10 21h4',
+  },
+  {
+    title: 'Roll-ups after late values',
+    when: 'Dec 2026',
+    body: 'A data logger sends a week of readings late: all 168 hourly values right about a minute later. Then random uploads, corrections, deletes and three crashes.',
+    href: '/benchmarks/late-rollups/',
+    icon: 'M12 7v5l3 2M3 12a9 9 0 1 0 3-6.7M3 4v4h4',
+  },
+  {
+    title: 'Data types and type locks',
+    when: 'Dec 2026',
+    body: 'Arrays, metrics with several types and type locks on two servers with a real Cassandra: all 22 checks passed.',
+    href: '/benchmarks/data-types/',
+    icon: 'M4 6h16M4 12h10M4 18h13',
+  },
+  {
+    title: 'Deleted metrics in a cluster',
+    when: 'Dec 2026',
+    body: 'A metric deleted on one server and written again is found on both servers at once, also when one was frozen during the delete.',
+    href: '/benchmarks/deleted-metric/',
+    icon: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13',
+  },
+  {
+    title: 'Engine baselines',
+    when: 'Dec 2026',
+    body: 'Micro-benchmarks for JSON ingest, auth, the write-ahead log, Cassandra writes and aggregation, used to catch slowdowns in every change.',
+    href: '/benchmarks/baselines/',
+    icon: 'M12 3v4M12 17v4M3 12h4M17 12h4M5.6 5.6l2.8 2.8M15.6 15.6l2.8 2.8M5.6 18.4l2.8-2.8M15.6 8.4l2.8-2.8',
+  },
+];
+---
+
+<Site
+  title="KairoX Historian benchmarks and test reports"
+  description="Measured results for KairoX Historian: 280,000 points a second with a server killed, four years of readings in 1.4 s. Every report has the script to repeat it."
+  crumb="Benchmarks"
+>
+  <header class="page-head wrap">
+    <h1>Measured, and repeatable.</h1>
+    <p class="lead">
+      Each report lists the hardware, the method and the limits, and links the test script, so you can check the numbers on your own servers.
+    </p>
+  </header>
+
+  <section class="section section-first">
+    <div class="wrap">
+      <TestResults />
+      <h2 class="reports-title">Full reports</h2>
+      <div class="cards">
+        {
+          reports.map((r) => (
+            <a class="card report-card" href={url(r.href)}>
+              <svg class="card-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d={r.icon} />
+              </svg>
+              <p class="report-when">{r.when}</p>
+              <h3>{r.title}</h3>
+              <p>{r.body}</p>
+              <span class="card-link">Read the report →</span>
+            </a>
+          ))
+        }
+      </div>
+    </div>
+  </section>
+</Site>

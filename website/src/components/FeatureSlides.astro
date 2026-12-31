@@ -1,0 +1,397 @@
+---
+// The three lead features on the home page. The track scrolls sideways, so it
+// also works by swipe and without JavaScript; the script only moves it along.
+import { Image } from 'astro:assets';
+import type { ImageMetadata } from 'astro';
+import trend from '../assets/home/trend-events.jpg';
+import alarms from '../assets/home/alarms.jpg';
+import fourYears from '../assets/home/four-years.jpg';
+import beast from '../assets/home/beast.jpg';
+import overview from '../assets/home/overview.jpg';
+import nodes from '../assets/home/nodes.jpg';
+
+const base = import.meta.env.BASE_URL.replace(/\/$/, '');
+
+interface Slide {
+  id: string;
+  tab: string;
+  title: string;
+  body: string;
+  href: string;
+  link: string;
+  main: ImageMetadata;
+  mainAlt: string;
+  inset: ImageMetadata;
+  insetAlt: string;
+}
+
+const slides: Slide[] = [
+  {
+    id: 'together',
+    tab: 'All in one place',
+    title: 'Readings, events and alarms, together.',
+    body: 'The level fell because a pump stopped. See both on one chart, with the alarm and the moment someone acknowledged it. The free KairoX Events add-on keeps it all in the same database.',
+    href: '/guides/events/',
+    link: 'How events work',
+    main: trend,
+    mainAlt:
+      'A drum level chart with events marked on it: setpoint 50 to 60, feed water pump P7 stopped, drum level low, alarm acknowledged',
+    inset: alarms,
+    insetAlt: 'The list of open alarms with their state, severity and name',
+  },
+  {
+    id: 'beast',
+    tab: 'Beast mode',
+    title: 'Four years on a chart in under two seconds.',
+    body: '79 million readings, averaged per day on one 4-core server. Beast mode gives long queries every CPU core, while everyday dashboards keep working.',
+    href: '/benchmarks/long-range/',
+    link: 'See how we measured it',
+    main: fourYears,
+    mainAlt: 'Power of three meters from January 2020 to January 2024 in one chart. Query time 1.66 s',
+    inset: beast,
+    insetAlt: 'Turn on beast mode? Charts over years of history load faster.',
+  },
+  {
+    id: 'cluster',
+    tab: 'Keeps recording',
+    title: 'Lose a server, keep every reading.',
+    body: 'The other servers carry on. We killed one of three while 280,000 points a second came in: 504 million points sent, 504 million stored.',
+    href: '/benchmarks/cluster-test-report/',
+    link: 'Read the test report',
+    main: overview,
+    mainAlt: 'The KairoX overview: readings still arriving at 4.9 thousand points a second while one server is down',
+    inset: nodes,
+    insetAlt: 'Node health: server kairox-2 is down, kairox-1 and kairox-3 are running',
+  },
+];
+---
+
+<section class="slides" aria-roledescription="carousel" aria-label="What KairoX does best" data-slides>
+  <div class="bar">
+    <div class="picks">
+      {
+        slides.map((s, i) => (
+          <button type="button" aria-current={i === 0 ? 'true' : undefined} data-pick>
+            <span>{s.tab}</span>
+            <i aria-hidden="true" />
+          </button>
+        ))
+      }
+    </div>
+    <button type="button" class="pause" aria-label="Pause the slide show" data-pause hidden>
+      <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true">
+        <path class="i-pause" d="M7 5h4v14H7zM13 5h4v14h-4z"></path>
+        <path class="i-play" d="M8 5l11 7-11 7z"></path>
+      </svg>
+    </button>
+  </div>
+  <div class="track" data-track tabindex="0" role="group" aria-label="Slides">
+    {
+      slides.map((s, i) => (
+        <article class="slide" id={`slide-${s.id}`} role="group" aria-roledescription="slide" aria-label={`${i + 1} of ${slides.length}`}>
+          <div class="copy">
+            <h2>{s.title}</h2>
+            <p>{s.body}</p>
+            <a class="card-link" href={`${base}${s.href}`}>
+              {s.link}
+            </a>
+          </div>
+          <div class={`shots shots-${s.id}`}>
+            <Image
+              class="main"
+              src={s.main}
+              alt={s.mainAlt}
+              widths={[640, 1000, 1700]}
+              sizes="(max-width: 1000px) 92vw, 760px"
+              loading="eager"
+              fetchpriority={i === 0 ? 'high' : 'low'}
+            />
+            <Image class="inset" src={s.inset} alt={s.insetAlt} widths={[400, 900]} sizes="360px" loading="eager" fetchpriority="low" />
+          </div>
+        </article>
+      ))
+    }
+  </div>
+</section>
+
+<script>
+  const SECONDS = 7;
+  document.querySelectorAll<HTMLElement>('[data-slides]').forEach((root) => {
+    const track = root.querySelector<HTMLElement>('[data-track]')!;
+    const picks = Array.from(root.querySelectorAll<HTMLButtonElement>('[data-pick]'));
+    const pause = root.querySelector<HTMLButtonElement>('[data-pause]')!;
+    const calm = matchMedia('(prefers-reduced-motion: reduce)');
+    let current = 0;
+    let elapsed = 0;
+    let stopped = calm.matches;
+    let hover = false;
+    let focus = false;
+    let onScreen = false;
+
+    root.style.setProperty('--seconds', `${SECONDS}s`);
+
+    const go = (i: number) =>
+      track.scrollTo({ left: i * track.clientWidth, behavior: calm.matches ? 'auto' : 'smooth' });
+
+    // The scroll position decides which slide is current, so a swipe, a click
+    // and the timer all end up in the same place.
+    const mark = () => {
+      const i = Math.min(picks.length - 1, Math.max(0, Math.round(track.scrollLeft / track.clientWidth)));
+      if (i === current) return;
+      current = i;
+      elapsed = 0;
+      picks.forEach((p, n) => (n === i ? p.setAttribute('aria-current', 'true') : p.removeAttribute('aria-current')));
+    };
+
+    const running = () => !stopped && !hover && !focus && onScreen && !document.hidden;
+    const paint = () => {
+      root.classList.toggle('auto', !stopped);
+      root.classList.toggle('held', !running());
+      pause.setAttribute('aria-label', stopped ? 'Play the slide show' : 'Pause the slide show');
+    };
+
+    track.addEventListener('scroll', mark, { passive: true });
+    addEventListener('resize', () => track.scrollTo({ left: current * track.clientWidth, behavior: 'instant' }));
+    picks.forEach((p, i) => p.addEventListener('click', () => go(i)));
+    pause.addEventListener('click', () => {
+      stopped = !stopped;
+      elapsed = 0;
+      paint();
+    });
+    root.addEventListener('pointerenter', (e) => {
+      if (e.pointerType === 'mouse') hover = true;
+      paint();
+    });
+    root.addEventListener('pointerleave', () => {
+      hover = false;
+      paint();
+    });
+    // A swipe means someone is reading at their own pace.
+    track.addEventListener('touchstart', () => {
+      stopped = true;
+      paint();
+    }, { passive: true });
+    root.addEventListener('focusin', (e) => {
+      focus = (e.target as HTMLElement).matches(':focus-visible');
+      paint();
+    });
+    root.addEventListener('focusout', () => {
+      focus = false;
+      paint();
+    });
+    document.addEventListener('visibilitychange', paint);
+    new IntersectionObserver(([e]) => {
+      onScreen = e.isIntersecting;
+      paint();
+    }, { threshold: 0.35 }).observe(root);
+
+    setInterval(() => {
+      if (!running()) return;
+      elapsed += 0.25;
+      if (elapsed >= SECONDS) {
+        elapsed = 0;
+        go((current + 1) % picks.length);
+      }
+    }, 250);
+
+    pause.hidden = false;
+    paint();
+  });
+</script>
+
+<style>
+  .slides {
+    margin-top: 3rem;
+    border-radius: 28px;
+    background: var(--glass);
+    border: 1px solid var(--line);
+    backdrop-filter: var(--blur);
+    -webkit-backdrop-filter: var(--blur);
+    box-shadow: var(--shadow);
+    overflow: hidden;
+  }
+  .bar {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    padding: 0.5rem 1rem 0 2.25rem;
+  }
+  .picks {
+    display: flex;
+    gap: 1.75rem;
+    flex: 1;
+  }
+  .picks button {
+    position: relative;
+    min-height: 52px;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--muted);
+    font: 600 0.95rem var(--font);
+    cursor: pointer;
+  }
+  .picks button:hover,
+  .picks button[aria-current] {
+    color: var(--text);
+  }
+  .picks i {
+    position: absolute;
+    inset: auto 0 6px;
+    height: 3px;
+    border-radius: 999px;
+    background: var(--line);
+    overflow: hidden;
+    opacity: 0;
+  }
+  .picks [aria-current] i {
+    opacity: 1;
+  }
+  .picks i::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: var(--grad);
+    transform-origin: left;
+  }
+  .auto .picks [aria-current] i::after {
+    animation: fill var(--seconds) linear both;
+  }
+  .held .picks [aria-current] i::after {
+    animation-play-state: paused;
+  }
+  @keyframes fill {
+    from {
+      transform: scaleX(0);
+    }
+  }
+  .pause {
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    border: 0;
+    border-radius: 12px;
+    background: none;
+    color: var(--muted);
+    cursor: pointer;
+  }
+  .pause[hidden] {
+    display: none;
+  }
+  .pause:hover {
+    color: var(--text);
+    background: var(--hover);
+  }
+  .slides.auto .i-play,
+  .slides:not(.auto) .i-pause {
+    display: none;
+  }
+
+  .track {
+    display: flex;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scroll-snap-type: x mandatory;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+  }
+  .track::-webkit-scrollbar {
+    display: none;
+  }
+  .track:focus-visible {
+    outline-offset: -4px;
+    border-radius: 24px;
+  }
+  .slide {
+    flex: 0 0 100%;
+    min-width: 0;
+    scroll-snap-align: start;
+    scroll-snap-stop: always;
+    display: grid;
+    grid-template-columns: minmax(0, 0.42fr) minmax(0, 1fr);
+    gap: 2.5rem;
+    align-items: center;
+    padding: 1.25rem 2.25rem 2.25rem;
+  }
+  .copy h2 {
+    font-size: clamp(1.6rem, 2.5vw, 2.1rem);
+    font-weight: 700;
+    text-wrap: balance;
+  }
+  .copy p {
+    margin: 1rem 0 0.5rem;
+    color: var(--muted);
+  }
+
+  .shots {
+    position: relative;
+  }
+  .shots img {
+    display: block;
+    height: auto;
+    border: 1px solid rgb(255 255 255 / 0.18);
+  }
+  .main {
+    width: 100%;
+    aspect-ratio: 3 / 2;
+    object-fit: cover;
+    border-radius: 18px;
+  }
+  .inset {
+    position: absolute;
+    border-radius: 14px;
+    box-shadow: 0 18px 44px rgb(10 4 40 / 0.55);
+  }
+  /* Each inset sits where the main picture has nothing to read. */
+  .shots-together .inset {
+    width: 42%;
+    left: 11%;
+    bottom: 17%;
+  }
+  .shots-beast .inset {
+    width: 32%;
+    right: -1rem;
+    bottom: -1rem;
+  }
+  .shots-cluster .inset {
+    width: 43%;
+    right: -1rem;
+    bottom: 4%;
+  }
+
+  @media (max-width: 1000px) {
+    .slide {
+      grid-template-columns: minmax(0, 1fr);
+      align-items: start;
+      gap: 1.5rem;
+      padding: 1rem 1.5rem 2rem;
+    }
+    .bar {
+      padding-left: 1.5rem;
+    }
+  }
+  @media (max-width: 640px) {
+    .bar {
+      padding: 0.25rem 0.25rem 0 1.1rem;
+      gap: 0.25rem;
+    }
+    .picks {
+      gap: 1rem;
+    }
+    .picks button {
+      font-size: 0.82rem;
+    }
+    .slide {
+      padding: 0.75rem 1.1rem 1.75rem;
+    }
+    .shots-together .inset {
+      width: 48%;
+      left: 10%;
+    }
+    .shots-beast .inset,
+    .shots-cluster .inset {
+      right: -0.5rem;
+    }
+  }
+</style>
