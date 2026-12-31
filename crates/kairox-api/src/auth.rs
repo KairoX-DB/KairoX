@@ -177,6 +177,9 @@ pub fn need_for(method: &Method, path: &str) -> Need {
     if first == "compression" && method != Method::GET && api != "compression/preview" {
         return Need::Admin;
     }
+    if first == "type-locks" && method != Method::GET {
+        return Need::Admin;
+    }
     if first == "assets" && method != Method::GET {
         return Need::Write;
     }
@@ -268,6 +271,8 @@ pub fn audit_action(method: &Method, path: &str) -> Option<(String, String)> {
         ["compression", "preview"] => None,
         ["compression", "rules", m] => Some((format!("compression.{verb}"), m.to_string())),
         ["compression", ..] => Some(("compression.update".into(), String::new())),
+        ["type-locks", m] => Some((format!("type_lock.{verb}"), m.to_string())),
+        ["type-locks"] => Some(("type_lock.create".into(), String::new())),
         ["queries", id] => Some(("query.kill".into(), id.to_string())),
         ["config", "restore"] => Some(("config.restore".into(), String::new())),
         ["alerts", "rules"] => Some(("alert_rules.update".into(), String::new())),
@@ -1205,6 +1210,9 @@ mod tests {
         assert_eq!(need_for(&Method::POST, "/api/v1/compression/rules"), Need::Admin);
         assert_eq!(need_for(&Method::POST, "/api/v1/compression/preview"), Need::Read);
         assert_eq!(need_for(&Method::GET, "/api/v1/compression/stats"), Need::Read);
+        assert_eq!(need_for(&Method::POST, "/api/v1/type-locks"), Need::Admin);
+        assert_eq!(need_for(&Method::DELETE, "/api/v1/type-locks/m"), Need::Admin);
+        assert_eq!(need_for(&Method::GET, "/api/v1/type-locks"), Need::Read);
         assert_eq!(need_for(&Method::PUT, "/api/v1/assets/x"), Need::Write);
         assert_eq!(need_for(&Method::GET, "/api/v1/assets"), Need::Read);
         assert_eq!(need_for(&Method::GET, "/api/v1/audit"), Need::Admin);
@@ -1264,6 +1272,7 @@ mod tests {
         assert_eq!(a(Method::PUT, "/api/v1/assets/ab").as_deref(), Some("asset.update ab"));
         assert_eq!(a(Method::DELETE, "/api/v1/compression/rules/m").as_deref(), Some("compression.delete m"));
         assert_eq!(a(Method::POST, "/api/v1/compression/preview"), None);
+        assert_eq!(a(Method::DELETE, "/api/v1/type-locks/m").as_deref(), Some("type_lock.delete m"));
         assert_eq!(a(Method::POST, "/api/v1/alerts/a1/acknowledge").as_deref(), Some("alert.acknowledge a1"));
         assert_eq!(a(Method::PUT, "/api/v1/alerts/rules").as_deref(), Some("alert_rules.update"));
         assert_eq!(a(Method::PATCH, "/api/v1/apikeys/ab12").as_deref(), Some("apikey.update ab12"));

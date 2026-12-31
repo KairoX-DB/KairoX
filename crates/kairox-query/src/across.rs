@@ -20,6 +20,7 @@
 
 use crate::agg::{self, Aggregator, GAP, RangeKind, is_gap};
 use crate::group::Pt;
+use crate::types::Types;
 use kairox_core::{Quality, Value};
 use serde::Deserialize;
 use std::collections::BTreeMap;
@@ -121,17 +122,17 @@ pub struct Combined {
 
 impl Combined {
     /// Run `chain` on each series of `points` (sorted by time) and combine
-    /// the results per timestamp. Text values are left out.
-    pub fn new(chain: &[Aggregator], points: Vec<Pt>, start: i64, end: i64) -> Combined {
+    /// the results per timestamp. Only values of `types` take part.
+    pub fn new(chain: &[Aggregator], points: &[Pt], types: Types, start: i64, end: i64) -> Combined {
         // Per series, its good points and the times of its bad ones.
         type Series = (Vec<(i64, Value)>, Vec<i64>);
         let mut by_series: BTreeMap<usize, Series> = BTreeMap::new();
         for (t, rank, v, quality, _) in points {
-            let (good, breaks) = by_series.entry(rank).or_default();
-            if quality == Quality::Bad {
-                breaks.push(t);
-            } else {
-                good.push((t, v));
+            let (good, breaks) = by_series.entry(*rank).or_default();
+            if *quality == Quality::Bad {
+                breaks.push(*t);
+            } else if types.has(v) {
+                good.push((*t, v.clone()));
             }
         }
         Combined::of(

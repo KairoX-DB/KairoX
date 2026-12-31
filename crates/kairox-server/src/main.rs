@@ -309,6 +309,8 @@ async fn main() -> ExitCode {
     let lease_store = store.clone();
     let api = kairox_api::Api::new(store, limits);
     api.set_mcp_enabled(cfg.http.mcp);
+    api.type_locks().keep_copy(cfg.node.data_dir.join("type-locks.json"));
+    jobs.set_type_locks(api.type_locks().clone());
     match events_addon(&cfg) {
         Ok(e) => api.set_events(e),
         Err(e) => tracing::error!("events add-on: {e}"),
@@ -394,6 +396,7 @@ async fn main() -> ExitCode {
         kairox_api::alerts::spawn(api.clone(), leader.clone());
     }
     kairox_api::compression::spawn(api.clone());
+    kairox_api::type_locks::spawn(api.clone());
     if let Some(dir) = &cfg.http.ui_dir {
         tracing::info!(ui_dir = %dir.display(), "serving the web ui");
     }

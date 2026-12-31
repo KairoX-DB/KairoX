@@ -3,12 +3,14 @@
 //! Nothing in here knows about HTTP, Cassandra or the network. Keep it small
 //! and dependency-light so every other crate can depend on it.
 
+pub mod array;
 pub mod settings;
 pub mod time;
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+pub use array::{Array, MAX_ARRAY_LEN};
 pub use time::{RelTime, TimeUnit};
 
 /// A series' tags. Sorted so a tag set has one canonical form and can be a map key.
@@ -19,9 +21,9 @@ pub type Timestamp = i64;
 
 /// A data point value.
 ///
-/// KairosDB's numeric types plus, for historian data, booleans and text
-/// (strings and named states). Text is shared (`Arc<str>`), so cloning a
-/// value never copies the string.
+/// KairosDB's numeric types plus, for historian data, booleans, text
+/// (strings and named states) and one-dimensional number arrays. Text and
+/// arrays are shared (`Arc`), so cloning a value never copies them.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum Value {
@@ -29,26 +31,69 @@ pub enum Value {
     Double(f64),
     Bool(bool),
     Text(std::sync::Arc<str>),
+    Array(std::sync::Arc<Array>),
 }
 
 impl Value {
-    /// The number this value stands for: booleans are 0 or 1, text is NaN.
+    /// The number this value stands for: booleans are 0 or 1, text and arrays are NaN.
     pub fn as_f64(&self) -> f64 {
         match self {
             Value::Long(v) => *v as f64,
             Value::Double(v) => *v,
             Value::Bool(b) => f64::from(u8::from(*b)),
-            Value::Text(_) => f64::NAN,
+            Value::Text(_) | Value::Array(_) => f64::NAN,
         }
     }
 
     /// Long, double or boolean: usable by numeric aggregators.
     pub fn is_numeric(&self) -> bool {
-        !matches!(self, Value::Text(_))
+        !matches!(self, Value::Text(_) | Value::Array(_))
     }
 
     pub fn text(s: &str) -> Value {
         Value::Text(s.into())
+    }
+
+    /// The data type tag of this value.
+    pub fn data_type(&self) -> DataType {
+        match self {
+            Value::Long(_) | Value::Double(_) => DataType::Number,
+            Value::Bool(_) => DataType::Bool,
+            Value::Text(_) => DataType::String,
+            Value::Array(_) => DataType::Array,
+        }
+    }
+}
+
+/// What kind of value a point holds. Every stored value carries it (in its
+/// first byte); whole and decimal numbers are both numbers.
+///
+/// The order is the order of a mixed metric's results.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DataType {
+    Number,
+    Bool,
+    String,
+    Array,
+}
+
+impl DataType {
+    pub const ALL: [DataType; 4] = [DataType::Number, DataType::Bool, DataType::String, DataType::Array];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            DataType::Number => "number",
+            DataType::Bool => "bool",
+            DataType::String => "string",
+            DataType::Array => "array",
+        }
+    }
+}
+
+impl std::fmt::Display for DataType {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
     }
 }
 

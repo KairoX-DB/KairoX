@@ -99,6 +99,10 @@ name = "signatures"
 path = "api/signatures.rs"
 
 [[test]]
+name = "data_types"
+path = "api/data_types.rs"
+
+[[test]]
 name = "sl2"
 path = "api/sl2.rs"
 

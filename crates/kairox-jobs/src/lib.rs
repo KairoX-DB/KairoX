@@ -266,6 +266,13 @@ impl Ctx {
         &self.jobs.store
     }
 
+    /// Take out the values a type lock refuses.
+    pub(crate) async fn sift(&self, batches: &mut Vec<kairox_core::WriteBatch>) -> kairox_storage::type_locks::Refused {
+        let Some(l) = self.jobs.type_locks.get() else { return Default::default() };
+        l.learn(batches.iter().map(|b| b.name.as_str())).await;
+        l.sift(batches)
+    }
+
     pub fn cancelled(&self) -> bool {
         self.cancel.load(Ordering::Relaxed)
     }
@@ -387,6 +394,7 @@ pub(crate) struct Inner {
     kairosdb: std::sync::OnceLock<Arc<dyn kairosdb::KairosDbConnect>>,
     /// Packs points into compressed blocks; set when the backend is Cassandra.
     packer: std::sync::OnceLock<Arc<dyn kairox_storage::BlockPacking>>,
+    type_locks: std::sync::OnceLock<Arc<kairox_storage::type_locks::TypeLocks>>,
     /// Saves and restores the database; set when the backend is Cassandra.
     snapshots: std::sync::OnceLock<Arc<dyn kairox_storage::Snapshots>>,
     /// In a cluster: true while this node is the leader that runs schedules.
@@ -461,6 +469,7 @@ impl Jobs {
                 defaults_pending: Default::default(),
                 kairosdb: Default::default(),
                 packer: Default::default(),
+                type_locks: Default::default(),
                 snapshots: Default::default(),
                 leader: Default::default(),
                 node: Default::default(),
@@ -604,6 +613,11 @@ impl Jobs {
 
     pub fn set_kairosdb(&self, c: Arc<dyn kairosdb::KairosDbConnect>) {
         let _ = self.inner.kairosdb.set(c);
+    }
+
+    /// Refuse values of the wrong type in imports, too.
+    pub fn set_type_locks(&self, l: Arc<kairox_storage::type_locks::TypeLocks>) {
+        let _ = self.inner.type_locks.set(l);
     }
 
     /// Enable `pack_blocks` jobs.

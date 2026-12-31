@@ -154,8 +154,19 @@ struct Acc<'a> {
 impl Acc<'_> {
     /// Parse one KairosDB metric object (or array) and queue its points.
     async fn add(&mut self, where_: &str, obj: &J) -> Result<()> {
-        match kairox_ingest::json::parse(obj) {
-            Ok(batches) => {
+        let locks = self.ctx.jobs.type_locks.get();
+        if let Some(l) = locks {
+            l.learn(kairox_ingest::json::names(obj)).await;
+        }
+        match kairox_ingest::json::parse_with(obj, &|m| locks.and_then(|l| l.of(m))) {
+            Ok(mut batches) => {
+                let refused = self.ctx.sift(&mut batches).await;
+                self.rejected += refused.points as u64;
+                for e in refused.errors {
+                    if self.errors.len() < MAX_ERRORS {
+                        self.errors.push(format!("{where_}: {e}"));
+                    }
+                }
                 for b in batches {
                     self.pending_points += b.points.len();
                     if self.metrics.len() < 100_000 {
@@ -395,6 +406,11 @@ fn csv_value(s: &str) -> Option<J> {
     match s {
         "true" => Some(json!(true)),
         "false" => Some(json!(false)),
+        // An array of numbers as the export writes it; any other text stays text.
+        _ if s.starts_with('[') => {
+            let array = serde_json::from_str::<Vec<serde_json::Number>>(s).ok().filter(|a| !a.is_empty());
+            Some(array.map_or_else(|| json!(s), |a| json!(a)))
+        }
         _ => Some(json!(s)),
     }
 }
@@ -492,6 +508,7 @@ async fn read_parquet(acc: &mut Acc<'_>, path: &std::path::Path) -> Result<()> {
     };
     let (cl, cq, ctags) = (col("value_long"), col("quality"), col("tags"));
     let (cb, ctext, cst) = (col("value_bool"), col("value_text"), col("server_timestamp"));
+    let carray = col("value_array");
     let mut group = Group::default();
     let mut n = 0u64;
     for row in reader.get_row_iter(None).map_err(pq)? {
@@ -505,6 +522,8 @@ async fn read_parquet(acc: &mut Acc<'_>, path: &std::path::Path) -> Result<()> {
             Some(json!(b))
         } else if let Some(t) = ctext.and_then(|i| row.get_string(i).ok()) {
             Some(json!(t))
+        } else if let Some(a) = carray.and_then(|i| row.get_string(i).ok()) {
+            serde_json::from_str::<J>(a).ok()
         } else {
             row.get_double(cv).ok().and_then(serde_json::Number::from_f64).map(J::Number)
         };
@@ -549,5 +568,8 @@ mod tests {
         assert_eq!(csv_value("NaN"), None);
         assert_eq!(csv_value("true"), Some(json!(true)));
         assert_eq!(csv_value("RUN NING"), Some(json!("RUN NING")));
+        assert_eq!(csv_value("[1,2.5]"), Some(json!([1, 2.5])));
+        assert_eq!(csv_value("[]"), Some(json!("[]")));
+        assert_eq!(csv_value("[1] pump"), Some(json!("[1] pump")));
     }
 }

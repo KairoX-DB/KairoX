@@ -43,7 +43,7 @@ The body is an array of metric objects, or a single metric object.
 | `name` | Required, not empty, at most 4,096 bytes |
 | `tags` | Required, at least 1 and at most 256 tags; names and values are non-empty strings of at most 4,096 bytes |
 | timestamps | Milliseconds since the Unix epoch (a JSON integer) |
-| values | Integers are stored as longs, other numbers as doubles. NaN and infinities are rejected. `true` and `false` are booleans; other strings are text (see below) |
+| values | Integers are stored as longs, other numbers as doubles. NaN and infinities are rejected. `true` and `false` are booleans; other strings are text; a list of 1 to 65,536 numbers is an [array](../../guides/data-types/#arrays) |
 
 ## Series identity and duplicates
 
@@ -170,17 +170,21 @@ KairosDB clients send numbers as strings. To keep such values as text
 `"type": "boolean"` also accepts `0`, `1`, `"true"` and `"false"`;
 `"type": "long"` or `"double"` refuses text. Text is at most 65,536 bytes.
 
-Queries return each value with its type. Numeric aggregators count
+Queries return each value with its type. A metric that holds several types gives
+one result per type, and calculations use only its numbers
+([examples](../../guides/data-types/#one-metric-several-types)). In a metric
+without numbers, numeric aggregators count
 booleans as 0 and 1 (so `avg` of a boolean is the fraction of points that
-were true) and skip text; `count`, `first`, `last`, `gaps`, `trim`,
+were true). They skip text; `count`, `first`, `last`, `gaps`, `trim`,
 `save_as`, `at_time` and `duration_in_state` take text as it is. See
 [historian aggregates](../../reference/aggregators/historian/)
 for time spent in a state. The Explorer plots booleans as 0 and 1 and
 states as steps.
 
 Exports keep the type: JSON Lines and Parquet (columns `value_bool` and
-`value_text`) bring it back on import. CSV holds plain text, so on import
-`true`/`false` become booleans and numeric text becomes a number again.
+`value_text`, and `value_array` for arrays) bring it back on import. CSV holds
+plain text, so on import `true`/`false` become booleans, numeric text becomes a
+number and `[1,2.5]` becomes an array again.
 
 ## Data quality
 
@@ -219,6 +223,8 @@ gzip -c points.json | curl -X POST localhost:8080/api/v1/datapoints \
 - `400 Bad Request`: the whole batch is rejected and nothing is written. The
   `errors` array names each problem, for example
   `metric[0](name=boiler.temp).datapoints[3].value must be a number.`
+  One exception: when a [type lock](../../guides/data-types/#lock-a-metric-to-one-type)
+  refuses values, the other values of the request are saved, and the answer says so.
 - `503 Service Unavailable`: the WAL disk budget is full (Cassandra has been
   down for a long time). Retry with backoff; nothing was written.
 

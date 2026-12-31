@@ -93,10 +93,12 @@ async fn value_types<S: Storage + ?Sized>(s: &S) {
         (5, Value::text("ünïcødé, \"quotes\" and 12.5")),
         (6, Value::Long(-1)),
         (7, Value::Double(0.25)),
+        (8, Value::Array(kairox_core::Array::Long(vec![1, 2, -300]).into())),
+        (9, Value::Array(kairox_core::Array::Double(vec![0.1, 2.0]).into())),
     ];
     s.write(vec![batch("conf.types", &[("host", "t")], values.clone())]).await.expect("write");
     let got = s.scan("conf.types", 0, 10, &TagFilter::all()).await.expect("scan");
-    assert_eq!(tv(&got[0].points), values, "booleans and text round trip");
+    assert_eq!(tv(&got[0].points), values, "booleans, text and arrays round trip");
 }
 
 async fn write_then_scan<S: Storage + ?Sized>(s: &S) {
@@ -158,6 +160,8 @@ async fn long_ranges_and_extremes<S: Storage + ?Sized>(s: &S) {
     let all = TagFilter::all();
     let mid = s.scan("conf.long", 1_600_000_000_000 + 100 * DAY, 1_600_000_000_000 + 199 * DAY, &all);
     assert_eq!(mid.await.expect("scan")[0].points.len(), 100);
+    let ever = s.series("conf.long", &all, i64::MIN, i64::MAX).await.expect("series");
+    assert_eq!(ever.len(), 1, "the widest range there is does not wrap around");
 }
 
 async fn names<S: Storage + ?Sized>(s: &S) {

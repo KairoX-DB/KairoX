@@ -88,6 +88,25 @@ const topics = {
     ),
     doc: 'guides/compression/#which-method-do-i-need',
   },
+  typeLock: {
+    title: 'Type lock',
+    body: (
+      <>
+        <p>
+          A metric normally takes every kind of value, and averages use only the numbers. A type lock makes a metric
+          accept one type only: a value of any other type is refused, and its sender gets an error.
+        </p>
+        <p>Only a metric without data can be locked, so set the lock before the first value arrives.</p>
+      </>
+    ),
+    example: (
+      <p>
+        <code>line1.energy.kwh</code> is locked to number. A gateway sends 10, <code>"ERROR"</code> and 11: 10 and 11 are
+        saved, <code>"ERROR"</code> is refused.
+      </p>
+    ),
+    doc: 'guides/data-types/#lock-a-metric-to-one-type',
+  },
   compressionMetric: {
     title: 'Metric or prefix',
     body: (

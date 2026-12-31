@@ -63,6 +63,10 @@ flat line means the value did not change, and a gap means there is no data.
 KairoX charts and time-weighted averages
 [stop at the bad mark](../../reference/aggregators/historian/).
 
+Do not set a [type lock](../../guides/data-types/#lock-a-metric-to-one-type) on a
+metric of this connector unless you can do without values of another type: the
+connector drops a reading that KairoX refused.
+
 ## If KairoX is away
 
 Readings and alarms wait on the connector's disk and are sent when KairoX is

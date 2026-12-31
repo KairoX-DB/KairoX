@@ -1,0 +1,32 @@
+# tests/bench/data_types.py, 2026-12-31: two KairoX servers and Cassandra 5.0.7 on one machine
+# older version: main at f947eaf
+
+ok     metrics with one type answer as in the older version 
+ok     10, ERROR and 11 in one metric (data of the older version) 
+ok     10, ERROR and 11 in one metric (new data) 
+ok     an array of 65,536 numbers is accepted 
+ok     arrays come back unchanged from the other server 
+ok     arrays take part in no aggregator 
+ok     refused: [] 
+ok     refused: [[1, 2], [3, 4]] 
+ok     refused: [1, "2"] 
+ok     refused: [1, 1, 1, 1, 1, 1, 1 
+ok     999 replaced by a text leaves the average 
+ok     lock a new metric 
+ok     the other server refuses a text at once 
+ok     the good values of that request are saved 
+ok     a metric with data cannot be locked 
+ok     100 races between a lock and a text: exactly one wins (lock 85, text 15) 
+ok     Cassandra away, server restarted: the lock still holds 
+ok     Cassandra away: a new metric is accepted (0.0 s) 
+ok     Cassandra away, server not restarted: the lock still holds 
+ok     Cassandra away: a new lock is refused, not half set 
+ok     deleting the metric 
+ok     removes its lock on both servers 
+
+all checks passed
+
+# data_types.py ... --speed 3
+write 1,000,000 numbers            before 8.77 s   after 8.46 s
+first write to 50,000 metrics      before 4.01 s   after 4.41 s
+hourly average of 1,000 metrics    before 1.16 s   after 1.20 s

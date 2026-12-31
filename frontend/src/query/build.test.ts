@@ -1,4 +1,4 @@
-import type { QueryResult } from '../api/client.ts'
+import type { DataPoint, QueryResult } from '../api/client.ts'
 import { describe, expect, it } from 'vitest'
 import {
   acrossOf,
@@ -13,6 +13,9 @@ import {
   newGroup,
   qualityFlags,
   seriesLabel,
+  seriesLabels,
+  onlyArrays,
+  arrayText,
   seriesTaking,
 } from './build.ts'
 
@@ -113,6 +116,23 @@ describe('results', () => {
     const r = { name: 'cpu', tags: { host: ['a'], dc: ['x', 'y'] }, group_by: [{ name: 'tag', tags: ['host'] }], values: [] }
     expect(seriesLabel(r)).toBe('cpu {host=a}')
     expect(seriesLabel({ name: 'cpu', tags: { dc: ['x', 'y'] }, values: [] })).toBe('cpu')
+  })
+
+  it('tells the types of one metric apart', () => {
+    const r = (values: DataPoint[]): QueryResult => ({ name: 'm', tags: { host: ['a'] }, values })
+    const mixed = [r([[1, 10]]), r([[2, 'ERROR']]), r([[3, [1, 2]]])]
+    expect(seriesLabels(mixed)).toEqual([
+      'm {host=a}',
+      'm {host=a} (text, see Table)',
+      'm {host=a} (arrays, see Table)',
+    ])
+    expect(legendNames(mixed).names).toEqual(seriesLabels(mixed))
+    expect(seriesLabels([mixed[1]])).toEqual(['m {host=a}'])
+    expect(alignSeries(mixed).slice(1)).toEqual([[10, null, null], [null, null, null], [null, null, null]])
+    expect(alignSeries([mixed[1]])[1]).toEqual([0])
+    expect([onlyArrays(mixed), onlyArrays([mixed[2]]), onlyArrays([])]).toEqual([false, true, false])
+    expect(arrayText([1, 2.5])).toBe('[1, 2.5]')
+    expect(arrayText([1, 2, 3], 2)).toBe('[1, 2, …] 3 numbers')
   })
 
   it('names legend lines by what differs', () => {

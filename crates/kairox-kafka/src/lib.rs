@@ -225,10 +225,11 @@ pub fn partition_of(metric: &str, tags: &Tags, partitions: u32) -> i32 {
 }
 
 /// Encoded size of one point, upper bound (timestamp, flags, server
-/// timestamp, value); text values add their length.
+/// timestamp, value); text and array values add their length.
 fn point_size(p: &kairox_core::Point) -> usize {
     25 + match &p.value {
         kairox_core::Value::Text(t) => t.len() + 4,
+        kairox_core::Value::Array(a) => a.len() * 8 + 6,
         _ => 0,
     }
 }

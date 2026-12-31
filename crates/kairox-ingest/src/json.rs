@@ -5,13 +5,14 @@
 //!   {"name": "m", "timestamp": ts, "value": v, "tags": {...}}
 //! Both may appear in one object.
 //!
-//! Values are numbers, booleans or text. A JSON number is a long or a
+//! Values are numbers, booleans, text or one-dimensional arrays of numbers. A JSON number is a long or a
 //! double; a string that reads as a number is that number, as KairosDB
 //! clients often send numbers as strings; `true` and `false` are booleans;
 //! any other string is text (a string value or a named state, such as
 //! `"RUNNING"`). `"type"` on the metric fixes the type of all its values:
 //! `"string"` keeps numeric strings as text, `"boolean"` reads 0, 1,
-//! `"true"` and `"false"`, `"long"` and `"double"` refuse text. Other types
+//! `"true"` and `"false"`, `"long"` and `"double"` refuse text, `"array"`
+//! takes only arrays. Other types
 //! are ignored, as in KairosDB.
 //!
 //! KairoX extension: a data quality per value, as a third element
@@ -25,10 +26,25 @@
 //! element `[ts, value, quality, server_ts]` (quality may be `null`) or a
 //! `"server_timestamp"` key next to `"value"`.
 
-use kairox_core::{Point, Quality, Tags, Value, WriteBatch};
+use kairox_core::{Array, DataType, Point, Quality, Tags, Value, WriteBatch};
 use serde_json::Value as J;
 
 pub fn parse(body: &J) -> Result<Vec<WriteBatch>, Vec<String>> {
+    parse_with(body, &|_| None)
+}
+
+/// The metric names of a body, valid or not.
+pub fn names(body: &J) -> impl Iterator<Item = &str> {
+    let items = match body {
+        J::Array(a) => a.as_slice(),
+        _ => std::slice::from_ref(body),
+    };
+    items.iter().filter_map(|m| m.get("name")?.as_str())
+}
+
+/// [`parse`], knowing the type some metrics are locked to: `"0042"` sent to
+/// a metric of strings is text, not the number 42.
+pub fn parse_with(body: &J, locked: &dyn Fn(&str) -> Option<DataType>) -> Result<Vec<WriteBatch>, Vec<String>> {
     let items: Vec<&J> = match body {
         J::Array(a) => a.iter().collect(),
         J::Object(_) => vec![body],
@@ -95,6 +111,8 @@ pub fn parse(body: &J) -> Result<Vec<WriteBatch>, Vec<String>> {
             Some("string" | "text") => Ty::Text,
             Some("boolean" | "bool") => Ty::Bool,
             Some("long" | "double" | "number") => Ty::Number,
+            Some("array") => Ty::Array,
+            _ if locked(name) == Some(DataType::String) => Ty::KeepText,
             _ => Ty::Auto,
         };
         let mut points = Vec::new();
@@ -193,9 +211,33 @@ fn quality(q: &J) -> Option<Quality> {
 #[derive(Clone, Copy, PartialEq)]
 enum Ty {
     Auto,
+    /// As `Auto`, but strings stay strings.
+    KeepText,
     Number,
     Text,
     Bool,
+    Array,
+}
+
+/// A flat list of JSON numbers: whole numbers, or decimals when any is one.
+fn array(items: &[J]) -> Result<Value, &'static str> {
+    const NUMBERS: &str = "must be a flat array of numbers.";
+    if items.is_empty() {
+        return Err("must hold at least one number.");
+    }
+    if items.len() > kairox_core::MAX_ARRAY_LEN {
+        return Err("holds more than 65536 numbers.");
+    }
+    if let Some(longs) = items.iter().map(J::as_i64).collect::<Option<Vec<i64>>>() {
+        return Ok(Value::Array(Array::Long(longs).into()));
+    }
+    let doubles = items.iter().map(|x| if x.is_number() { x.as_f64() } else { None }).collect::<Option<Vec<f64>>>();
+    let doubles = doubles.ok_or(NUMBERS)?;
+    // Next to a decimal, a whole number is stored as one too.
+    if items.iter().zip(&doubles).any(|(j, d)| j.as_i64().is_some_and(|i| *d as i128 != i128::from(i))) {
+        return Err("mixes decimals with a whole number too large to be stored as a decimal.");
+    }
+    Ok(Value::Array(Array::Double(doubles).into()))
 }
 
 fn value(v: &J, ty: Ty) -> Result<Value, &'static str> {
@@ -203,10 +245,16 @@ fn value(v: &J, ty: Ty) -> Result<Value, &'static str> {
     let text = |s: &str| {
         if s.len() > crate::MAX_TEXT_BYTES { Err("is longer than 65536 bytes.") } else { Ok(Value::text(s)) }
     };
+    let ty = match (ty, v) {
+        (Ty::KeepText, J::String(s)) => return text(s),
+        (Ty::KeepText, _) => Ty::Auto,
+        _ => ty,
+    };
     match (ty, v) {
         (Ty::Text, J::String(s)) => text(s),
         (Ty::Text, J::Number(n)) => text(&n.to_string()),
         (Ty::Text, J::Bool(b)) => Ok(Value::text(if *b { "true" } else { "false" })),
+        (Ty::Text, J::Array(_)) => Err("must be a string."),
         (Ty::Bool, J::Bool(b)) => Ok(Value::Bool(*b)),
         (Ty::Bool, J::Number(n)) => n
             .as_f64()
@@ -218,6 +266,8 @@ fn value(v: &J, ty: Ty) -> Result<Value, &'static str> {
             "false" | "0" => Ok(Value::Bool(false)),
             _ => Err("must be true, false, 0 or 1."),
         },
+        (Ty::Auto | Ty::Array, J::Array(a)) => array(a),
+        (Ty::Array, _) => Err("must be an array of numbers."),
         (_, J::Number(n)) => n.as_i64().map(Value::Long).or_else(|| n.as_f64().map(Value::Double)).ok_or(NUMBER),
         (Ty::Auto, J::Bool(b)) => Ok(Value::Bool(*b)),
         (Ty::Auto | Ty::Number, J::String(s)) => match crate::parse_number(s) {
@@ -227,7 +277,7 @@ fn value(v: &J, ty: Ty) -> Result<Value, &'static str> {
             None if ty == Ty::Auto => text(s),
             None => Err(NUMBER),
         },
-        (Ty::Auto, _) => Err("must be a number, a boolean or a string."),
+        (Ty::Auto, _) => Err("must be a number, a boolean, a string or an array of numbers."),
         _ => Err(NUMBER),
     }
 }
@@ -259,12 +309,48 @@ mod limit_tests {
         let e = values(json!({"name": "m", "type": "long", "tags": {"h": "a"}, "datapoints": [[1, "on"]]}));
         assert_eq!(e.unwrap_err(), vec!["metric[0](name=m).datapoints[0].value must be a number.".to_string()]);
         let e = values(json!({"name": "m", "tags": {"h": "a"}, "datapoints": [[1, null]]})).unwrap_err();
-        assert!(e[0].ends_with("value must be a number, a boolean or a string."), "{e:?}");
+        assert!(e[0].ends_with("value must be a number, a boolean, a string or an array of numbers."), "{e:?}");
         let long = "x".repeat(crate::MAX_TEXT_BYTES + 1);
         assert!(values(json!({"name": "m", "tags": {"h": "a"}, "datapoints": [[1, long]]})).is_err());
         // The single-value form too.
         let one = values(json!({"name": "m", "tags": {"h": "a"}, "timestamp": 1, "value": "OPEN"}));
         assert_eq!(one.unwrap(), vec![Value::text("OPEN")]);
+    }
+
+    #[test]
+    fn strings_stay_strings_in_a_metric_of_strings() {
+        use kairox_core::{DataType, Value};
+        let body = json!([{"name": "m", "tags": {"h": "a"}, "datapoints": [[1, "0042"], [2, 7]]},
+            {"name": "n", "tags": {"h": "a"}, "datapoints": [[1, "0042"]]}]);
+        let b = super::parse_with(&body, &|m| (m == "m").then_some(DataType::String)).unwrap();
+        assert_eq!(b[0].points[0].value, Value::text("0042"));
+        assert_eq!(b[0].points[1].value, Value::Long(7));
+        assert_eq!(b[1].points[0].value, Value::Long(42));
+        assert_eq!(super::names(&body).collect::<Vec<_>>(), vec!["m", "n"]);
+    }
+
+    #[test]
+    fn arrays() {
+        use kairox_core::{Array, MAX_ARRAY_LEN, Value};
+        let long = |v: &[i64]| Value::Array(Array::Long(v.to_vec()).into());
+        let double = |v: &[f64]| Value::Array(Array::Double(v.to_vec()).into());
+        let v = values(json!({"name": "m", "tags": {"h": "a"},
+            "datapoints": [[1, [1, 2, 3]], [2, [1, 2.5]], [3, [2.0]], [4, 7], [5, [1], "bad"]]}));
+        assert_eq!(v.unwrap(), vec![long(&[1, 2, 3]), double(&[1.0, 2.5]), double(&[2.0]), Value::Long(7), long(&[1])]);
+        let one = values(json!({"name": "m", "type": "array", "tags": {"h": "a"}, "timestamp": 1, "value": [4, 5]}));
+        assert_eq!(one.unwrap(), vec![long(&[4, 5])]);
+        let refused = |v: serde_json::Value, ty: &str| {
+            values(json!({"name": "m", "type": ty, "tags": {"h": "a"}, "datapoints": [[1, v]]})).unwrap_err().remove(0)
+        };
+        assert!(refused(json!([]), "").ends_with("must hold at least one number."));
+        for bad in [json!([[1, 2], [3, 4]]), json!([1, "2"]), json!([1, null]), json!([true])] {
+            assert!(refused(bad, "").ends_with("must be a flat array of numbers."));
+        }
+        assert!(refused(json!([0.5, i64::MAX]), "").contains("too large"));
+        assert!(refused(json!(vec![1; MAX_ARRAY_LEN + 1]), "").contains("65536"));
+        assert!(refused(json!([1]), "long").ends_with("must be a number."));
+        assert!(refused(json!([1]), "string").ends_with("must be a string."));
+        assert!(refused(json!(5), "array").ends_with("must be an array of numbers."));
     }
 
     #[test]

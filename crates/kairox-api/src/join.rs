@@ -1213,6 +1213,9 @@ const ROLES: [&str; 4] = ["all", "ingest", "query", "coordinator"];
 /// Run an administrator's command sent by another member (see
 /// [`kairox_cluster::Cluster::set_command_handler`]).
 pub fn run_command(api: &Arc<Api>, kind: &str, role: &str) -> Result<String, String> {
+    if kind == crate::type_locks::COMMAND {
+        return crate::type_locks::command(api, role);
+    }
     let settings = api.settings.get().cloned().ok_or("this server's settings cannot be changed remotely")?;
     let mut v = BTreeMap::new();
     let msg = match kind {

@@ -11,6 +11,13 @@ All notable changes to KairoX are recorded here. The format follows
 - Roll-ups can calculate a period again when readings arrive for it late, or are
   corrected or deleted. A switch on each roll-up, off by default
   ([guide](https://kairox-db.github.io/KairoX/guides/rollups/#values-that-arrive-late)).
+- Arrays: a value can be a list of up to 65,536 numbers. It is stored and returned
+  as sent; aggregators leave it out
+  ([guide](https://kairox-db.github.io/KairoX/guides/data-types/)).
+- Type locks: a new metric can be locked to numbers, strings, true/false or arrays.
+  Values of another type are refused with a message, the others are saved. Off
+  unless you set it, under Assets > Type locks or `/api/v1/type-locks`. Update all
+  servers of a cluster before using arrays or locks.
 - The roll-up form asks how far back to start and in which time zone days begin.
 
 ### Security
@@ -86,6 +93,8 @@ All notable changes to KairoX are recorded here. The format follows
 
 ### Changed
 
+- A query for a metric that holds numbers and other types gives one result per
+  type instead of one mixed result. Metrics with one type are answered as before.
 - The product is now called KairoX Historian. The name on the sign-in page, the
   browser tab, the installer and the website changes; commands, the Docker image,
   settings, the API and metric names stay `kairox`.

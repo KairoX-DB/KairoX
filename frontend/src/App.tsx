@@ -58,6 +58,7 @@ import {
 } from './pages/Security.tsx'
 import CertificatesPage from './pages/SecurityCertificates.tsx'
 import LimitsPage from './pages/SecurityLimits.tsx'
+import TypeLocksPage from './pages/TypeLocks.tsx'
 import SettingsSection, { SettingsGroup, SettingsIndex } from './pages/Settings.tsx'
 
 /** Pages that are lists and forms scroll inside the main area; the window itself never scrolls. */
@@ -82,6 +83,7 @@ const ASSETS: SectionItem[] = [
   { to: 'bindings', label: 'Bound series', icon: IconLink },
   { to: 'compression', label: 'Compression', icon: IconAdjustmentsHorizontal },
   { to: 'preview', label: 'Try a rule', icon: IconFlask },
+  { to: 'types', label: 'Type locks', icon: IconLock },
   { to: 'levels', label: 'ISA-95 levels', icon: IconStairs },
 ]
 
@@ -131,6 +133,7 @@ export default function App() {
           <Route path="bindings" element={<BindingsPage />} />
           <Route path="compression" element={<CompressionPage />} />
           <Route path="preview" element={<PreviewPage />} />
+          <Route path="types" element={<TypeLocksPage />} />
           <Route path="levels" element={<LevelsPage />} />
         </Route>
         <Route path="jobs" element={<SectionLayout title="Jobs" base="/jobs" items={JOBS} />}>

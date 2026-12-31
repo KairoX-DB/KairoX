@@ -5976,6 +5976,150 @@
         ]
       }
     },
+    "/api/v1/type-locks": {
+      "get": {
+        "tags": [
+          "data"
+        ],
+        "summary": "The metrics locked to a data type.",
+        "operationId": "type_locks",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TypeLocks"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {},
+          {
+            "bearer": []
+          },
+          {
+            "basic": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "data"
+        ],
+        "summary": "Lock a metric to a data type: values of any other type are refused, on every server. Admin only.\nOnly a metric that holds no data yet can be locked.",
+        "operationId": "put_type_lock",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TypeLock"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TypeLock"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The metric holds data, or is locked to another type",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Storage is away, or a server did not confirm; nothing was locked",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "basic": []
+          }
+        ]
+      }
+    },
+    "/api/v1/type-locks/{metric}": {
+      "delete": {
+        "tags": [
+          "data"
+        ],
+        "summary": "Remove a metric's type lock (the name URL-encoded). Stored values stay. Admin only.",
+        "operationId": "delete_type_lock",
+        "parameters": [
+          {
+            "name": "metric",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Removed"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Errors"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "basic": []
+          }
+        ]
+      }
+    },
     "/api/v1/users": {
       "get": {
         "tags": [
@@ -9185,10 +9329,19 @@
       "DataPoint": {
         "type": "array",
         "items": {},
-        "description": "`[timestamp_ms, value]` or `[timestamp_ms, value, quality]`. The value is a\nnumber (or a numeric string), a boolean or text (any other string, such\nas a state name); quality may also be an OPC UA StatusCode. A fourth\nelement is the server timestamp (quality may then be `null`).",
+        "description": "`[timestamp_ms, value]` or `[timestamp_ms, value, quality]`. The value is a\nnumber (or a numeric string), a boolean, text (any other string, such as\na state name) or a flat array of 1 to 65,536 numbers; quality may also be an OPC UA StatusCode. A fourth\nelement is the server timestamp (quality may then be `null`).",
         "example": [
           1700000000000,
           42.5
+        ]
+      },
+      "DataType": {
+        "type": "string",
+        "enum": [
+          "number",
+          "bool",
+          "string",
+          "array"
         ]
       },
       "Errors": {
@@ -10605,7 +10758,7 @@
           },
           "value": {
             "type": "object",
-            "description": "A number, a boolean or text."
+            "description": "A number, a boolean, text or a flat array of numbers."
           },
           "quality": {
             "oneOf": [
@@ -10630,7 +10783,7 @@
               "string",
               "null"
             ],
-            "description": "Fixes the type of every value: `string` (numeric strings stay text),\n`boolean` (also 0, 1, \"true\", \"false\"), `long` or `double` (no text).\nOther types are ignored."
+            "description": "Fixes the type of every value: `string` (numeric strings stay text),\n`boolean` (also 0, 1, \"true\", \"false\"), `long` or `double` (no text), `array`.\nOther types are ignored."
           }
         },
         "example": {
@@ -13932,6 +14085,47 @@
           "months",
           "years"
         ]
+      },
+      "TypeLock": {
+        "type": "object",
+        "description": "A metric that accepts values of one data type only.",
+        "required": [
+          "metric"
+        ],
+        "properties": {
+          "metric": {
+            "type": "string"
+          },
+          "type": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DataType",
+                "description": "Default `number`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "example": {
+          "metric": "line1.energy.kwh",
+          "type": "number"
+        }
+      },
+      "TypeLocks": {
+        "type": "object",
+        "required": [
+          "locks"
+        ],
+        "properties": {
+          "locks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TypeLock"
+            }
+          }
+        }
       },
       "UpdatedKey": {
         "type": "object",

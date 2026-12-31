@@ -58,7 +58,8 @@ A four-year query over 79 million readings has its own report, with the steps to
 repeat it: [79 million readings and Beast mode](../long-range/).
 
 That late, corrected and deleted readings reach the roll-ups has a report too:
-[late values in roll-ups](../late-rollups/).
+[late values in roll-ups](../late-rollups/). So has the check of
+[arrays, mixed types and type locks](../data-types/).
 
 ## Queries (in memory, aggregation only)
 

@@ -18,6 +18,7 @@
 //! | `/api/v1/alerts...`                    | in-app alerts ([`alerts`]); sign-in            |
 //! | `/api/v1/assets...`                    | ISA-95 asset hierarchy ([`assets`])            |
 //! | `/api/v1/compression...`               | deadband / swinging door rules ([`compression`]) |
+//! | `/api/v1/type-locks...`                | metrics of one data type ([`type_locks`]) |
 //! | `GET    /metrics`                      | Prometheus text format                         |
 //! | `POST   /mcp`                          | Model Context Protocol, for AI assistants ([`mcp`]) |
 //!
@@ -58,6 +59,7 @@ pub mod settings;
 pub mod stats;
 pub mod storage_join;
 pub mod tls;
+pub mod type_locks;
 
 use admission::Place;
 use axum::{
@@ -162,6 +164,7 @@ pub struct Api {
     compression_hold_ms: AtomicU64,
     /// The rules in force, to apply a change only when there is one.
     compression_rules: tokio::sync::Mutex<Vec<kairox_ingest::compression::Rule>>,
+    type_locks: Arc<kairox_storage::type_locks::TypeLocks>,
     /// Asset changes on this node, one at a time.
     asset_lock: tokio::sync::Mutex<()>,
     /// Per-user, group and key limits in force on this node.
@@ -186,6 +189,7 @@ pub struct Api {
 impl Api {
     pub fn new(store: AppState, limits: Limits) -> Arc<Api> {
         Arc::new(Api {
+            type_locks: Arc::new(kairox_storage::type_locks::TypeLocks::new(store.clone())),
             store,
             metrics: Metrics::default(),
             stats: stats::Stats::default(),
@@ -492,6 +496,8 @@ fn data_routes(api: Ctx) -> Router {
         .route("/api/v1/compression/rules/{metric}", delete(compression::remove))
         .route("/api/v1/compression/stats", get(compression::stats))
         .route("/api/v1/compression/preview", post(compression::preview))
+        .route("/api/v1/type-locks", get(type_locks::list).post(type_locks::put))
+        .route("/api/v1/type-locks/{metric}", delete(type_locks::remove))
         .route("/api/v1/features", get(features::all))
         .route("/api/v1/features/{name}", get(features::one))
         .route("/api/v1/version", get(version))
@@ -578,10 +584,12 @@ pub(crate) type AccessExt = Option<axum::Extension<auth::Access>>;
 async fn write(State(api): State<Ctx>, access: AccessExt, body: Bytes) -> Response {
     let m = &api.metrics;
     m.write_requests.fetch_add(1, Relaxed);
-    let batches = match parse_json(&body)
-        .and_then(|b| kairox_ingest::json::parse(&b).map_err(|e| errors(StatusCode::BAD_REQUEST, e)))
-    {
-        Ok(b) => b,
+    let parsed = match parse_json(&body) {
+        Ok(b) => api.parse_points(&b).await.map_err(|e| errors(StatusCode::BAD_REQUEST, e)),
+        Err(r) => Err(r),
+    };
+    let (batches, refused) = match parsed {
+        Ok(p) => p,
         Err(r) => {
             m.write_rejected.fetch_add(1, Relaxed);
             return r;
@@ -600,7 +608,12 @@ async fn write(State(api): State<Ctx>, access: AccessExt, body: Bytes) -> Respon
     if let Err(r) = api.check_ingest_rate(&access, &batches) {
         return r;
     }
+    let saved = batches.iter().map(|b| b.points.len()).sum();
     match api.ingest(batches).await {
+        Ok(_) if refused.points > 0 => {
+            m.write_rejected.fetch_add(1, Relaxed);
+            errors(StatusCode::BAD_REQUEST, type_locks::refusal(refused, saved))
+        }
         Ok(_) => StatusCode::NO_CONTENT.into_response(),
         Err(e) => storage_error(e),
     }
@@ -909,6 +922,12 @@ async fn delete_metric(State(api): State<Ctx>, access: AccessExt, Path(name): Pa
     match live::store(&api).delete_metric(&name).await {
         Ok(()) => {
             api.cache.invalidate(&name);
+            // Without its data the metric is new again, and so without a lock.
+            if api.type_locks.of(&name).is_some()
+                && let Err(e) = api.remove_lock(&name).await
+            {
+                return storage_error(e);
+            }
             StatusCode::NO_CONTENT.into_response()
         }
         Err(e) => storage_error(e),

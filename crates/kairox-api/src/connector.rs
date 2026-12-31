@@ -272,7 +272,7 @@ impl connector_server::Connector for ConnectorService {
             api_version: API_VERSION.into(),
             server_version: crate::VERSION.into(),
             session_id,
-            capabilities: vec!["quality".into()],
+            capabilities: vec!["quality".into(), "arrays".into()],
             max_batch_points: self.opts.max_batch_points,
             max_in_flight: MAX_IN_FLIGHT,
         }))
@@ -352,7 +352,7 @@ impl ConnectorService {
             message,
             points,
         };
-        let batches = match convert(&w.series, self.opts.max_batch_points as usize) {
+        let mut batches = match convert(&w.series, self.opts.max_batch_points as usize) {
             Ok(b) => b,
             Err(errs) => {
                 reg.batches_rejected.fetch_add(1, Relaxed);
@@ -379,11 +379,19 @@ impl ConnectorService {
             let rate = self.security.limits_of(principal).ingest_points_per_second.unwrap_or_default();
             return ack(S::Retry, format!("over the ingest limit of {rate} points per second; retry shortly"), 0);
         }
+        let locks = self.api.type_locks();
+        locks.learn(batches.iter().map(|b| b.name.as_str())).await;
+        let refused = locks.sift(&mut batches);
         match self.api.ingest(batches).await {
             Ok(points) => {
                 reg.points.fetch_add(points as u64, Relaxed);
                 if !session.is_empty() {
                     reg.touch(session, |i| i.points += points as u64);
+                }
+                if refused.points > 0 {
+                    reg.batches_rejected.fetch_add(1, Relaxed);
+                    let m = crate::type_locks::refusal(refused, points).join("; ");
+                    return ack(S::Rejected, m, points as u64);
                 }
                 ack(S::Ok, String::new(), points as u64)
             }
@@ -448,6 +456,15 @@ fn convert(series: &[proto::Series], max_points: usize) -> Result<Vec<WriteBatch
                     errors.push(format!("{ctx}.points[{j}]: NaN and infinite values are not stored"));
                     continue;
                 }
+                Some(proto::point::Value::ArrayValue(a)) => {
+                    match kairox_core::Array::try_from(a).and_then(|a| a.check().map(|()| a)) {
+                        Ok(a) => Value::Array(a.into()),
+                        Err(e) => {
+                            errors.push(format!("{ctx}.points[{j}]: {e}"));
+                            continue;
+                        }
+                    }
+                }
                 None => {
                     errors.push(format!("{ctx}.points[{j}]: no value"));
                     continue;
@@ -507,6 +524,17 @@ mod tests {
         let ok = convert(&[series("m", &[("h", "a")], &[LongValue(1), DoubleValue(2.5)])], 10).unwrap();
         assert_eq!(ok.len(), 1);
         assert_eq!(ok[0].points[1], Point::with_quality(1, Value::Double(2.5), Quality::Uncertain));
+
+        let array = |longs: &[i64], doubles: &[f64]| {
+            let a = proto::NumberArray { longs: longs.to_vec(), doubles: doubles.to_vec() };
+            convert(&[series("m", &[("h", "a")], &[ArrayValue(a)])], 10)
+        };
+        let a = array(&[], &[1.5, 2.0]).unwrap();
+        assert_eq!(a[0].points[0].value, Value::Array(kairox_core::Array::Double(vec![1.5, 2.0]).into()));
+        assert!(array(&[1], &[]).is_ok());
+        assert!(array(&[1], &[1.5]).unwrap_err().contains("not both"));
+        assert!(array(&[], &[]).unwrap_err().contains("at least one"));
+        assert!(array(&[], &[f64::NAN]).unwrap_err().contains("finite"));
 
         assert!(convert(&[series("m", &[], &[LongValue(1)])], 10).unwrap_err().contains("tags"));
         assert!(convert(&[series("", &[("h", "a")], &[LongValue(1)])], 10).unwrap_err().contains("empty"));

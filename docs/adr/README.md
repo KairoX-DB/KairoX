@@ -32,3 +32,4 @@ ADR that supersedes it instead). Template: [0000-template.md](0000-template.md).
 | [0025](0025-events-add-on.md) | Events are an add-on in a container of its own | Accepted |
 | [0027](0027-keep-confirmed-points.md) | Keep confirmed points in the write-ahead log for a while (amends 0007, 0018) | Accepted |
 | [0028](0028-late-values-in-rollups.md) | Roll-ups that follow late, corrected and deleted values (extends 0013) | Accepted |
+| [0029](0029-data-types.md) | Data types: a type on every value, arrays, and a lock per metric | Accepted |

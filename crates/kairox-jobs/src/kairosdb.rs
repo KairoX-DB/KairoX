@@ -112,7 +112,7 @@ pub(crate) async fn run(ctx: &Ctx, spec: &KairosDbImportSpec, connect: &dyn Kair
         }
     }
     let total = rows.len() as u64;
-    let (mut points, mut unreadable, mut skipped_rows) = (0u64, 0u64, 0u64);
+    let (mut points, mut unreadable, mut skipped_rows, mut refused) = (0u64, 0u64, 0u64, 0u64);
     let mut skipped_types: std::collections::BTreeSet<String> = Default::default();
     let mut metrics_done: std::collections::BTreeSet<&str> = Default::default();
     let mut pending: Vec<WriteBatch> = Vec::new();
@@ -135,8 +135,10 @@ pub(crate) async fn run(ctx: &Ctx, spec: &KairosDbImportSpec, connect: &dyn Kair
         if let Some(p) = &spec.rename_prefix {
             b.name = format!("{p}{}", b.name);
         }
-        pending_points += b.points.len();
-        pending.push(b);
+        let mut b = vec![b];
+        refused += ctx.sift(&mut b).await.points as u64;
+        pending_points += b.iter().map(|b| b.points.len()).sum::<usize>();
+        pending.append(&mut b);
         if pending_points >= CHUNK_POINTS {
             points += write(ctx, spec.dry_run, &mut pending, &mut pending_points).await?;
             ctx.pace(points).await;
@@ -154,6 +156,7 @@ pub(crate) async fn run(ctx: &Ctx, spec: &KairosDbImportSpec, connect: &dyn Kair
             "metrics": metrics_done.len(),
             "series_rows": total,
             "unreadable_values": unreadable,
+            "refused_by_type_lock": refused,
             "skipped_rows": skipped_rows,
             "skipped_types": skipped_types,
         }),

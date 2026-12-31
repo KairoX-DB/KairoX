@@ -93,6 +93,6 @@ volumes.
 | Metric | A name such as `boiler.temp` |
 | Tags | At least one `name=value` pair, at most 256 |
 | Series | Metric + full tag set |
-| Value | Long or double today. String, boolean and state values come in phase 2. |
+| Value | Number (long or double), string, bool or array of numbers. The first byte of each stored value names its type, so no table changes when a type is added ([data types](../../guides/data-types/)) |
 | Quality | An OPC UA-style quality code per value is planned (type exists today) |
 | Timestamps | Milliseconds since the epoch. Separate source and server timestamps come in phase 2. |
