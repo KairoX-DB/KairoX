@@ -199,7 +199,9 @@ function OpenAlarms() {
               {total > alarms.length
                 ? `The first ${alarms.length.toLocaleString()} of ${total.toLocaleString()} open alarms`
                 : `${total.toLocaleString()} open`}
-              {waiting > 0 && `. ${waiting.toLocaleString()} new steps wait for the database and are not counted yet`}
+              {found.data.partial
+                ? '. The database can’t be reached: only alarms with new steps are shown'
+                : waiting > 0 && `. ${waiting.toLocaleString()} new steps still wait for the database, and are counted`}
             </>
           )}
         </Card.Footer>
