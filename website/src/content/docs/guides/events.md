@@ -316,5 +316,8 @@ why in `not_copied`.
 Each event also stays on the server's disk for about half a minute after it
 was saved, until the add-on has seen that the database really kept it.
 
+The [test report](../../benchmarks/events-full-day/) shows what we checked, with a full
+day at 130 events per second.
+
 [Database snapshots](../../api/jobs/) contain the events. The
 configuration backup does not.
